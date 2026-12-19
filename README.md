@@ -1,4 +1,4 @@
-# 余量看板（glm-quota-widget）
+# 余量看板（quota-board）
 
 用于 vivo 手机桌面显示的 Android 用量看板 AppWidget：当前接入智谱 GLM Coding Plan 的 5 小时窗口 / 每周窗口余量，已预留多用量来源扩展。
 
