@@ -1,0 +1,10 @@
+# Gradle / IDE / build outputs
+.gradle/
+.kotlin/
+.idea/
+build/
+app/build/
+*.iml
+
+# Local machine SDK path
+local.properties

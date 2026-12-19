@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:configure="com.glmquota.widget.QuotaConfigActivity"
+    android:description="@string/widget_description_large"
+    android:initialLayout="@layout/widget_quota_large"
+    android:minHeight="180dp"
+    android:minResizeHeight="140dp"
+    android:minResizeWidth="180dp"
+    android:minWidth="250dp"
+    android:previewImage="@drawable/widget_preview_large"
+    android:previewLayout="@layout/widget_quota_large"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellHeight="3"
+    android:targetCellWidth="4"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen" />

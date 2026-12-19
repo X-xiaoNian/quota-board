@@ -1,0 +1,46 @@
+package com.glmquota.widget
+
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** 各处共用的文案格式化。 */
+object QuotaFormat {
+    fun number(n: Long): String = String.format(Locale.US, "%,d", n)
+
+    fun clock(ts: Long): String =
+        if (ts <= 0L) "" else SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ts))
+
+    fun dateTime(ts: Long): String =
+        if (ts <= 0L) "" else SimpleDateFormat("M月d日 HH:mm", Locale.getDefault()).format(Date(ts))
+
+    /** 相对倒计时（要求：重置时间显示为相对倒计时）。 */
+    fun resetText(resetAt: Long, now: Long = System.currentTimeMillis()): String {
+        if (resetAt <= 0L) return ""
+        val d = resetAt - now
+        if (d <= 0L) return "即将重置"
+        val totalMin = d / 60_000L
+        if (totalMin < 60L) return "$totalMin 分钟后重置"
+        val h = totalMin / 60L
+        val m = totalMin % 60L
+        if (h < 24L) return "$h 小时 $m 分钟后重置"
+        val days = h / 24L
+        val hh = h % 24L
+        return "$days 天 $hh 小时后重置"
+    }
+
+    /** 详情页：列出所有窗口 + 等级 + 更新时间。 */
+    fun detailText(snap: QuotaSnapshot): String {
+        val sb = StringBuilder()
+        val now = System.currentTimeMillis()
+        for (w in snap.windows) {
+            sb.append(w.label).append("：剩余 ").append(w.remainingPercent).append("%")
+            sb.append(" · ").append(number(w.remaining)).append(" / ").append(number(w.usage))
+            if (w.resetAt > 0L) sb.append(" · ").append(resetText(w.resetAt, now))
+            sb.append('\n')
+        }
+        sb.append("等级：").append(if (snap.level.isBlank()) "未知" else snap.level)
+        sb.append(" · 更新于 ").append(dateTime(snap.fetchedAt))
+        return sb.toString()
+    }
+}
