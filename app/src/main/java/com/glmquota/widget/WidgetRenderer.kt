@@ -635,7 +635,7 @@ object WidgetRenderer {
             ringBitmapLabeled(
                 context,
                 mp,
-                (74 * context.resources.displayMetrics.density).toInt(),
+                (60 * context.resources.displayMetrics.density).toInt(),
                 if (mp != null) "$mp%" else "—%",
             ),
         )

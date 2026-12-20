@@ -66,8 +66,8 @@
     <string name="widget_description_small_v5">2×2 小尺寸：余量标识、5 小时剩余百分比、进度条、连接状态</string>
     <string name="widget_label_medium">余量看板 · 中尺寸 (4×2)</string>
     <string name="widget_description_medium">4×2 中尺寸：5 小时与每周百分比并排、两条进度条、更新时间</string>
-    <string name="widget_label_large">余量看板 · 大尺寸 (4×3)</string>
-    <string name="widget_description_large">4×3 大尺寸：两个完整余量指标、账号等级、更新时间、刷新入口</string>
+    <string name="widget_label_large">余量看板 · 大尺寸 (4×2)</string>
+    <string name="widget_description_large">4×2 大尺寸：状态圆环、两个完整余量指标、更新时间、刷新入口</string>
     <string name="widget_medium_hourly">5 小时窗口</string>
     <string name="widget_medium_weekly">每周窗口</string>
     <string name="widget_medium_updated">更新于 %1$s</string>
