@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.os.Bundle
+import com.glmquota.widget.data.MonitorRepository
 
 /** 4×3 大尺寸：GLM 标识、两个完整余量指标、账号等级、更新时间、刷新入口。 */
 class QuotaWidgetLargeProvider : AppWidgetProvider() {
@@ -33,5 +34,10 @@ class QuotaWidgetLargeProvider : AppWidgetProvider() {
         super.onEnabled(context)
         RefreshScheduler.ensureScheduled(context)
         if (QuotaStore.hasKey(context)) RefreshScheduler.scheduleImmediate(context)
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        for (id in appWidgetIds) MonitorRepository.deleteBinding(context, id)
     }
 }

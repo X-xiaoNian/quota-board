@@ -97,4 +97,13 @@
 - 应用名：余量看板；首页 = QuotaConfigActivity（只读总览、账户状态、刷新记录，右上角齿轮 → 设置）。
 - 设置页：独立 SettingsActivity（activity_settings.xml），分使用量来源（QuotaSourceCatalog，当前 glm，预留其他来源）、连接设置、关于 三个卡片。
 - 设置页完全承接原折叠连接设置：API Key 显隐、API Host、低余量阈值、验证并保存、立即刷新、清除 Key、主题与不透明度。
+
+## 8. v12 多实例监控（2026-12-20）
+
+- 数据层（com.glmquota.widget.data）：Room 多实例——MonitorInstanceEntity / MonitorStatusEntity / MonitorSnapshotEntity / MonitorHistoryEntity / MonitorTrendEntity，MonitorDao（43 个 @Query/@Upsert/@Transaction 方法），MonitorRepository（homeRows / createMonitor / updateMonitor / moveMonitor / deleteMonitor 级联 / binding / history / trend / trimTrend）。API Key AES 加密存储（MonitorKeyVault），后台明文仅驻内存。
+- 刷新引擎（RefreshEngine）：15 分钟前台轮询 + WorkManager 周期兜底（QuotaRefreshWorker → refreshAllBlocking），实例级 60s 冷却（manualRefreshOne），失败退避指数 30s 起。
+- 适配器层（com.glmquota.widget.adapter）：MonitorAdapter 接口（fetch/supportsCustomHost/displayName/summary），GlmAdapter 复用已验证 QuotaApi（Bearer→系 Key 自动重试），DeepSeekAdapter 余量参考线换算；MonitorAdapterRegistry 按 sourceId 分发。QuotaSourceCatalog 仅保留 id 常量。
+- UI 五页：QuotaConfigActivity（统计头 + GLM/DeepSeek 筛选 + 实例卡片列表，点击卡片 → 详情）、AddMonitorActivity（平台选择 + Key 显隐 + 保存前 fetch 验证）、MonitorDetailActivity（指标行 / 近 24h 折线统计 / 刷新历史 20 条 / 编辑名与阈值 / 启停删除）、WidgetConfigActivity（单实例或总览聚合 ≤8，单实例即时生效，总览需勾选后保存）、SettingsActivity（外观：主题三档 + 不透明度三档 + 立即刷新全部；来源管理移除）。
+- Widget：六规格 provider 保留；onDeleted 级联解绑 binding；点击主体打开应用首页；WidgetRenderer metricVM/multiCards 走多实例快照。
+- 验证：assembleDebug BUILD SUCCESSFUL（JDK 17 + AGP 8.7）；静态审计通过（字符串引用完整、无重复资源名、无遗留单实例 Repository 引用）。设备冒烟因本机暂无可用模拟器未执行，待有设备后补。
 - 新增 QuotaSource.kt 与 QuotaStore.sourceId（quota_source）预留多来源。

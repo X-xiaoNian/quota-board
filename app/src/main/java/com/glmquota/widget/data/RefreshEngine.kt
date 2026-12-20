@@ -1,0 +1,188 @@
+package com.glmquota.widget.data
+
+import android.content.Context
+import com.glmquota.widget.RefreshFeedback
+import com.glmquota.widget.WidgetUpdater
+import com.glmquota.widget.adapter.AdapterResult
+import com.glmquota.widget.adapter.MonitorAdapterRegistry
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * 多监控刷新引擎（v12，任务书 §5）：
+ *
+ *  - 全部操作以 monitorId 为单位；实例间状态/错误/历史/趋势完全隔离。
+ *  - 自动与手动全部刷新：取全部启用实例，固定线程池并发上限 2。
+ *  - 一个实例失败不影响其他实例；失败时保留上次成功快照（不写回）。
+ *  - 手动刷新单个实例有 60s 冷却（按实例独立计算）。
+ *  - 全局刷新动效沿用 RefreshFeedback（计数器：多实例并发时只在头尾切换一次）。
+ */
+object RefreshEngine {
+
+    data class Outcome(val ok: Boolean, val message: String)
+
+    private const val MANUAL_COOLDOWN_MS = 60_000L
+    private const val HISTORY_KEEP = 20
+
+    private val executor = Executors.newFixedThreadPool(2)
+    private val running = AtomicInteger(0)
+
+    fun isBusy(): Boolean = running.get() > 0
+
+    /** 手动刷新冷却剩余毫秒（按实例独立）。 */
+    fun cooldownRemaining(context: Context, monitorId: String): Long {
+        val st = MonitorDatabase.dao(context).status(monitorId) ?: return 0L
+        val passed = System.currentTimeMillis() - st.lastManualAt
+        return (MANUAL_COOLDOWN_MS - passed).coerceAtLeast(0L)
+    }
+
+    /** 手动刷新单个实例（60s 冷却）。同步阻塞，调用方负责切线程。 */
+    fun manualRefreshOne(context: Context, monitorId: String): Outcome {
+        val remain = cooldownRemaining(context, monitorId)
+        if (remain > 0L) {
+            return Outcome(false, "刷新过于频繁，请 ${(remain + 999) / 1000} 秒后再试")
+        }
+        enterGlobal(context)
+        var ok: Boolean
+        val outcome: Outcome = try {
+            runOne(context, monitorId, "手动", markManual = true).also { ok = it.ok }
+        } catch (t: Throwable) {
+            recordCrash(context, monitorId, t, "手动").also { ok = it.ok }
+        }
+        exitGlobal(context, ok)
+        return outcome
+    }
+
+    /** 手动全部刷新：只刷启用实例（手动冷却只约束单实例刷新，不拦截全部刷新）。 */
+    fun manualRefreshAll(context: Context): Outcome = refreshAllBlocking(context, "手动刷新")
+
+    /** 自动刷新（Worker 调用）：全部启用实例，忽略手动冷却。 */
+    fun refreshAllBlocking(context: Context, source: String): Outcome {
+        val targets = MonitorRepository.enabledMonitors(context)
+        if (targets.isEmpty()) return Outcome(true, "暂无监控实例")
+        enterGlobal(context)
+        val results = ConcurrentHashMap<String, Outcome>()
+        val futures = targets.map { m ->
+            executor.submit {
+                results[m.id] = try {
+                    runOne(context, m.id, source, markManual = false)
+                } catch (t: Throwable) {
+                    recordCrash(context, m.id, t, source)
+                }
+            }
+        }
+        futures.forEach { it.get() }
+        val okCount = results.values.count { it.ok }
+        val failCount = results.size - okCount
+        exitGlobal(context, okCount > 0)
+        val firstError = results.values.firstOrNull { !it.ok }?.message ?: ""
+        val msg = when {
+            failCount == 0 -> "✓ 全部更新成功（${results.size} 个实例）"
+            okCount == 0 -> "✗ 全部失败：$firstError"
+            else -> "成功 $okCount · 失败 $failCount（$firstError）"
+        }
+        return Outcome(okCount > 0, msg)
+    }
+
+    // ── 内部 ───────────────────────────────────────────────────────────
+
+    private fun enterGlobal(context: Context) {
+        if (running.incrementAndGet() == 1) RefreshFeedback.start(context)
+    }
+
+    private fun exitGlobal(context: Context, ok: Boolean) {
+        if (running.decrementAndGet() == 0) RefreshFeedback.finish(context, ok)
+    }
+
+    /** 单实例刷新主体：失败抛出时由调用方 recordCrash 兜底。 */
+    private fun runOne(context: Context, monitorId: String, source: String, markManual: Boolean): Outcome {
+        val dao = MonitorDatabase.dao(context)
+        val m = dao.monitor(monitorId) ?: return Outcome(false, "实例不存在")
+        val now = System.currentTimeMillis()
+        val prev = dao.status(monitorId) ?: MonitorStatusEntity.idle(monitorId)
+        dao.upsertStatus(prev.copy(phase = MonitorStatusEntity.PHASE_RUNNING, lastAttemptAt = now, updatedAt = now))
+
+        val adapter = MonitorAdapterRegistry.require(m.sourceId)
+        val result = adapter.fetch(m.apiKey(), m.host)
+        val outcome: Outcome = when (result) {
+            is AdapterResult.Success -> {
+                dao.upsertSnapshot(MonitorSnapshotEntity.of(monitorId, result.level, result.metrics, now))
+                dao.upsertStatus(
+                    prev.copy(
+                        phase = MonitorStatusEntity.PHASE_OK,
+                        lastAttemptAt = now, lastError = "", lastErrorAt = 0L, updatedAt = now,
+                    )
+                )
+                appendTrend(dao, monitorId, result.metrics, now)
+                val msg = describe(result.metrics)
+                dao.insertHistory(
+                    MonitorHistoryEntity(monitorId = monitorId, time = now, source = source, ok = true, message = msg)
+                )
+                Outcome(true, msg)
+            }
+            is AdapterResult.Failure -> {
+                dao.upsertStatus(
+                    prev.copy(
+                        phase = MonitorStatusEntity.PHASE_FAIL,
+                        lastAttemptAt = now, lastError = result.message, lastErrorAt = now, updatedAt = now,
+                    )
+                )
+                dao.insertHistory(
+                    MonitorHistoryEntity(
+                        monitorId = monitorId, time = now, source = source,
+                        ok = false, message = "${result.kind}：${result.message}",
+                    )
+                )
+                Outcome(false, result.message)
+            }
+        }
+        if (markManual) {
+            dao.upsertStatus((dao.status(monitorId) ?: prev).copy(lastManualAt = now, updatedAt = now))
+        }
+        dao.trimHistory(monitorId, HISTORY_KEEP)
+        MonitorRepository.trimTrend(context)
+        WidgetUpdater.updateAll(context)
+        return outcome
+    }
+
+    private fun recordCrash(context: Context, monitorId: String, t: Throwable, source: String): Outcome {
+        val dao = MonitorDatabase.dao(context)
+        val now = System.currentTimeMillis()
+        val prev = dao.status(monitorId) ?: MonitorStatusEntity.idle(monitorId)
+        val msg = t.message ?: t.javaClass.simpleName
+        dao.upsertStatus(
+            prev.copy(
+                phase = MonitorStatusEntity.PHASE_FAIL,
+                lastAttemptAt = now, lastError = msg, lastErrorAt = now, updatedAt = now,
+            )
+        )
+        dao.insertHistory(MonitorHistoryEntity(monitorId = monitorId, time = now, source = source, ok = false, message = msg))
+        dao.trimHistory(monitorId, HISTORY_KEEP)
+        WidgetUpdater.updateAll(context)
+        return Outcome(false, msg)
+    }
+
+    /** 主指标写趋势：COUNT 同时带百分比与数额，AMOUNT 只带金额，PERCENTAGE 只带百分比。 */
+    private fun appendTrend(dao: MonitorDao, monitorId: String, metrics: List<MonitorMetric>, now: Long) {
+        val main = MonitorMetric.primaryOf(metrics) ?: return
+        val pct = main.remainingPercent?.toInt()
+        val value = if (main.type == MetricType.PERCENTAGE) null else main.currentValue
+        if (pct == null && value == null) return
+        dao.insertTrend(MonitorTrendEntity(monitorId = monitorId, time = now, pct = pct, value = value))
+    }
+
+    /** 历史摘要：最多两个指标，金额/数额按类型格式化。 */
+    private fun describe(metrics: List<MonitorMetric>): String =
+        metrics.take(2).joinToString(" · ") { m ->
+            val v = when (m.type) {
+                MetricType.AMOUNT -> String.format(Locale.US, "¥%,.2f", m.currentValue)
+                MetricType.COUNT, MetricType.DURATION ->
+                    if (m.totalValue > 0) String.format(Locale.US, "%,.0f/%,.0f", m.currentValue, m.totalValue)
+                    else String.format(Locale.US, "%,.0f", m.currentValue)
+                MetricType.PERCENTAGE -> "${m.remainingPercent?.toInt() ?: 0}%"
+            }
+            if (m.label.isBlank()) v else "${m.label} $v"
+        }
+}

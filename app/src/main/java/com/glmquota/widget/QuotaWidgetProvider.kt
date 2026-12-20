@@ -8,6 +8,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import com.glmquota.widget.data.MonitorRepository
+import com.glmquota.widget.data.RefreshEngine
 
 /** 2×1 详细卡片：5 小时主指标 + 剩余数值 + 重置倒计时 + 周窗口小字 + 刷新按钮。 */
 class QuotaWidgetProvider : AppWidgetProvider() {
@@ -39,24 +41,18 @@ class QuotaWidgetProvider : AppWidgetProvider() {
         if (QuotaStore.hasKey(context)) RefreshScheduler.scheduleImmediate(context)
     }
 
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        for (id in appWidgetIds) MonitorRepository.deleteBinding(context, id)
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        if (intent.action == ACTION_CYCLE_METRIC) {
-            val mode = QuotaStore.cycleMetricMode(context)
-            val label = when (mode) {
-                1 -> "5 小时窗口"
-                2 -> "每周窗口"
-                else -> "自动（主窗口）"
-            }
-            WidgetUpdater.updateAll(context)
-            Toast.makeText(context.applicationContext, "主指标：$label", Toast.LENGTH_SHORT).show()
-            return
-        }
         if (intent.action == ACTION_REFRESH) {
             val pending = goAsync()
             Thread {
                 try {
-                    val outcome = QuotaRefreshFlow.manualRefresh(context)
+                    val outcome = RefreshEngine.manualRefreshAll(context)
                     Handler(Looper.getMainLooper()).post {
                         Toast.makeText(context.applicationContext, outcome.message, Toast.LENGTH_SHORT).show()
                     }

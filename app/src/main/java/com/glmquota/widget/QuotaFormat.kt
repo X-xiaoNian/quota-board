@@ -11,6 +11,13 @@ object QuotaFormat {
     /** 金额（分 → ¥x.xx），余额型窗口（DeepSeek）使用。 */
     fun money(cents: Long): String = String.format(Locale.US, "¥%,.2f", cents / 100.0)
 
+    /** 金额（元，Double → ¥x.xx），v12 指标模型直接存真实金额。 */
+    fun moneyYuan(v: Double): String = String.format(Locale.US, "¥%,.2f", v)
+
+    /** 紧凑金额：≥100 元省略小数，小组件小字号场景使用。 */
+    fun moneyCompact(v: Double): String =
+        if (v >= 100.0) String.format(Locale.US, "¥%,.0f", v) else moneyYuan(v)
+
     fun clock(ts: Long): String =
         if (ts <= 0L) "" else SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ts))
 

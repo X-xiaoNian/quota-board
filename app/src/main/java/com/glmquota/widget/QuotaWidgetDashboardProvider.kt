@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.os.Bundle
+import com.glmquota.widget.data.MonitorRepository
 
 /** 2×2 双环仪表盘：外环 5 小时、内环每周，中间主指标 + 倒计时 + 24h 折线。 */
 class QuotaWidgetDashboardProvider : AppWidgetProvider() {
@@ -33,5 +34,10 @@ class QuotaWidgetDashboardProvider : AppWidgetProvider() {
         super.onEnabled(context)
         RefreshScheduler.ensureScheduled(context)
         if (QuotaStore.hasKey(context)) RefreshScheduler.scheduleImmediate(context)
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        for (id in appWidgetIds) MonitorRepository.deleteBinding(context, id)
     }
 }

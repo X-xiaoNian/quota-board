@@ -4,6 +4,7 @@ import java.util.Properties
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("com.google.devtools.ksp")
 }
 
 // 发布签名：keystore.properties + release.keystore 均不进 git；缺失时 release 不指定签名
@@ -21,8 +22,8 @@ android {
         applicationId = "com.glmquota.widget"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.10.0"
+        versionCode = 11
+        versionName = "1.11.0"
     }
 
     signingConfigs {
@@ -63,4 +64,7 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
+    implementation("androidx.room:room-runtime:2.6.1")
+    implementation("androidx.room:room-ktx:2.6.1")
+    ksp("androidx.room:room-compiler:2.6.1")
 }

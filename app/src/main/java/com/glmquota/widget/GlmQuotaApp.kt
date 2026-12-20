@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import androidx.core.content.ContextCompat
+import com.glmquota.widget.data.MonitorRepository
 
 /**
  * 动态注册系统主题 / 壁纸变化广播：清掉 WallpaperManager 亮度缓存并重绘全部小组件，
@@ -22,6 +23,13 @@ class GlmQuotaApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // v12：后台线程完成旧数据迁移（幂等），避免 UI 首次访问时在主线程建库。
+        Thread {
+            try {
+                MonitorRepository.ensureMigrated(this@GlmQuotaApp)
+            } catch (_: Throwable) {
+            }
+        }.start()
         try {
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_CONFIGURATION_CHANGED)

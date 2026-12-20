@@ -31,7 +31,6 @@
     <string name="widget_label_wide">余量看板 · 横条</string>
     <string name="widget_description_wide">4×1 横条：5 小时与每周窗口进度条、实时倒计时</string>
     <string name="widget_small_hint">5h</string>
-    <string name="action_refresh">刷新</string>
 
     <!-- v5 首页（设计规范重构） -->
     <string name="app_title_main">余量概览</string>
@@ -102,4 +101,42 @@
     <string name="settings_about_desc">余量看板 · 1.0</string>
     <string name="settings_about_hint">所有配置仅保存在本机，不会上传。</string>
     <string name="settings_future_hint">用量来源采用可扩展结构，后续版本可继续接入其他用量。</string>
+    <!-- v12 多监控总览 -->
+    <string name="home_subtitle">多平台 · 多账号监控总览</string>
+    <string name="home_stat_total_label">监控实例</string>
+    <string name="home_stat_ok_label">正常</string>
+    <string name="home_stat_bad_label">异常</string>
+    <string name="home_filter_all">全部</string>
+    <string name="action_add_monitor">+ 添加监控</string>
+    <string name="home_empty">还没有监控实例\n点击「添加监控」开始使用</string>
+    <string name="action_refresh">刷新</string>
+    <string name="action_back">‹ 返回</string>
+    <string name="action_edit">编辑</string>
+    <string name="action_delete">删除实例</string>
+    <string name="action_verify_and_save">验证并保存</string>
+    <string name="add_title">添加监控</string>
+    <string name="add_pick_platform">选择平台</string>
+    <string name="add_name_label">实例名称</string>
+    <string name="add_name_hint">留空自动生成</string>
+    <string name="add_host_hint">可选：自建中转或代理地址，留空使用官方地址</string>
+    <string name="key_label">API Key</string>
+    <string name="detail_history_title">刷新历史</string>
+    <string name="detail_history_empty">暂无刷新记录</string>
+    <string name="widget_config_title">小组件设置</string>
+    <string name="widget_config_mode_label">显示模式</string>
+    <string name="widget_mode_single">单实例</string>
+    <string name="widget_mode_overview">多实例汇总</string>
+    <string name="widget_config_empty">暂无监控实例，请先在应用中添加</string>
+    <string name="widget_config_save">保存配置</string>
+    <string name="pick_selected_mark">✓</string>
+    <string name="widget_overview_title">监控概览</string>
+    <string name="action_refresh_all">全部刷新</string>
+    <string name="settings_subtitle_v12">多平台 · 多账号 · 本地保存</string>
+    <string name="settings_section_entry">监控管理</string>
+    <string name="settings_entry_hint">新增、编辑、删除监控实例请在首页进行，这里提供全局动作。</string>
+    <string name="settings_section_appearance">小组件外观</string>
+    <string name="app_hero_text">Q</string>
+    <string name="detail_title">监控详情</string>
+    <string name="source_glm">智谱 GLM</string>
+    <string name="source_deepseek">DeepSeek</string>
 </resources>

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-    android:configure="com.glmquota.widget.QuotaConfigActivity"
+    android:configure="com.glmquota.widget.WidgetConfigActivity"
     android:description="@string/widget_description_medium"
     android:initialLayout="@layout/widget_quota_medium"
     android:minHeight="110dp"

@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.os.Bundle
+import com.glmquota.widget.data.MonitorRepository
 
 /** 4×1 横条：5 小时与每周窗口两条进度条 + 倒计时 + 刷新按钮。 */
 class QuotaWidgetWideProvider : AppWidgetProvider() {
@@ -33,5 +34,10 @@ class QuotaWidgetWideProvider : AppWidgetProvider() {
         super.onEnabled(context)
         RefreshScheduler.ensureScheduled(context)
         if (QuotaStore.hasKey(context)) RefreshScheduler.scheduleImmediate(context)
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        for (id in appWidgetIds) MonitorRepository.deleteBinding(context, id)
     }
 }

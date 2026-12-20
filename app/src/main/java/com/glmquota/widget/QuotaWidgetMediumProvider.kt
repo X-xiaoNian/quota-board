@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.os.Bundle
+import com.glmquota.widget.data.MonitorRepository
 
 /** 4×2 中尺寸：5 小时 + 每周百分比并排、两条进度条、更新时间。 */
 class QuotaWidgetMediumProvider : AppWidgetProvider() {
@@ -33,5 +34,10 @@ class QuotaWidgetMediumProvider : AppWidgetProvider() {
         super.onEnabled(context)
         RefreshScheduler.ensureScheduled(context)
         if (QuotaStore.hasKey(context)) RefreshScheduler.scheduleImmediate(context)
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        for (id in appWidgetIds) MonitorRepository.deleteBinding(context, id)
     }
 }

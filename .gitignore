@@ -21,3 +21,6 @@ keystore.properties
 # Temp tooling downloaded during packaging work
 .builder-jar/
 .builder-jar.zip
+
+# Locally downloaded JDK used for jlink (outside mirrors of the build)
+.tmp-jdk/

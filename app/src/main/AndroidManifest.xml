@@ -21,6 +21,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+
+        <!-- v12：桌面小组件绑定流程（单实例 / 多实例总览） -->
+        <activity
+            android:name=".WidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/widget_config_title">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
             </intent-filter>
@@ -32,6 +39,16 @@
             android:label="@string/settings_title"
             android:launchMode="singleTop" />
 
+        <activity
+            android:name=".AddMonitorActivity"
+            android:exported="false"
+            android:label="@string/add_title"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".MonitorDetailActivity"
+            android:exported="false"
+            android:label="@string/detail_title" />
         <receiver
             android:name=".QuotaWidgetProvider"
             android:exported="true"
