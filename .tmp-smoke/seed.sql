@@ -1,0 +1,14 @@
+DELETE FROM monitors; DELETE FROM monitor_snapshots; DELETE FROM monitor_status; DELETE FROM monitor_history; DELETE FROM monitor_trend; DELETE FROM widget_bindings;
+INSERT INTO monitors VALUES('glm-main','glm','GLM 主账号','x-seed','open.bigmodel.cn',1,0,20,1797778962638,1797778962638);
+INSERT INTO monitors VALUES('ds-main','deepseek','DeepSeek 余额','x-seed','api.deepseek.com',1,1,10,1797778962638,1797778962638);
+INSERT INTO monitors VALUES('glm-backup','glm','GLM 备用 Key','x-seed','open.bigmodel.cn',0,2,20,1797778962638,1797778962638);
+INSERT INTO monitor_snapshots VALUES('glm-main','normal','[{"id":"5h_main","label":"5 小时窗口","type":"COUNT","currentValue":7.2,"totalValue":10,"unit":"","resetAt":1797787962638,"remainingPercent":72.0},{"id":"weekly_second","label":"每周窗口","type":"COUNT","currentValue":214.0,"totalValue":500,"unit":"","resetAt":1798041762638,"remainingPercent":42.8}]',1797778962638);
+INSERT INTO monitor_snapshots VALUES('ds-main','DeepSeek','[{"id":"balance_main","label":"账户余额","type":"AMOUNT","currentValue":58.64,"totalValue":200,"unit":"元","resetAt":0,"remainingPercent":29.3},{"id":"granted_second","label":"赠送余额（含于总额）","type":"AMOUNT","currentValue":50.0,"totalValue":200,"unit":"元","resetAt":0,"remainingPercent":25.0}]',1797778962638);
+INSERT INTO monitor_status VALUES('glm-main',2,1797778962638,'',0,1797778962638,1797778962638);
+INSERT INTO monitor_status VALUES('ds-main',2,1797778962638,'',0,1797778962638,1797778962638);
+INSERT INTO monitor_status VALUES('glm-backup',3,1797778962638,'KEY_INVALID: 401 Unauthorized',1797778962638,0,1797778962638);
+INSERT INTO monitor_history(monitorId,time,source,ok,message) VALUES('glm-main',1797778962638,'手动','1','');
+INSERT INTO monitor_history(monitorId,time,source,ok,message) VALUES('glm-main',1797782562638,'自动','1','');
+INSERT INTO monitor_history(monitorId,time,source,ok,message) VALUES('ds-main',1797782562638,'自动','1','');
+INSERT INTO monitor_history(monitorId,time,source,ok,message) VALUES('glm-backup',1797782562638,'自动','0','KEY_INVALID: 401 Unauthorized');
+INSERT INTO monitor_trend(monitorId,time,pct,value) VALUES('glm-main',1797771762638,64,NULL),('glm-main',1797771762638+5400000,68,NULL),('glm-main',1797771762638+10800000,71,NULL),('glm-main',1797771762638+16200000,66,NULL),('glm-main',1797771762638+21600000,72,NULL),('glm-main',1797771762638+27000000,75,NULL),('glm-main',1797771762638+32400000,70,NULL),('glm-main',1797771762638+37800000,72,NULL),('glm-main',1797771762638+43200000,69,NULL),('glm-main',1797771762638+48600000,73,NULL),('glm-main',1797771762638+54000000,71,NULL),('glm-main',1797771762638+59400000,72,NULL),('ds-main',1797771762638,62.0,NULL),('ds-main',1797771762638+3600000,60.5,NULL),('ds-main',1797771762638+7200000,59.8,NULL),('ds-main',1797771762638+10800000,58.64,NULL);

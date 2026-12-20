@@ -611,7 +611,6 @@ object WidgetRenderer {
         rv.setTextColor(R.id.tv_lg_title, pal.text)
         rv.setTextColor(R.id.tv_lg_period, pal.muted)
         rv.setTextColor(R.id.tv_lg_meta, pal.good)
-        rv.setTextColor(R.id.tv_lg_total_percent, pal.text)
         rv.setTextColor(R.id.tv_lg_total_label, pal.muted)
         rv.setTextColor(R.id.tv_lg_hourly_title, pal.sub)
         rv.setTextColor(R.id.tv_lg_hourly_amount, pal.value)
@@ -631,12 +630,15 @@ object WidgetRenderer {
         val h = s.primary
         val w = s.secondary
         val mp = h?.pct
-        if (h != null) {
-            rv.setTextViewText(R.id.tv_lg_total_percent, h.compact)
-            rv.setTextColor(R.id.tv_lg_total_percent, vmColor(context, h))
-        } else {
-            rv.setTextViewText(R.id.tv_lg_total_percent, "—%")
-        }
+        rv.setImageViewBitmap(
+            R.id.iv_lg_ring,
+            ringBitmapLabeled(
+                context,
+                mp,
+                (74 * context.resources.displayMetrics.density).toInt(),
+                if (mp != null) "$mp%" else "—%",
+            ),
+        )
         rv.setTextViewText(
             R.id.tv_lg_total_label,
             when {
@@ -717,6 +719,24 @@ object WidgetRenderer {
             }
             canvas.drawArc(rect, -90f, 360f * p / 100f, false, prog)
         }
+    }
+
+    /** 大板左侧的简约圆环：环形进度 + 圆心数字。 */
+    private fun ringBitmapLabeled(
+        context: Context, percent: Int?, sizePx: Int, text: String,
+    ): Bitmap {
+        val bmp = ringBitmap(context, percent, sizePx)
+        val canvas = Canvas(bmp)
+        val pal = WidgetStyle.palette(context)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            textSize = sizePx * 0.26f
+            isFakeBoldText = true
+            color = if (percent == null) pal.muted else statusColor(context, percent.coerceIn(0, 100))
+        }
+        val baseline = sizePx / 2f - (paint.descent() + paint.ascent()) / 2f
+        canvas.drawText(text, sizePx / 2f, baseline, paint)
+        return bmp
     }
 
     private fun configPendingIntent(context: Context, appWidgetId: Int): PendingIntent {
