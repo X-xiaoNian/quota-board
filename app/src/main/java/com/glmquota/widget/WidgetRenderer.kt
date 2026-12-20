@@ -158,48 +158,90 @@ object WidgetRenderer {
         WidgetStyle.applyBackground(rv, context, R.id.overview_root)
         rv.setOnClickPendingIntent(R.id.overview_root, configPendingIntent(context, appWidgetId))
         rv.setTextViewText(R.id.tv_overview_title, "监控概览")
+        rv.setTextColor(R.id.tv_overview_title, pal.muted)
+        rv.setTextColor(R.id.tv_overview_count, pal.muted)
 
         rv.removeAllViews(R.id.overview_rows)
         val rows = instanceIds(context, appWidgetId)
             .mapNotNull { MonitorRepository.monitor(context, it) }
-            .take(8)
+
+        fun newCard(): RemoteViews {
+            val card = RemoteViews(context.packageName, R.layout.widget_overview_card)
+            card.setInt(
+                R.id.ov_card,
+                "setBackgroundResource",
+                if (WidgetStyle.isDark(context)) R.drawable.widget_card_bg_dark
+                else R.drawable.widget_card_bg_light,
+            )
+            card.setTextColor(R.id.ov_name, pal.text)
+            card.setTextColor(R.id.ov_value, pal.value)
+            card.setTextColor(R.id.ov_sub, pal.foot)
+            return card
+        }
 
         if (rows.isEmpty()) {
             rv.setTextViewText(R.id.tv_overview_count, "")
-            val empty = RemoteViews(context.packageName, R.layout.widget_overview_item)
+            val empty = newCard()
             empty.setInt(R.id.ov_dot, "setBackgroundColor", pal.muted)
             empty.setTextViewText(R.id.ov_name, "点击添加监控实例")
-            empty.setTextViewText(R.id.ov_value, "")
+            empty.setTextViewText(R.id.ov_value, "—")
+            empty.setTextViewText(R.id.ov_sub, "")
             rv.addView(R.id.overview_rows, empty)
             return rv
         }
 
+        // 先算每张卡的渲染数据（含未显示的实例，保证计数准确），再渲染前 4 张。
+        data class OverviewItem(
+            val inst: MonitorInstanceEntity,
+            val color: Int,
+            val value: String,
+            val sub: String,
+        )
+
         var okCount = 0
-        for (inst in rows) {
+        val items = rows.map { inst ->
             val status = MonitorRepository.status(context, inst.id)
             val running = status?.phase == MonitorStatusEntity.PHASE_RUNNING
             val failed = status?.phase == MonitorStatusEntity.PHASE_FAIL
-            val primary = MonitorRepository.snapshot(context, inst.id)?.primary()
+            val snap = MonitorRepository.snapshot(context, inst.id)
+            val primary = snap?.primary()
+            val second = snap?.second()
             val pct = if (primary?.type == MetricType.AMOUNT) null else primary?.remainingPercent?.toInt()
             val low = pct != null && isLow(context, pct)
-            if (!running && !failed) okCount++
+            if (inst.enabled && !running && !failed) okCount++
             val color = when {
                 running -> pal.accent
                 failed -> pal.error
+                !inst.enabled -> pal.muted
                 low -> pal.warn
                 else -> pal.good
             }
             val value = when {
                 running -> "…"
+                !inst.enabled -> "—"
                 pct != null -> "$pct%"
                 primary != null -> QuotaFormat.moneyCompact(primary.currentValue)
                 else -> "—"
             }
-            val item = RemoteViews(context.packageName, R.layout.widget_overview_item)
-            item.setInt(R.id.ov_dot, "setBackgroundColor", color)
-            item.setTextViewText(R.id.ov_name, inst.name)
-            item.setTextViewText(R.id.ov_value, value)
-            rv.addView(R.id.overview_rows, item)
+            val sub = when {
+                running -> "刷新中…"
+                !inst.enabled -> "已停用"
+                failed -> (status?.lastError ?: "").ifBlank { "刷新失败" }.take(20)
+                second != null ->
+                    if (second.type == MetricType.AMOUNT) QuotaFormat.moneyCompact(second.currentValue)
+                    else second.label + " " + (second.remainingPercent?.toInt()?.toString() ?: "") + "%"
+                else -> ""
+            }
+            OverviewItem(inst, color, value, sub)
+        }
+
+        for (item in items.take(4)) {
+            val card = newCard()
+            card.setInt(R.id.ov_dot, "setBackgroundColor", item.color)
+            card.setTextViewText(R.id.ov_name, item.inst.name)
+            card.setTextViewText(R.id.ov_value, item.value)
+            card.setTextViewText(R.id.ov_sub, item.sub)
+            rv.addView(R.id.overview_rows, card)
         }
 
         rv.setTextViewText(
