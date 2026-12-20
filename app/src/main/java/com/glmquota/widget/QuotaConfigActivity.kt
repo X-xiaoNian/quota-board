@@ -193,23 +193,31 @@ class QuotaConfigActivity : Activity() {
 
         activeAnims.forEach { it.cancel() }
         activeAnims.clear()
+        val mainW = snap?.let { mainWindowOf(it) }
+        val secondW = snap?.let { secondWindowOf(it) }
+        findViewById<TextView>(R.id.tv_hourly_name).text =
+            if (snap?.isBalanceSource == true) "账户余额" else "5 小时窗口"
+        findViewById<TextView>(R.id.tv_weekly_name).text =
+            if (snap?.isBalanceSource == true) "赠送余额" else "每周窗口"
         bindWindow(
-            snap?.hourly, tvHourlyPercent, tvHourlyAmount, tvHourlyUsed, tvHourlyReset, barHourly,
+            mainW, tvHourlyPercent, tvHourlyAmount, tvHourlyUsed, tvHourlyReset, barHourly,
             lastHourlyPercent
         )
-        lastHourlyPercent = snap?.hourly?.remainingPercent
+        lastHourlyPercent = mainW?.remainingPercent
         bindWindow(
-            snap?.weekly, tvWeeklyPercent, tvWeeklyAmount, tvWeeklyUsed, tvWeeklyReset, barWeekly,
+            secondW, tvWeeklyPercent, tvWeeklyAmount, tvWeeklyUsed, tvWeeklyReset, barWeekly,
             lastWeeklyPercent
         )
-        lastWeeklyPercent = snap?.weekly?.remainingPercent
+        lastWeeklyPercent = secondW?.remainingPercent
 
         // AccountStatus
         when {
             snap != null -> {
                 tvAccountStatus.text = getString(R.string.account_status_ok)
                 tvAccountStatus.setTextColor(getColor(R.color.ui_success))
-                tvAccountLevel.text = "等级 ${snap.level.ifBlank { "—" }}"
+                tvAccountLevel.text =
+                    if (snap.isBalanceSource) snap.level.ifBlank { "DeepSeek" }
+                    else "等级 ${snap.level.ifBlank { "—" }}"
                 tvAccountDetail.text = QuotaRepository.summary(snap) +
                     if (err.isNotEmpty()) "  ⚠ $err（显示上次数据）" else ""
                 tvAccountUpdated.text = "最近更新：${QuotaFormat.dateTime(snap.fetchedAt)}"
@@ -231,13 +239,13 @@ class QuotaConfigActivity : Activity() {
         }
 
         // 状态颜色：余量低警示
-        snap?.hourly?.let {
+        mainW?.let {
             val c = colorFor(it.remainingPercent)
             tvHourlyPercent.setTextColor(c)
             barHourly.progressTintList = ColorStateList.valueOf(c)
         }
             ?: tvHourlyPercent.setTextColor(getColor(R.color.ui_ink))
-        snap?.weekly?.let {
+        secondW?.let {
             val c = colorFor(it.remainingPercent)
             tvWeeklyPercent.setTextColor(c)
             barWeekly.progressTintList = ColorStateList.valueOf(c)
@@ -266,10 +274,24 @@ class QuotaConfigActivity : Activity() {
         }
         val pct = w.remainingPercent
         animateWindow(percent, bar, lastPercent ?: 0, pct)
-        amount.text = "剩余 ${QuotaFormat.number(w.remaining)} / ${QuotaFormat.number(w.usage)}"
-        used.text = "已用 ${QuotaFormat.number(w.used)} · ${w.percentage.roundToInt()}%"
+        amount.text = if (w.isBalance)
+            "余额 ${QuotaFormat.money(w.remaining)} / 参考 ${QuotaFormat.money(w.usage)}"
+        else
+            "剩余 ${QuotaFormat.number(w.remaining)} / ${QuotaFormat.number(w.usage)}"
+        used.text = "已用 ${
+            if (w.isBalance) QuotaFormat.money(w.used) else QuotaFormat.number(w.used)
+        } · ${w.percentage.roundToInt()}%"
         reset.text = QuotaFormat.resetText(w.resetAt)
     }
+
+    /** 首页两张卡的主/次窗口：与小组件同口径（余额型自动落到余额窗口）。 */
+    private fun mainWindowOf(snap: QuotaSnapshot): QuotaWindow? = when (QuotaStore.metricMode(this)) {
+        1 -> snap.hourly ?: snap.primary
+        2 -> snap.weekly ?: snap.primary
+        else -> snap.primary
+    }
+
+    private fun secondWindowOf(snap: QuotaSnapshot): QuotaWindow? = snap.weekly ?: snap.granted
 
     /**
      * 方向 1：数字滚动与进度条联动。同一个 ValueAnimator（650ms 减速）同时换算

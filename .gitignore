@@ -8,3 +8,16 @@ app/build/
 
 # Local machine SDK path
 local.properties
+
+# Release signing (never commit)
+keystore.properties
+*.keystore
+*.jks
+
+# Local build caches created by build.ps1
+.gradle-home/
+.android-user/
+
+# Temp tooling downloaded during packaging work
+.builder-jar/
+.builder-jar.zip

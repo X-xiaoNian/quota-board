@@ -3,8 +3,8 @@
 用于 vivo 手机桌面显示的 Android 用量看板 AppWidget：当前接入智谱 GLM Coding Plan 的 5 小时窗口 / 每周窗口余量，已预留多用量来源扩展。
 
 - 包名：`com.glmquota.widget`
-- 项目目录：`D:\rea\glm-quota-widget`
-- 产物：`D:\rea\glm-quota-widget\app\build\outputs\apk\debug\app-debug.apk`
+- 项目目录：`D:\workspace\quota-board`
+- 产物：`app\build\outputs\apk\release\app-release.apk`（正式签名）/ `app\build\outputs\apk\debug\app-debug.apk`
 
 ## 功能
 
@@ -25,9 +25,10 @@
 ## 目录结构
 
 ```
-D:\rea\glm-quota-widget\
+D:\workspace\quota-board\
 ├─ settings.gradle.kts
 ├─ build.gradle.kts
+├─ build.ps1                        # 一键构建（默认 assembleRelease）
 ├─ gradle.properties
 ├─ local.properties                 # sdk.dir=D:/rea/tools/android-sdk
 └─ app\
@@ -54,7 +55,7 @@ D:\rea\glm-quota-widget\
          └─ values\{strings,colors,themes}.xml + values-night\{colors,themes}.xml
 ```
 
-辅助脚本：`D:\rea\tools\gen_previews.py`（生成两枚 previewImage 的 Pillow 脚本）。
+辅助脚本：`tools\gen_previews.py`（生成两枚 previewImage 的 Pillow 脚本）。
 
 ## 构建
 
@@ -66,20 +67,28 @@ D:\rea\glm-quota-widget\
 - Gradle 缓存：`D:\rea\tools\gradle-home`
 
 ```powershell
-$env:JAVA_HOME='D:\IntelliJ IDEA 2025.1.1.1\jbr'
-$env:ANDROID_HOME='D:\rea\tools\android-sdk'
-$env:ANDROID_SDK_ROOT='D:\rea\tools\android-sdk'
-$env:ANDROID_USER_HOME='D:\rea\tools\android-user'   # 避免读写 C:\Users\...\.android（本机沙箱不可写）
-$env:GRADLE_USER_HOME='D:\rea\tools\gradle-home'
-Set-Location D:\rea\glm-quota-widget
-& D:\rea\tools\gradle-8.10.2\bin\gradle.bat --no-daemon assembleDebug
+.\build.ps1                    # assembleRelease（默认，正式签名）
+.\build.ps1 assembleDebug
+.\build.ps1 lintDebug
+# 若执行策略拦截本地脚本：
+pwsh -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-产物：`app\build\outputs\apk\debug\app-debug.apk`（debug 签名，可直接安装）。
+脚本固化 JAVA_HOME / ANDROID_HOME，并把 GRADLE_USER_HOME、ANDROID_USER_HOME 指到仓库内 `.gradle-home`、`.android-user`（已 gitignore）；`local.properties` 提供 `sdk.dir`，同样不入库。
+
+本机注意：工作区根目录带 Low 完整性标签（沙箱配置所致），`app` 下的构建输出目录必须继承该标签，否则 aapt2 对 PNG 报 `file failed to compile`。当前 `app` 目录已重建为带标签；若重建 `app` 目录，请保持它直接位于仓库根下创建。
+
+产物：
+
+- 正式包 `app\build\outputs\apk\release\app-release.apk`：签名来自 `release.keystore`（RSA 2048，别名 `quotaboard`，有效期 30 年）+ `keystore.properties`，两者均已 gitignore；丢失需重新生成（相同 alias 重新签名即可覆盖安装）。
+- 混淆映射 `app\build\outputs\mapping\release\mapping.txt`：R8 已启用（minify+shrinkResources），崩溃堆栈反解需要保留每次发版对应的 mapping。
+- debug 包 `app\build\outputs\apk\debug\app-debug.apk`。
+
+版本号在 `app/build.gradle.kts`：当前 `versionCode=9` / `versionName="1.9.0"`。
 
 ## 手机安装 / 使用
 
-1. 把 `app-debug.apk` 传到 vivo 手机（微信文件传输 / 网盘 / USB）→ 文件管理器点开 → 允许未知来源 → 安装。
+1. 把 `app-release.apk`（或 debug 包）传到 vivo 手机（微信文件传输 / 网盘 / USB）→ 文件管理器点开 → 允许未知来源 → 安装。
 2. 长按桌面空白 → 组件 / 原子组件 → 找到「GLM 余量」→ 拖到桌面（会打开配置页）。
 3. 粘贴智谱开放平台 API Key → 点「验证并保存」→ 显示验证结果后保存。
    API Host 默认 `open.bigmodel.cn`，国际版填 `api.z.ai`。
@@ -141,7 +150,7 @@ Authorization: Bearer <用户 API Key>
 - 六种小组件：2×1 详细、1×1 圆环、2×2 小尺寸（重做：GLM 标识 + 5 小时窗口 + 大百分比 + 单进度条）、4×1 横条、4×2 中尺寸 `QuotaWidgetMediumProvider`（双指标并排）、4×3 大尺寸 `QuotaWidgetLargeProvider`（完整指标 + 等级 + 更新时间）。
 - 新增：`widget_quota_medium.xml` / `widget_quota_large.xml` / `quota_widget_info_medium.xml` / `quota_widget_info_large.xml` / `QuotaWidgetMediumProvider.kt` / `QuotaWidgetLargeProvider.kt` / `widget_preview_medium.png` / `widget_preview_large.png` / `values/dimens.xml` / `bg_card_large.xml` / `bg_brand_mark.xml` / `bg_pill_soft.xml` / `bg_dot.xml`。
 - `WidgetUpdater.updateAll` 现在遍历六种 Provider；`WidgetRenderer.buildMedium` / `buildLarge` 新增。
-- 设计规范文档：`D:\rea\glm-quota-widget\DESIGN.md`。
+- 设计规范文档：仓库内 `DESIGN.md`。
 
 ## v6 小组件视觉重做（2026-12-19）
 
@@ -152,7 +161,7 @@ Authorization: Bearer <用户 API Key>
 - 4×3 `widget_quota_large`：大百分比 + 整体状态；5 小时 / 每周双窗口竖列（百分比、7dp 进度条、amount、重置）；右上「● 本地连接正常」、Coding Plan、刷新按钮。
 - 新增资源：`widget_glass_bg.xml`（#F0FFFFFF 玻璃底 24dp 圆角）、`widget_progress_bar.xml`（蓝→紫渐变）、`bg_brand_mark_sm.xml`、`widget_chip_bg.xml`；新增 `widget_line`、`widget_sub`、`widget_value`、`widget_caption`、`widget_foot`、`widget_chip_bg`、`widget_ring_track` 色值。
 - `WidgetRenderer.buildDashboard` / `buildMedium` / `buildLarge` 按新 ID 重写；`drawRing` 轨道改用 `widget_ring_track`（#E8F1EE）。
-- 预览图 v6：`widget_preview_dashboard.png` 480×480、medium 960×294、large 1100×270（`D:\rea\tools\gen_previews.py`）。
+- 预览图 v6：`widget_preview_dashboard.png` 480×480、medium 960×294、large 1100×270（`tools\gen_previews.py`）。
 
 ## v6.1 修复（2026-12-19）
 
@@ -183,8 +192,26 @@ Authorization: Bearer <用户 API Key>
 - AndroidManifest 注册 `SettingsActivity`（exported=false，`@string/settings_title`，singleTop）。
 - `assembleDebug` BUILD SUCCESSFUL in 28s（build_v9.log）；`lintDebug` BUILD SUCCESSFUL：0 errors, 174 warnings。APK 3,151,615 B。
 
+## v10 发布化（2026-12-20）
+
+- 版本号对齐 v9：`versionCode=9`、`versionName="1.9.0"`。
+- 正式签名：`release.keystore` + `keystore.properties`（均 gitignore）；`app/build.gradle.kts` 的 `signingConfigs` 读取该文件，缺失时 release 构建不指定签名（仅出未签名包作兜底）。
+- release 开启 `isMinifyEnabled` + `isShrinkResources` + `proguard-android-optimize`，新增 `app/proguard-rules.pro`（当前仅保留行号属性；WorkManager / androidx 自带 consumer 规则）。
+- 自适应图标：`mipmap-anydpi-v26/ic_launcher.xml`（minSdk 26 全覆盖，无需 legacy mipmap），背景纯色 `ic_launcher_bg` + 前景 `drawable/ic_launcher_foreground.xml` 白色圆环图案；Manifest `android:icon` 改为 `@mipmap/ic_launcher`，删除旧 `drawable/ic_launcher.xml`。
+- 新增 `build.ps1` 一键构建；预览图脚本 `tools/gen_previews.py` 收进仓库；README 路径全部修正为 quota-board。
+
+## v11 DeepSeek 开放平台接入（v1.10.0，2026-12-20）
+
+- 新来源：`QuotaSourceCatalog` 增 `deepseek`（徽标 D，api.deepseek.com）；`QuotaApi.fetch(sourceId, key, host, baselineCents)` 按 id 分发——GLM 走 `open.bigmodel.cn/api/monitor/usage/quota/limit`（Bearer 失败自动裸 Key 重试一次），DeepSeek 走 `api.deepseek.com/user/balance`（仅 Bearer）。
+- 新解析器 `DeepSeekParser`（`QuotaModels.kt`）：取 `balance_infos` 中 CNY 项，账户余额=unit 8、赠送余额=unit 9，金额以「分」Long 存储；`QuotaFormat.money()` 输出 `¥x.xx`。
+- 余额口径：无官方百分比，用可配置参考线（`balance_baseline_cents`，默认 ¥100）当总量，已用=参考线−余额（下限 0），剩余% = 余额/参考线，沿用低余量预警与状态色；参考线在设置页输入、验证时保存。
+- 多来源存储：`QuotaStore` 的 api_key/host/snapshot 按来源分键（`<键>_<sourceId>`），首次访问 `migrateIfNeeded()` 把 v9 旧键迁到 GLM 名下再删旧键；切换来源后表单/小组件立即跟随，互不串数据。
+- 全部 UI 来源感知：六种小组件 + 首页两张卡的「5h/周」文案与数额行按快照类型切换为「余额/赠送」与金额；设置页来源卡片可点击弹出单选对话框；来源提示、Key 占位、Host 说明、清除确认文案同步更新。
+- 版本号 `versionCode=10`、`versionName="1.10.0"`。安装提示：正式签名与此前 debug 包不同，先卸载旧包再安装 release（`adb uninstall com.glmquota.widget` 或系统内卸载）。
+
 ## 已知不确定项
 
+- DeepSeek 余额口径是「参考线」近似：接口只返回余额本身（total/granted），没有官方用量百分比；本应用用可配置参考线（默认 ¥100）当作总量，已用 = 参考线 − 余额。参考线在设置页可改，验证时保存。
 - 接口真实 schema 未用真实 Key 验证（开发环境无可用 Key）——解析器容错，建议装后按需求文档第 0 步对照「用量统计」页确认。
 - 接口限频未知，已保守：手动刷新 60s 冷却，自动刷新 30 分钟系统 + 15 分钟 WorkManager。
 - vivo 后台冻结可能把 WorkManager 延迟到 30 分钟或更长，按需求文档第 4 条实测。

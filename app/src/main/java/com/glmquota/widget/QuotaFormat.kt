@@ -8,6 +8,9 @@ import java.util.Locale
 object QuotaFormat {
     fun number(n: Long): String = String.format(Locale.US, "%,d", n)
 
+    /** 金额（分 → ¥x.xx），余额型窗口（DeepSeek）使用。 */
+    fun money(cents: Long): String = String.format(Locale.US, "¥%,.2f", cents / 100.0)
+
     fun clock(ts: Long): String =
         if (ts <= 0L) "" else SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ts))
 

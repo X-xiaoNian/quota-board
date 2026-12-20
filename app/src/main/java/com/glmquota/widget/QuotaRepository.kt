@@ -13,7 +13,12 @@ object QuotaRepository {
             return RefreshOutcome(false, "未配置 API Key")
         }
         RefreshFeedback.start(context)
-        val result = QuotaApi.fetch(key, QuotaStore.host(context))
+        val result = QuotaApi.fetch(
+            QuotaStore.sourceId(context),
+            key,
+            QuotaStore.host(context),
+            QuotaStore.balanceBaselineCents(context),
+        )
         return applyResult(context, result, source)
     }
 

@@ -26,13 +26,29 @@ object WidgetRenderer {
 
     private fun isLow(context: Context, pct: Int): Boolean = pct <= QuotaStore.lowThreshold(context)
 
-    /** 「主指标」按 metricMode 选择：0=自动（原 primary），1=5h，2=周。 */
-    private fun chosenWindow(context: Context, snap: QuotaSnapshot): QuotaWindow? =
+    /** 「主指标」按 metricMode 选择：0=自动（primary），1=5h，2=周。余额型快照自动落到余额窗口。 */
+    private fun mainWindow(context: Context, snap: QuotaSnapshot): QuotaWindow? =
         when (QuotaStore.metricMode(context)) {
             1 -> snap.hourly ?: snap.primary
             2 -> snap.weekly ?: snap.primary
             else -> snap.primary
         }
+
+    /** 「次指标」：GLM=周窗口，DeepSeek=赠送余额。 */
+    private fun secondWindow(snap: QuotaSnapshot): QuotaWindow? = snap.weekly ?: snap.granted
+
+    private fun mainShortLabel(snap: QuotaSnapshot): String =
+        if (snap.isBalanceSource) "余额" else "5h"
+
+    private fun secondShortLabel(snap: QuotaSnapshot): String =
+        if (snap.isBalanceSource) "赠送" else "周"
+
+    /** 数额行：余额型显示金额，窗口型显示剩余/总量。 */
+    private fun amountText(w: QuotaWindow): String =
+        if (w.isBalance)
+            "${QuotaFormat.money(w.remaining)} / 参考 ${QuotaFormat.money(w.usage)}"
+        else
+            "剩余 ${QuotaFormat.number(w.remaining)} / ${QuotaFormat.number(w.usage)}"
 
     fun buildDetailed(
         context: Context,
@@ -57,19 +73,21 @@ object WidgetRenderer {
         rv.setOnClickPendingIntent(R.id.tv_percent, cyclePendingIntent(context, appWidgetId))
 
         if (snap != null) {
-            val p = chosenWindow(context, snap)
+            val p = mainWindow(context, snap)
             if (p != null) {
                 rv.setTextViewText(R.id.tv_percent, "${p.remainingPercent}%")
                 rv.setTextColor(R.id.tv_percent, statusColor(context, p.remainingPercent))
                 rv.setTextViewText(
                     R.id.tv_remaining,
-                    "剩余 ${QuotaFormat.number(p.remaining)} / ${QuotaFormat.number(p.usage)}"
+                    amountText(p)
                 )
                 rv.setTextViewText(R.id.tv_reset, QuotaFormat.resetText(p.resetAt, now))
             }
-            val w = snap.weekly
+            val w = secondWindow(snap)
             rv.setTextViewText(
-                R.id.tv_weekly, if (w != null) "周窗口 ${w.remainingPercent}%" else "周窗口 —"
+                R.id.tv_weekly,
+                if (w != null) "${secondShortLabel(snap)}窗口 ${w.remainingPercent}%"
+                else "${secondShortLabel(snap)}窗口 —"
             )
         } else {
             rv.setTextViewText(R.id.tv_percent, "—%")
@@ -85,7 +103,7 @@ object WidgetRenderer {
             rv.setTextViewText(R.id.tv_reset, "")
             rv.setTextViewText(
                 R.id.tv_weekly,
-                if (!hasKey) "配置后显示 5 小时 / 每周余量" else ""
+                if (!hasKey) "配置后显示余量" else ""
             )
         }
 
@@ -97,7 +115,7 @@ object WidgetRenderer {
             !hasKey -> "未配置"
             else -> ""
         }
-        val pick = if (snap != null) chosenWindow(context, snap) else null
+        val pick = snap?.let { mainWindow(context, it) }
         if (pick != null && isLow(context, pick.remainingPercent)) status = "⚠ 低余量 · $status"
         rv.setTextViewText(R.id.tv_status, status)
         rv.setTextViewText(R.id.tv_status_alt, status)
@@ -140,7 +158,7 @@ object WidgetRenderer {
         rv.setTextColor(R.id.tv_small_percent, pal.text)
         rv.setTextColor(R.id.tv_small_label, pal.muted)
         val snap = QuotaStore.snapshot(context)
-        val p = snap?.primary
+        val p = snap?.let { mainWindow(context, it) }
         val pct = p?.remainingPercent
 
         val density = context.resources.displayMetrics.density
@@ -154,6 +172,7 @@ object WidgetRenderer {
             notice != null -> notice
             pct == null -> if (QuotaStore.hasKey(context)) "…" else "设置"
             QuotaStore.lastError(context).isNotEmpty() -> "缓存"
+            p != null && p.isBalance -> "余额"
             p != null && p.isHourly -> "5h"
             p != null && p.isWeekly -> "每周"
             else -> p?.label ?: ""
@@ -180,8 +199,9 @@ object WidgetRenderer {
         rv.setTextColor(R.id.tv_dash_updated, pal.foot)
         rv.setTextColor(R.id.tv_dash_percent, pal.text)
         val snap = QuotaStore.snapshot(context)
-        val h = snap?.hourly
-        val w = snap?.weekly
+        val h = snap?.let { mainWindow(context, it) }
+        val w = snap?.let { secondWindow(it) }
+        val wLabel = snap?.let { secondShortLabel(it) } ?: "次窗口"
         val err = QuotaStore.lastError(context)
         val hasKey = QuotaStore.hasKey(context)
         val density = context.resources.displayMetrics.density
@@ -196,7 +216,7 @@ object WidgetRenderer {
             rv.setTextColor(R.id.tv_dash_percent, statusColor(context, h.remainingPercent))
             rv.setTextViewText(
                 R.id.tv_dash_window,
-                if (w != null) "${h.label} · 周余额 ${w.remainingPercent}%" else h.label
+                if (w != null) "${h.label} · $wLabel ${w.remainingPercent}%" else h.label
             )
             var st = when {
                 refreshing -> "刷新中…"
@@ -208,7 +228,7 @@ object WidgetRenderer {
             rv.setTextViewText(R.id.tv_dash_updated, st)
         } else {
             rv.setTextViewText(R.id.tv_dash_percent, "—%")
-            rv.setTextViewText(R.id.tv_dash_window, "5 小时窗口")
+            rv.setTextViewText(R.id.tv_dash_window, QuotaSourceCatalog.current(context).summary)
             rv.setTextViewText(
                 R.id.tv_dash_updated,
                 when {
@@ -249,9 +269,9 @@ object WidgetRenderer {
         rv.setOnClickPendingIntent(R.id.btn_wide_refresh, refreshPendingIntent(context, appWidgetId))
 
         if (snap != null) {
-            val h = snap.hourly
-            val w = snap.weekly
-            val p = chosenWindow(context, snap)
+            val h = mainWindow(context, snap)
+            val w = secondWindow(snap)
+            val p = h
             if (p != null) {
                 rv.setTextViewText(R.id.tv_wide_percent, "${p.remainingPercent}%")
                 rv.setTextColor(R.id.tv_wide_percent, statusColor(context, p.remainingPercent))
@@ -265,8 +285,14 @@ object WidgetRenderer {
                     rv.setViewVisibility(R.id.wide_countdown, View.GONE)
                 }
             }
-            rv.setTextViewText(R.id.tv_wide_hourly, if (h != null) "5h ${h.remainingPercent}%" else "5h —")
-            rv.setTextViewText(R.id.tv_wide_weekly, if (w != null) "周 ${w.remainingPercent}%" else "周 —")
+            rv.setTextViewText(
+                R.id.tv_wide_hourly,
+                if (h != null) "${mainShortLabel(snap)} ${h.remainingPercent}%" else "${mainShortLabel(snap)} —"
+            )
+            rv.setTextViewText(
+                R.id.tv_wide_weekly,
+                if (w != null) "${secondShortLabel(snap)} ${w.remainingPercent}%" else "${secondShortLabel(snap)} —"
+            )
             rv.setProgressBar(R.id.wide_bar_hourly, 100, h?.remainingPercent ?: 0, false)
             rv.setProgressBar(R.id.wide_bar_weekly, 100, w?.remainingPercent ?: 0, false)
 
@@ -281,8 +307,8 @@ object WidgetRenderer {
         } else {
             rv.setTextViewText(R.id.tv_wide_percent, "—%")
             rv.setTextViewText(R.id.tv_wide_label, if (hasKey) "…" else "设置")
-            rv.setTextViewText(R.id.tv_wide_hourly, "5h —")
-            rv.setTextViewText(R.id.tv_wide_weekly, "周 —")
+            rv.setTextViewText(R.id.tv_wide_hourly, "余量 —")
+            rv.setTextViewText(R.id.tv_wide_weekly, "")
             rv.setProgressBar(R.id.wide_bar_hourly, 100, 0, false)
             rv.setProgressBar(R.id.wide_bar_weekly, 100, 0, false)
             rv.setViewVisibility(R.id.wide_countdown, View.GONE)
@@ -335,15 +361,15 @@ object WidgetRenderer {
         rv.setOnClickPendingIntent(R.id.btn_med_refresh2, refreshPendingIntent(context, appWidgetId))
 
         if (snap != null) {
-            val h = snap.hourly
-            val w = snap.weekly
+            val h = mainWindow(context, snap)
+            val w = secondWindow(snap)
             if (h != null) {
                 rv.setTextViewText(R.id.tv_med_hero_percent, "${h.remainingPercent}%")
                 rv.setTextColor(R.id.tv_med_hero_percent, statusColor(context, h.remainingPercent))
                 rv.setProgressBar(R.id.bar_med_hourly, 100, h.remainingPercent, false)
                 rv.setTextViewText(
                     R.id.tv_med_hourly_amount,
-                    "${QuotaFormat.number(h.remaining)} / ${QuotaFormat.number(h.usage)}"
+                    amountText(h)
                 )
                 rv.setTextViewText(R.id.tv_med_reset, QuotaFormat.resetText(h.resetAt, now))
             } else {
@@ -353,9 +379,12 @@ object WidgetRenderer {
                 rv.setTextViewText(R.id.tv_med_reset, "")
             }
             if (w != null) {
-                rv.setTextViewText(R.id.tv_med_weekly_inline, "每周 ${w.remainingPercent}%")
+                rv.setTextViewText(
+                    R.id.tv_med_weekly_inline,
+                    "${secondShortLabel(snap)} ${w.remainingPercent}%"
+                )
             } else {
-                rv.setTextViewText(R.id.tv_med_weekly_inline, "每周 —")
+                rv.setTextViewText(R.id.tv_med_weekly_inline, "${secondShortLabel(snap)} —")
             }
             rv.setTextViewText(R.id.tv_med_updated, "更新于 ${QuotaFormat.clock(snap.fetchedAt)}")
             var st = when {
@@ -374,7 +403,7 @@ object WidgetRenderer {
         } else {
             rv.setTextViewText(R.id.tv_med_hero_percent, "—%")
             rv.setTextViewText(R.id.tv_med_hourly_amount, "— / —")
-            rv.setTextViewText(R.id.tv_med_weekly_inline, "每周 —")
+            rv.setTextViewText(R.id.tv_med_weekly_inline, "次窗口 —")
             rv.setProgressBar(R.id.bar_med_hourly, 100, 0, false)
             rv.setTextViewText(R.id.tv_med_reset, "")
             rv.setTextViewText(R.id.tv_med_updated, "")
@@ -416,6 +445,7 @@ object WidgetRenderer {
         rv.setTextColor(R.id.btn_lg_refresh, pal.muted)
         rv.setInt(R.id.btn_lg_refresh, "setBackgroundResource", WidgetStyle.chipRes(context))
         rv.setInt(R.id.line_lg, "setBackgroundColor", pal.line)
+        val brand = QuotaSourceCatalog.current(context).displayName
         val snap = QuotaStore.snapshot(context)
         val err = QuotaStore.lastError(context)
         val hasKey = QuotaStore.hasKey(context)
@@ -425,9 +455,9 @@ object WidgetRenderer {
         rv.setOnClickPendingIntent(R.id.btn_lg_refresh, refreshPendingIntent(context, appWidgetId))
 
         if (snap != null) {
-            val h = snap.hourly
-            val w = snap.weekly
-            val main = h ?: snap.primary
+            val h = mainWindow(context, snap)
+            val w = secondWindow(snap)
+            val main = h
             val mp = main?.remainingPercent
             if (mp != null) {
                 rv.setTextViewText(R.id.tv_lg_total_percent, "$mp%")
@@ -444,7 +474,7 @@ object WidgetRenderer {
             )
             rv.setTextViewText(
                 R.id.tv_lg_period,
-                if (snap.level.isBlank()) "Coding Plan" else "Coding Plan · ${snap.level}"
+                if (snap.level.isBlank()) brand else "$brand · ${snap.level}"
             )
             if (h != null) {
                 rv.setTextViewText(R.id.tv_lg_hourly_percent, "${h.remainingPercent}%")
@@ -452,7 +482,7 @@ object WidgetRenderer {
                 rv.setProgressBar(R.id.bar_lg_hourly, 100, h.remainingPercent, false)
                 rv.setTextViewText(
                     R.id.tv_lg_hourly_amount,
-                    "${QuotaFormat.number(h.remaining)} / ${QuotaFormat.number(h.usage)}"
+                    amountText(h)
                 )
                 rv.setTextViewText(R.id.tv_lg_hourly_reset, QuotaFormat.resetText(h.resetAt, now))
             } else {
@@ -467,7 +497,7 @@ object WidgetRenderer {
                 rv.setProgressBar(R.id.bar_lg_weekly, 100, w.remainingPercent, false)
                 rv.setTextViewText(
                     R.id.tv_lg_weekly_amount,
-                    "${QuotaFormat.number(w.remaining)} / ${QuotaFormat.number(w.usage)}"
+                    amountText(w)
                 )
                 rv.setTextViewText(R.id.tv_lg_weekly_reset, QuotaFormat.resetText(w.resetAt, now))
             } else {
@@ -491,7 +521,7 @@ object WidgetRenderer {
         } else {
             rv.setTextViewText(R.id.tv_lg_total_percent, "—%")
             rv.setTextViewText(R.id.tv_lg_total_label, "等待刷新")
-            rv.setTextViewText(R.id.tv_lg_period, "Coding Plan")
+            rv.setTextViewText(R.id.tv_lg_period, brand)
             rv.setTextViewText(R.id.tv_lg_hourly_percent, "—%")
             rv.setTextViewText(R.id.tv_lg_weekly_percent, "—%")
             rv.setTextViewText(R.id.tv_lg_hourly_amount, "— / —")

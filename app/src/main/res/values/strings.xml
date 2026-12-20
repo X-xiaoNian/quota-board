@@ -9,8 +9,8 @@
     <string name="field_api_key">API Key</string>
     <string name="tag_private">仅保存在本机</string>
     <string name="key_hint">仅保存在本机 SharedPreferences，不会上传或写入日志</string>
-    <string name="key_placeholder">粘贴你的 GLM API Key</string>
-    <string name="host_label">API Host（留空默认 open.bigmodel.cn；国际版可填 api.z.ai）</string>
+    <string name="key_placeholder">粘贴当前来源的 API Key</string>
+    <string name="host_label">API Host（GLM 留空默认 open.bigmodel.cn，国际版 api.z.ai；DeepSeek 固定官方地址）</string>
     <string name="host_placeholder">open.bigmodel.cn</string>
     <string name="threshold_label">低余量预警阈值（%，1–100，默认 20）</string>
     <string name="threshold_placeholder">20</string>
@@ -55,7 +55,7 @@
     <string name="account_status_fail">连接异常</string>
     <string name="account_status_unset">未配置 API Key</string>
     <string name="clear_confirm_title">清除 API Key？</string>
-    <string name="clear_confirm_message">清除后本机保存的 API Key 与余量缓存都会被删除，需重新填写。</string>
+    <string name="clear_confirm_message">清除后本机保存的 API Key、余量缓存与趋势/记录都会被删除，需重新配置。</string>
     <string name="action_cancel">取消</string>
     <string name="action_confirm">确认清除</string>
     <string name="history_source_auto">自动</string>
@@ -87,9 +87,15 @@
     <string name="settings_subtitle">余量看板 · 用量与外观</string>
     <string name="settings_back">‹ 返回</string>
     <string name="settings_section_sources">用量来源</string>
-    <string name="settings_sources_hint">当前已接入 1 个来源，后续将支持更多</string>
+    <string name="settings_sources_hint">点击卡片可切换来源，各来源独立保存 API Key</string>
     <string name="settings_source_glm_name">智谱 GLM Coding Plan</string>
     <string name="settings_source_glm_desc">5 小时窗口 · 每周窗口</string>
+    <string name="settings_source_ds_name">DeepSeek 开放平台</string>
+    <string name="settings_source_ds_desc">API 余额 · 赠送余额</string>
+    <string name="settings_sources_title">选择用量来源</string>
+    <string name="settings_source_switched">已切换来源，请填写对应的 API Key</string>
+    <string name="baseline_label">余额参考线（元，DeepSeek 用）</string>
+    <string name="baseline_placeholder">默认 100.00</string>
     <string name="settings_source_active">已接入</string>
     <string name="settings_source_more">＋ 更多用量来源 · 后续接入</string>
     <string name="settings_section_about">关于</string>

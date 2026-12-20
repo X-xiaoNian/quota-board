@@ -11,37 +11,58 @@ sealed class FetchResult {
 }
 
 /**
- * 直接使用 HttpURLConnection（不引入 OkHttp/Retrofit，不依赖 Google Play Services）。
+ * 多来源拉取（v10）：HttpURLConnection，不引入 OkHttp/Retrofit。
  *
- * 接口：GET https://open.bigmodel.cn/api/monitor/usage/quota/limit
- * 鉴权：官方文档写 Authorization: Bearer <API Key>；社区实测也用裸 Key。
- *       这里先用 Bearer 发一次，若返回 AUTH 再自动用裸 Key 重试一次，两种写法都兼容。
+ *  - glm      ：GET https://open.bigmodel.cn/api/monitor/usage/quota/limit
+ *               官方文档写 Bearer，社区实测也用裸 Key → 先 Bearer，AUTH 时裸 Key 重试一次。
+ *  - deepseek ：GET https://api.deepseek.com/user/balance（仅 Bearer 鉴权）。
  */
 object QuotaApi {
-    private const val PATH = "/api/monitor/usage/quota/limit"
+    private const val GLM_PATH = "/api/monitor/usage/quota/limit"
+    private const val DEEPSEEK_PATH = "/user/balance"
+    private const val DEEPSEEK_HOST = "api.deepseek.com"
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 15_000
 
-    fun fetch(apiKey: String, host: String = QuotaStore.DEFAULT_HOST): FetchResult {
+    fun fetch(
+        sourceId: String,
+        apiKey: String,
+        host: String = QuotaStore.DEFAULT_HOST,
+        baselineCents: Long = 10_000L,
+    ): FetchResult {
         val key = apiKey.trim()
         if (key.isEmpty()) return FetchResult.Failure("NO_KEY", "尚未配置 API Key")
+        return when (sourceId) {
+            QuotaSourceCatalog.DEEPSEEK -> deepSeek(key, baselineCents)
+            else -> glm(key, host)
+        }
+    }
 
-        val first = request(host, "Bearer $key")
+    private fun glm(key: String, host: String): FetchResult {
+        val url = glmUrl(host)
+        val first = request(url, "Bearer $key") { QuotaParser.parse(it) }
         if (first is FetchResult.Failure && first.kind == "AUTH") {
-            val second = request(host, key)
-            if (second is FetchResult.Success) return second
-            return second
+            return request(url, key) { QuotaParser.parse(it) }
         }
         return first
     }
 
-    private fun request(host: String, authorization: String): FetchResult {
-        val base = host.trim().trimEnd('/').ifBlank { QuotaStore.DEFAULT_HOST }
-        val urlText = if (base.startsWith("http://") || base.startsWith("https://")) {
-            "$base$PATH"
-        } else {
-            "https://$base$PATH"
+    private fun deepSeek(key: String, baselineCents: Long): FetchResult =
+        request("https://$DEEPSEEK_HOST$DEEPSEEK_PATH", "Bearer $key") {
+            DeepSeekParser.parse(it, baselineCents)
         }
+
+    private fun glmUrl(host: String): String {
+        val base = host.trim().trimEnd('/').ifBlank { QuotaStore.DEFAULT_HOST }
+        return if (base.startsWith("http://") || base.startsWith("https://")) "$base$GLM_PATH"
+        else "https://$base$GLM_PATH"
+    }
+
+    private fun request(
+        urlText: String,
+        authorization: String,
+        parse: (String) -> QuotaSnapshot,
+    ): FetchResult {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(urlText).openConnection() as HttpURLConnection).apply {
@@ -65,7 +86,7 @@ object QuotaApi {
                 code !in 200..299 ->
                     FetchResult.Failure("HTTP", "服务返回 HTTP $code")
                 else -> try {
-                    FetchResult.Success(QuotaParser.parse(body), body)
+                    FetchResult.Success(parse(body), body)
                 } catch (e: QuotaError) {
                     FetchResult.Failure(e.kind, e.message ?: "响应解析失败")
                 }

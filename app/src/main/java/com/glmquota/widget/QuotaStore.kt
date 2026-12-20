@@ -33,24 +33,67 @@ object QuotaStore {
     private const val KEY_REFRESH_PHASE = "refresh_phase"
     private const val KEY_REFRESH_PHASE_AT = "refresh_phase_at"
     private const val KEY_SOURCE = "quota_source"
+    private const val KEY_BASELINE_CENTS = "balance_baseline_cents"
 
     const val DEFAULT_HOST = "open.bigmodel.cn"
+
+    // ── v10 多来源存储：api_key/host/snapshot 按来源分键；首次访问自动迁移 v9 旧键 ──
+
+    private fun sourceKey(base: String, id: String) = "${base}_$id"
+
+    private fun migrateIfNeeded(context: Context) {
+        val p = sp(context)
+        if (p.getString(KEY_API, null).isNullOrBlank() &&
+            p.getString(KEY_HOST, null).isNullOrBlank() &&
+            p.getString(KEY_SNAPSHOT, null) == null
+        ) return
+        val e = p.edit()
+        val oldKey = p.getString(KEY_API, null)
+        if (!oldKey.isNullOrBlank() &&
+            p.getString(sourceKey(KEY_API, QuotaSourceCatalog.GLM), null).isNullOrBlank()
+        ) e.putString(sourceKey(KEY_API, QuotaSourceCatalog.GLM), oldKey)
+        val oldHost = p.getString(KEY_HOST, null)
+        if (!oldHost.isNullOrBlank() &&
+            p.getString(sourceKey(KEY_HOST, QuotaSourceCatalog.GLM), null).isNullOrBlank()
+        ) e.putString(sourceKey(KEY_HOST, QuotaSourceCatalog.GLM), oldHost)
+        val oldSnap = p.getString(KEY_SNAPSHOT, null)
+        if (oldSnap != null &&
+            p.getString(sourceKey(KEY_SNAPSHOT, QuotaSourceCatalog.GLM), null) == null
+        ) e.putString(sourceKey(KEY_SNAPSHOT, QuotaSourceCatalog.GLM), oldSnap)
+        e.remove(KEY_API).remove(KEY_HOST).remove(KEY_SNAPSHOT).apply()
+    }
 
     private fun sp(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
-    fun apiKey(context: Context): String = sp(context).getString(KEY_API, "") ?: ""
-    fun saveApiKey(context: Context, key: String) {
-        sp(context).edit().putString(KEY_API, key.trim()).apply()
+    fun apiKey(context: Context): String = apiKeyFor(context, sourceId(context))
+
+    fun apiKeyFor(context: Context, id: String): String {
+        migrateIfNeeded(context)
+        return sp(context).getString(sourceKey(KEY_API, id), "") ?: ""
     }
+
+    fun saveApiKey(context: Context, key: String) = saveApiKeyFor(context, sourceId(context), key)
+
+    fun saveApiKeyFor(context: Context, id: String, key: String) {
+        sp(context).edit().putString(sourceKey(KEY_API, id), key.trim()).apply()
+    }
+
     fun hasKey(context: Context): Boolean = apiKey(context).isNotBlank()
 
-    fun host(context: Context): String =
-        sp(context).getString(KEY_HOST, DEFAULT_HOST)?.takeIf { it.isNotBlank() } ?: DEFAULT_HOST
+    fun host(context: Context): String = hostFor(context, sourceId(context))
 
-    fun saveHost(context: Context, host: String) {
-        val h = host.trim().ifBlank { DEFAULT_HOST }
-        sp(context).edit().putString(KEY_HOST, h).apply()
+    fun hostFor(context: Context, id: String): String {
+        migrateIfNeeded(context)
+        return sp(context).getString(sourceKey(KEY_HOST, id), null)?.takeIf { it.isNotBlank() }
+            ?: QuotaSourceCatalog.defaultHost(id)
+    }
+
+    fun saveHost(context: Context, host: String) = saveHostFor(context, sourceId(context), host)
+
+    fun saveHostFor(context: Context, id: String, host: String) {
+        val h = host.trim().ifBlank { QuotaSourceCatalog.defaultHost(id) }
+        sp(context).edit().putString(sourceKey(KEY_HOST, id), h).apply()
     }
 
     /** 低余量预警阈值（百分比，1..100），默认 20。 */
@@ -59,6 +102,15 @@ object QuotaStore {
 
     fun saveLowThreshold(context: Context, value: Int) {
         sp(context).edit().putInt(KEY_LOW_THRESHOLD, value.coerceIn(1, 100)).apply()
+    }
+
+    /** DeepSeek 余额参考线（分，最小 ¥1，默认 ¥100）：余额窗口 usage / 百分比口径。 */
+    fun balanceBaselineCents(context: Context): Long =
+        sp(context).getLong(KEY_BASELINE_CENTS, 10_000L).coerceAtLeast(100L)
+
+    fun saveBalanceBaselineYuan(context: Context, yuan: Double) {
+        val cents = Math.round(yuan * 100.0).coerceAtLeast(100L)
+        sp(context).edit().putLong(KEY_BASELINE_CENTS, cents).apply()
     }
 
     /** 当前用量来源 id（v9：为后续多来源预留，默认 glm）。 */
@@ -100,8 +152,11 @@ object QuotaStore {
             .apply()
     }
 
-    fun snapshot(context: Context): QuotaSnapshot? {
-        val s = sp(context).getString(KEY_SNAPSHOT, null) ?: return null
+    fun snapshot(context: Context): QuotaSnapshot? = snapshotFor(context, sourceId(context))
+
+    fun snapshotFor(context: Context, id: String): QuotaSnapshot? {
+        migrateIfNeeded(context)
+        val s = sp(context).getString(sourceKey(KEY_SNAPSHOT, id), null) ?: return null
         return try {
             QuotaSnapshot.fromJson(JSONObject(s))
         } catch (e: Exception) {
@@ -109,8 +164,11 @@ object QuotaStore {
         }
     }
 
-    fun saveSnapshot(context: Context, snapshot: QuotaSnapshot) {
-        sp(context).edit().putString(KEY_SNAPSHOT, snapshot.toJson().toString()).apply()
+    fun saveSnapshot(context: Context, snapshot: QuotaSnapshot) =
+        saveSnapshotFor(context, sourceId(context), snapshot)
+
+    fun saveSnapshotFor(context: Context, id: String, snapshot: QuotaSnapshot) {
+        sp(context).edit().putString(sourceKey(KEY_SNAPSHOT, id), snapshot.toJson().toString()).apply()
     }
 
     /** 成功快照的迷你趋势（仅存主指标剩余百分比，最多保留 24 小时内 240 点）。 */

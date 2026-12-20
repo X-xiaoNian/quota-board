@@ -28,6 +28,7 @@ class SettingsActivity : Activity() {
 
     private lateinit var editKey: EditText
     private lateinit var editHost: EditText
+    private lateinit var editBaseline: EditText
     private lateinit var editThreshold: EditText
     private lateinit var btnVerify: TextView
     private lateinit var btnRefresh: TextView
@@ -68,6 +69,7 @@ class SettingsActivity : Activity() {
 
         editKey = findViewById(R.id.edit_key)
         editHost = findViewById(R.id.edit_host)
+        editBaseline = findViewById(R.id.edit_baseline)
         editThreshold = findViewById(R.id.edit_threshold)
         btnVerify = findViewById(R.id.btn_verify)
         btnRefresh = findViewById(R.id.btn_refresh)
@@ -82,6 +84,7 @@ class SettingsActivity : Activity() {
         btnOpacity100 = findViewById(R.id.btn_opacity_100)
 
         editHost.setText(QuotaStore.host(this))
+        editBaseline.setText(baselineText())
         editThreshold.setText(QuotaStore.lowThreshold(this).toString())
         editKey.setText(QuotaStore.apiKey(this))
 
@@ -141,9 +144,40 @@ class SettingsActivity : Activity() {
 
     private fun renderSource() {
         val source = QuotaSourceCatalog.current(this)
+        findViewById<TextView>(R.id.tv_source_badge).text = source.badge
         findViewById<TextView>(R.id.tv_source_name).text = source.displayName
         findViewById<TextView>(R.id.tv_source_desc).text = source.summary
+        findViewById<View>(R.id.row_source).setOnClickListener { showSourcePicker() }
     }
+
+    /** 来源切换（v10）：每来源独立 Key/Host，切换后表单与小组件立刻跟随。 */
+    private fun showSourcePicker() {
+        val current = QuotaStore.sourceId(this)
+        val names = QuotaSourceCatalog.all.map { it.displayName }.toTypedArray()
+        val checked = QuotaSourceCatalog.all.indexOfFirst { it.id == current }.coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.settings_sources_title)
+            .setSingleChoiceItems(names, checked) { d, which ->
+                d.dismiss()
+                switchSource(QuotaSourceCatalog.all[which].id)
+            }
+            .setNegativeButton(R.string.action_cancel, null)
+            .show()
+    }
+
+    private fun switchSource(id: String) {
+        if (QuotaStore.sourceId(this) == id) return
+        QuotaStore.saveSourceId(this, id)
+        editKey.setText(QuotaStore.apiKey(this))
+        editHost.setText(QuotaStore.host(this))
+        editBaseline.setText(baselineText())
+        setStatus(getString(R.string.settings_source_switched))
+        renderSource()
+        WidgetUpdater.updateAll(this)
+    }
+
+    private fun baselineText(): String =
+        String.format(java.util.Locale.US, "%.2f", QuotaStore.balanceBaselineCents(this) / 100.0)
 
     // ── 连接设置 ───────────────────────────────────────────────────────
     private fun toggleKeyVisibility() {
@@ -167,17 +201,29 @@ class SettingsActivity : Activity() {
             setStatus("请输入 API Key", true)
             return
         }
-        val host = editHost.text.toString().trim().ifBlank { QuotaStore.DEFAULT_HOST }
+        val sid = QuotaStore.sourceId(this)
+        val host = editHost.text.toString().trim().ifBlank { QuotaStore.hostFor(this, sid) }
         val threshold = editThreshold.text.toString().trim().toIntOrNull()
         if (threshold == null || threshold !in 1..100) {
             setStatus("低余量阈值需为 1–100 的整数", true)
             return
         }
+        var baselineYuan: Double? = null
+        if (sid == QuotaSourceCatalog.DEEPSEEK) {
+            baselineYuan = editBaseline.text.toString().trim().toDoubleOrNull()
+            if (baselineYuan == null || baselineYuan <= 0.0) {
+                setStatus("余额参考线需为正数（元）", true)
+                return
+            }
+        }
+        val baselineCents = baselineYuan
+            ?.let { Math.round(it * 100.0).coerceAtLeast(100L) }
+            ?: QuotaStore.balanceBaselineCents(this)
         busy = true
         btnVerify.isEnabled = false
         setStatus("验证中…")
         Thread {
-            val result = QuotaApi.fetch(key, host)
+            val result = QuotaApi.fetch(sid, key, host, baselineCents)
             runOnUiThread {
                 busy = false
                 btnVerify.isEnabled = true
@@ -185,6 +231,7 @@ class SettingsActivity : Activity() {
                     is FetchResult.Success -> {
                         QuotaStore.saveHost(this, host)
                         QuotaStore.saveApiKey(this, key)
+                        if (baselineYuan != null) QuotaStore.saveBalanceBaselineYuan(this, baselineYuan)
                         QuotaStore.saveLowThreshold(this, threshold)
                         val outcome = QuotaRepository.applyResult(this, result, "验证")
                         setStatus("${outcome.message} · 已保存")
@@ -244,8 +291,10 @@ class SettingsActivity : Activity() {
         QuotaStore.clearAll(this)
         editKey.setText("")
         editHost.setText(QuotaStore.host(this))
+        editBaseline.setText(baselineText())
         editThreshold.setText(QuotaStore.lowThreshold(this).toString())
         setStatus("已清除 API Key 与缓存")
+        renderSource()
         WidgetUpdater.updateAll(this)
     }
 }
