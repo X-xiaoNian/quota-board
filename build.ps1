@@ -7,7 +7,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-$env:JAVA_HOME = 'D:\IntelliJ IDEA 2025.1.1.1\jbr'
+# AGP 的 JdkImageTransform 需要 jlink；JBR 无 jlink，用本地下载的 JDK 17（.tmp-jdk，见 .gitignore）
+$env:JAVA_HOME = Join-Path $PSScriptRoot '.tmp-jdk\jdk-17.0.21.1+2'
+if (-not (Test-Path (Join-Path $env:JAVA_HOME 'bin\jlink.exe'))) { $env:JAVA_HOME = 'D:\IntelliJ IDEA 2025.1.1.1\jbr' }
 $env:ANDROID_HOME = 'D:\rea\tools\android-sdk'
 $env:ANDROID_SDK_ROOT = 'D:\rea\tools\android-sdk'
 # Gradle / Android 可写缓存收进仓库内（已 gitignore），适配沙箱与换机
