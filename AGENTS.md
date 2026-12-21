@@ -7,8 +7,8 @@
 1. **改完默认推送**
    每轮完成代码 / 文档改动后：`git add` 相关文件 → commit（一句话概括，`feat:` / `fix:` / `docs:` / `chore:` 前缀）→ `git push origin main`。不问、不停、不等确认。
 
-2. **正式版 APK 回复可点击**
-   回复中涉及正式版产物时，直接给出 APK 的可点击链接（markdown 链接指向 `app\build\outputs\apk\release\app-release.apk` 或 `dist\` 归档路径），并标注版本号，方便一键打开安装。
+2. **正式版 APK 回复可点击（仅新包）**
+   只有本轮产出了新包（版本号变更或重新构建出新的 release APK）时，才在回复中给出 APK 的可点击链接（markdown 链接指向 `app\build\outputs\apk\release\app-release.apk` 或 `dist\` 归档路径）并标注版本号；没有新包就不要显示。
 
 ## 配套事实
 
