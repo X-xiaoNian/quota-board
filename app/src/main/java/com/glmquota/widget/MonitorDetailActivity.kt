@@ -84,6 +84,8 @@ class MonitorDetailActivity : Activity() {
         findViewById<TextView>(R.id.tv_detail_threshold).text =
             "低量阈值：${inst.lowThreshold}%（低于此值标记为黄色）"
 
+        bindHero(inst, snap, status, primary, pct ?: 0)
+
         val metricsBox = findViewById<LinearLayout>(R.id.detail_metrics)
         metricsBox.removeAllViews()
         val metrics = snap?.metrics().orEmpty()
@@ -100,6 +102,79 @@ class MonitorDetailActivity : Activity() {
 
         findViewById<TextView>(R.id.btn_detail_toggle).text =
             if (inst.enabled) "停用监控" else "启用监控"
+    }
+
+    /** 顶部可视化：余量类 = 大圆环 + 双窗口条；余额类 = 大金额 + 预警线。 */
+    private fun bindHero(
+        inst: com.glmquota.widget.data.MonitorInstanceEntity,
+        snap: com.glmquota.widget.data.MonitorSnapshotEntity?,
+        status: MonitorStatusEntity?,
+        primary: MonitorMetric?,
+        pct: Int,
+    ) {
+        val isAmount = primary?.type == MetricType.AMOUNT
+        findViewById<View>(R.id.detail_hero_percent).visibility =
+            if (primary == null || isAmount) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.detail_hero_balance).visibility =
+            if (primary != null && isAmount) View.VISIBLE else View.GONE
+        if (primary == null) return
+
+        if (isAmount) {
+            findViewById<TextView>(R.id.detail_money_value).text =
+                QuotaFormat.moneyYuan(primary.currentValue)
+            findViewById<TextView>(R.id.detail_money_sub).text =
+                snap?.metrics().orEmpty().joinToString(" · ") {
+                    "${it.label} ${QuotaFormat.moneyYuan(it.currentValue)}"
+                }
+            val bar = findViewById<SlimBarView>(R.id.detail_bar_balance)
+            bar.setFraction(((primary.remainingPercent?.toDouble() ?: 0.0) / 100.0).toFloat())
+            when {
+                status?.phase == MonitorStatusEntity.PHASE_FAIL -> bar.setColor(R.color.ui_error)
+                pct < inst.lowThreshold -> bar.setColor(R.color.ui_warning)
+                else -> bar.setColor(R.color.ui_teal)
+            }
+            findViewById<TextView>(R.id.detail_balance_caption).text = "预警线 ¥${inst.lowThreshold}"
+        } else {
+            val gauge = findViewById<QuotaGaugeView>(R.id.detail_gauge)
+            gauge.setPercent(pct)
+            gauge.setLabel(primary.label.ifBlank { "剩余" })
+            when {
+                status?.phase == MonitorStatusEntity.PHASE_FAIL ->
+                    gauge.setColors(R.color.ui_error, R.color.ui_track, R.color.ui_ink, R.color.ui_muted)
+                pct < inst.lowThreshold ->
+                    gauge.setColors(R.color.ui_warning, R.color.ui_track, R.color.ui_ink, R.color.ui_muted)
+                else -> gauge.resetBrand()
+            }
+            findViewById<TextView>(R.id.detail_label_primary).text =
+                primary.label.ifBlank { "主" }
+            bindDetailBar(R.id.detail_bar_primary, R.id.detail_pct_primary, primary, inst, status)
+            val second = snap?.second()
+            findViewById<View>(R.id.detail_row_second).visibility =
+                if (second == null) View.GONE else View.VISIBLE
+            if (second != null) {
+                findViewById<TextView>(R.id.detail_label_secondary).text =
+                    second.label.ifBlank { "次" }
+                bindDetailBar(R.id.detail_bar_secondary, R.id.detail_pct_secondary, second, inst, status)
+            }
+        }
+    }
+
+    private fun bindDetailBar(
+        barId: Int,
+        pctId: Int,
+        metric: MonitorMetric,
+        inst: com.glmquota.widget.data.MonitorInstanceEntity,
+        status: MonitorStatusEntity?,
+    ) {
+        val bar = findViewById<SlimBarView>(barId)
+        val p = metric.remainingPercent
+        bar.setFraction(((p?.toDouble() ?: 0.0) / 100.0).toFloat())
+        when {
+            status?.phase == MonitorStatusEntity.PHASE_FAIL -> bar.setColor(R.color.ui_error)
+            p != null && p.toInt() < inst.lowThreshold -> bar.setColor(R.color.ui_warning)
+            else -> bar.resetBrand()
+        }
+        findViewById<TextView>(pctId).text = if (p != null) "${p.toInt()}%" else "—"
     }
 
     private fun metricLine(m: MonitorMetric): TextView {

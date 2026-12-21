@@ -274,6 +274,22 @@ object QuotaStore {
     fun cyclePageIndex(context: Context, appWidgetId: Int, total: Int, delta: Int): Int =
         setPageIndex(context, appWidgetId, pageIndex(context, appWidgetId) + delta, total)
 
+    // ── v14 自动轮播：每个 widget 独立开关（默认关闭），随周期刷新节拍翻页 ──
+
+    private fun autoKey(appWidgetId: Int) = "widget_auto_$appWidgetId"
+
+    fun autoRotate(context: Context, appWidgetId: Int): Boolean =
+        sp(context).getBoolean(autoKey(appWidgetId), false)
+
+    fun setAutoRotate(context: Context, appWidgetId: Int, on: Boolean) {
+        sp(context).edit().putBoolean(autoKey(appWidgetId), on).apply()
+    }
+
+    /** 删除组件时清理它的分页与轮播状态。 */
+    fun clearWidgetState(context: Context, appWidgetId: Int) {
+        sp(context).edit().remove(pageKey(appWidgetId)).remove(autoKey(appWidgetId)).apply()
+    }
+
     /** 「清除 Key」：清掉 Key、快照和错误状态，保留/清空都可以；这里一并清空。 */
     fun clearAll(context: Context) {
         sp(context).edit().clear().apply()

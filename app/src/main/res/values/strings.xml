@@ -123,13 +123,12 @@
     <string name="detail_history_title">刷新历史</string>
     <string name="detail_history_empty">暂无刷新记录</string>
     <string name="widget_config_title">小组件设置</string>
-    <string name="widget_config_mode_label">显示模式</string>
-    <string name="widget_mode_single">单实例</string>
-    <string name="widget_mode_overview">多实例汇总</string>
+    <string name="widget_config_bind_label">绑定实例</string>
     <string name="widget_config_empty">暂无监控实例，请先在应用中添加</string>
     <string name="widget_config_save">保存配置</string>
     <string name="pick_selected_mark">✓</string>
-    <string name="widget_overview_title">监控概览</string>
+    <string name="widget_auto_rotate_label">自动轮播</string>
+    <string name="widget_auto_rotate_hint">开启后随自动刷新节拍在所选实例间轮流展示</string>
     <string name="action_refresh_all">全部刷新</string>
     <string name="settings_subtitle_v12">多平台 · 多账号 · 本地保存</string>
     <string name="settings_section_entry">监控管理</string>

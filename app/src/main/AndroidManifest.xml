@@ -120,6 +120,7 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/quota_widget_info_large" />
         </receiver>
+
     </application>
 
 </manifest>

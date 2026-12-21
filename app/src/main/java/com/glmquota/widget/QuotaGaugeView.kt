@@ -9,17 +9,26 @@ import android.graphics.SweepGradient
 import android.graphics.Typeface
 import android.util.AttributeSet
 import android.view.View
+import kotlin.math.roundToInt
 
-/** 配置页顶部的圆环仪表：显示主窗口剩余百分比并做出现动画。 */
+/**
+ * 圆环仪表：主指标剩余百分比，带出现动画。
+ * 外观两套：品牌渐变（默认，app_accent → app_hero_end）或单色状态色（setColors）。
+ */
 class QuotaGaugeView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
 ) : View(context, attrs) {
 
     private val density = resources.displayMetrics.density
-    private val stroke = 12f * density
+    private var stroke = 12f * density
     private var target = 0
-    private var anim = 0f
+    private var label = "剩余"
+    private var value = 0f
+    private var brand = true
+    private var lastW = 0
+    private var lastH = 0
+    private var anim: ValueAnimator? = null
 
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -45,24 +54,55 @@ class QuotaGaugeView @JvmOverloads constructor(
         color = context.getColor(R.color.app_muted)
     }
 
+    fun setLabel(text: String) {
+        label = text
+        invalidate()
+    }
+
+    /** 调小尺寸用于列表卡片：描边 / 百分比字号 / 说明字号。 */
+    fun setStyle(strokeDp: Float, textSp: Float, captionSp: Float) {
+        stroke = strokeDp * density
+        trackPaint.strokeWidth = stroke
+        progressPaint.strokeWidth = stroke
+        textPaint.textSize = textSp * density
+        captionPaint.textSize = captionSp * density
+        invalidate()
+    }
+
+    fun setColors(progress: Int, track: Int, text: Int, caption: Int) {
+        brand = false
+        progressPaint.shader = null
+        progressPaint.color = context.getColor(progress)
+        trackPaint.color = context.getColor(track)
+        textPaint.color = context.getColor(text)
+        captionPaint.color = context.getColor(caption)
+        invalidate()
+    }
+
+    fun resetBrand() {
+        brand = true
+        trackPaint.color = context.getColor(R.color.app_border)
+        textPaint.color = context.getColor(R.color.app_text)
+        captionPaint.color = context.getColor(R.color.app_muted)
+        applyShader(lastW, lastH)
+        invalidate()
+    }
+
     fun setPercent(value: Int) {
-        val next = value.coerceIn(0, 100)
-        target = next
-        context.let {
-            ValueAnimator.ofFloat(anim, next.toFloat()).apply {
-                duration = 650
-                addUpdateListener {
-                    anim = it.animatedValue as Float
-                    invalidate()
-                }
-                start()
+        target = value.coerceIn(0, 100)
+        anim?.cancel()
+        anim = ValueAnimator.ofFloat(this.value, target.toFloat()).apply {
+            duration = 650
+            addUpdateListener {
+                this@QuotaGaugeView.value = it.animatedValue as Float
+                invalidate()
             }
+            start()
         }
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        if (w > 0) {
+    private fun applyShader(w: Int, h: Int) {
+        if (w > 0 && h > 0 && brand) {
             val colors = intArrayOf(
                 context.getColor(R.color.app_accent),
                 context.getColor(R.color.app_hero_end),
@@ -70,6 +110,13 @@ class QuotaGaugeView @JvmOverloads constructor(
             )
             progressPaint.shader = SweepGradient(w / 2f, h / 2f, colors, null)
         }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        lastW = w
+        lastH = h
+        applyShader(w, h)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -80,8 +127,8 @@ class QuotaGaugeView @JvmOverloads constructor(
         val inset = stroke / 2f + 2f
         val rect = RectF(inset, inset, w - inset, h - inset)
         canvas.drawArc(rect, 0f, 360f, false, trackPaint)
-        canvas.drawArc(rect, -90f, 360f * anim / 100f, false, progressPaint)
-        canvas.drawText("$target%", w / 2f, h / 2f + textPaint.textSize * 0.30f, textPaint)
-        canvas.drawText("主窗口剩余", w / 2f, h / 2f + textPaint.textSize * 0.62f, captionPaint)
+        canvas.drawArc(rect, -90f, 360f * value / 100f, false, progressPaint)
+        canvas.drawText("${value.roundToInt()}%", w / 2f, h / 2f + textPaint.textSize * 0.30f, textPaint)
+        canvas.drawText(label, w / 2f, h / 2f + textPaint.textSize * 0.62f, captionPaint)
     }
 }

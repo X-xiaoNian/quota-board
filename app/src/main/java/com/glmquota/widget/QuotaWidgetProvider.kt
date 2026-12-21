@@ -2,6 +2,7 @@ package com.glmquota.widget
 
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -43,7 +44,10 @@ class QuotaWidgetProvider : AppWidgetProvider() {
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         super.onDeleted(context, appWidgetIds)
-        for (id in appWidgetIds) MonitorRepository.deleteBinding(context, id)
+        for (id in appWidgetIds) {
+            MonitorRepository.deleteBinding(context, id)
+            QuotaStore.clearWidgetState(context, id)
+        }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -84,5 +88,32 @@ class QuotaWidgetProvider : AppWidgetProvider() {
         const val ACTION_REFRESH = "com.glmquota.widget.action.REFRESH"
         const val ACTION_CYCLE_PAGE = "com.glmquota.widget.action.CYCLE_PAGE"
         const val EXTRA_DELTA = "extra_delta"
+
+        /**
+         * 自动轮播节拍：随周期刷新 tick 对开启自动轮播的组件翻到下一页（循环）。
+         * 只推进本地页码，不发网络请求；异常被吞掉，不影响手动翻页。
+         */
+        fun advanceAutoCarousel(context: Context) {
+            try {
+                val mgr = AppWidgetManager.getInstance(context)
+                val providers = listOf(
+                    QuotaWidgetProvider::class.java,
+                    QuotaWidgetSmallProvider::class.java,
+                    QuotaWidgetDashboardProvider::class.java,
+                    QuotaWidgetWideProvider::class.java,
+                    QuotaWidgetMediumProvider::class.java,
+                    QuotaWidgetLargeProvider::class.java,
+                )
+                for (cls in providers) {
+                    for (id in mgr.getAppWidgetIds(ComponentName(context, cls))) {
+                        val total = WidgetRenderer.pageCount(context, id)
+                        if (total > 1 && QuotaStore.autoRotate(context, id)) {
+                            QuotaStore.cyclePageIndex(context, id, total, 1)
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
     }
 }
