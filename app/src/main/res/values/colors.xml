@@ -109,22 +109,11 @@
     <!-- 主按钮：柔绿底 + 固定深字（两套主题同值，保证对比度） -->
     <color name="hb_btn_green">#8FC84C</color>
     <color name="hb_btn_ink">#1E2A15</color>
-    <!-- 深色余额 hero（两套主题同值，本身就是深色视觉） -->
-    <color name="hb_dark_bg">#202A25</color>
-    <color name="hb_dark_text">#F4F7EF</color>
-    <color name="hb_dark_sub">#A9B6A9</color>
-    <color name="hb_dark_green">#C4EF83</color>
-    <color name="hb_dark_green_soft">#1CBEEF85</color>
-    <color name="hb_dark_ring_line">#12BEEF85</color>
-    <color name="hb_dark_ring_line2">#10BEEF85</color>
-    <color name="hb_dark_border">#1FFFFFFF</color>
-    <color name="hb_dark_part_bg">#0CFFFFFF</color>
-    <color name="hb_dark_icon_bg">#344239</color>
-    <color name="hb_dark_value">#D8EDBD</color>
-    <color name="hb_dark_warn">#F2B66E</color>
-    <color name="hb_dark_warn_soft">#29F2B66E</color>
-    <color name="hb_dark_err">#FF9D8A</color>
-    <color name="hb_dark_err_soft">#2EFF8A70</color>
+    <!-- 余额状态（随主题）：偏低 / 欠费 -->
+    <color name="hb_warn">#B26B1F</color>
+    <color name="hb_warn_soft">#FBF1E2</color>
+    <color name="hb_err">#C2503F</color>
+    <color name="hb_err_soft">#FAE9E5</color>
     <!-- 余额状态提示条 -->
     <color name="hb_alert_bg">#FFF7EC</color>
     <color name="hb_alert_stroke">#F6EAD8</color>

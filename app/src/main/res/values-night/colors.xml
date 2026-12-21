@@ -103,4 +103,8 @@
     <color name="hb_alert_text">#A99A82</color>
     <color name="hb_alert_icon_bg">#3A2E1B</color>
     <color name="hb_alert_icon_ink">#D9A15F</color>
+    <color name="hb_warn">#E3A85C</color>
+    <color name="hb_warn_soft">#2E2517</color>
+    <color name="hb_err">#F09482</color>
+    <color name="hb_err_soft">#33231F</color>
 </resources>

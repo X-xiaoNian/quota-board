@@ -393,16 +393,19 @@ class QuotaConfigActivity : Activity() {
         val snap = row.snapshot
         val status = row.status
         val adapter = MonitorAdapterRegistry.require(inst.sourceId)
+        val isGlm = inst.sourceId == QuotaSourceCatalog.GLM
         val metrics = snap?.metrics().orEmpty()
         val primary = metrics.firstOrNull { it.isPrimary } ?: metrics.firstOrNull()
         val granted =
             primary?.let { p -> metrics.firstOrNull { m -> m !== p && m.type == MetricType.AMOUNT } }
         val thr = inst.lowThreshold.toDouble()
 
-        findViewById<View>(R.id.icon_balance_bg).background?.setTint(getColor(R.color.hb_dark_icon_bg))
+        findViewById<View>(R.id.icon_balance_bg).background?.setTint(
+            getColor(if (isGlm) R.color.hb_mint_on_ink else R.color.hb_ds_badge_bg),
+        )
         findViewById<TextView>(R.id.icon_balance_letter).apply {
             text = platformShort(inst.sourceId)
-            setTextColor(getColor(R.color.hb_dark_green))
+            setTextColor(getColor(if (isGlm) R.color.hb_green_deep else R.color.hb_ds_badge_ink))
         }
         findViewById<TextView>(R.id.balance_name).text = inst.name
         findViewById<TextView>(R.id.balance_sub).text =
@@ -433,20 +436,20 @@ class QuotaConfigActivity : Activity() {
             background?.setTint(
                 getColor(
                     when (state) {
-                        BalanceState.LOW -> R.color.hb_dark_warn_soft
-                        BalanceState.DEBT -> R.color.hb_dark_err_soft
-                        BalanceState.FAIL -> R.color.hb_dark_err_soft
-                        else -> R.color.hb_dark_part_bg
+                        BalanceState.LOW -> R.color.hb_warn_soft
+                        BalanceState.DEBT -> R.color.hb_err_soft
+                        BalanceState.FAIL -> R.color.hb_err_soft
+                        else -> R.color.hb_chip_off
                     },
                 ),
             )
             setTextColor(
                 getColor(
                     when (state) {
-                        BalanceState.LOW -> R.color.hb_dark_warn
-                        BalanceState.DEBT -> R.color.hb_dark_err
-                        BalanceState.FAIL -> R.color.hb_dark_err
-                        else -> R.color.hb_dark_sub
+                        BalanceState.LOW -> R.color.hb_warn
+                        BalanceState.DEBT -> R.color.hb_err
+                        BalanceState.FAIL -> R.color.hb_err
+                        else -> R.color.hb_chip_off_text
                     },
                 ),
             )
@@ -480,15 +483,15 @@ class QuotaConfigActivity : Activity() {
                 primary == null -> text = ""
                 primary.currentValue < 0 -> {
                     text = QuotaFormat.moneyYuan(-primary.currentValue)
-                    setTextColor(getColor(R.color.hb_dark_err))
+                    setTextColor(getColor(R.color.hb_err))
                 }
                 primary.currentValue < thr -> {
                     text = QuotaFormat.moneyYuan(thr - primary.currentValue)
-                    setTextColor(getColor(R.color.hb_dark_warn))
+                    setTextColor(getColor(R.color.hb_warn))
                 }
                 else -> {
                     text = QuotaFormat.moneyYuan(primary.currentValue - thr)
-                    setTextColor(getColor(R.color.hb_dark_value))
+                    setTextColor(getColor(R.color.hb_green_deep))
                 }
             }
         }

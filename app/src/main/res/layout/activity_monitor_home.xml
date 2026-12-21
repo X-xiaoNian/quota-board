@@ -467,12 +467,12 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- 余额型 hero（深色主视觉） -->
+            <!-- 余额型 hero -->
             <LinearLayout
                 android:id="@+id/hero_balance"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:background="@drawable/bg_hb_hero_balance"
+                android:background="@drawable/bg_hb_list"
                 android:orientation="vertical"
                 android:padding="20dp"
                 android:visibility="gone">
@@ -516,7 +516,7 @@
                             android:layout_height="wrap_content"
                             android:ellipsize="end"
                             android:maxLines="1"
-                            android:textColor="@color/hb_dark_text"
+                            android:textColor="@color/hb_ink"
                             android:textSize="14sp"
                             android:textStyle="bold" />
 
@@ -527,7 +527,7 @@
                             android:layout_marginTop="3dp"
                             android:ellipsize="end"
                             android:maxLines="1"
-                            android:textColor="@color/hb_dark_sub"
+                            android:textColor="@color/hb_caption"
                             android:textSize="10sp" />
                     </LinearLayout>
 
@@ -535,7 +535,7 @@
                         android:id="@+id/tv_balance_tag"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:background="@drawable/bg_hb_dark_tag"
+                        android:background="@drawable/bg_hb_badge"
                         android:paddingStart="10dp"
                         android:paddingTop="6dp"
                         android:paddingEnd="10dp"
@@ -562,7 +562,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="24dp"
                     android:text="@string/home_amount_label"
-                    android:textColor="@color/hb_dark_sub"
+                    android:textColor="@color/hb_muted"
                     android:textSize="11sp" />
 
                 <LinearLayout
@@ -578,7 +578,7 @@
                         android:layout_height="wrap_content"
                         android:includeFontPadding="false"
                         android:text="¥"
-                        android:textColor="@color/hb_dark_sub"
+                        android:textColor="@color/hb_muted"
                         android:textSize="16sp"
                         android:textStyle="bold" />
 
@@ -592,7 +592,7 @@
                         android:autoSizeTextType="uniform"
                         android:includeFontPadding="false"
                         android:maxLines="1"
-                        android:textColor="@color/hb_dark_text"
+                        android:textColor="@color/hb_ink"
                         android:textSize="38sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -604,7 +604,7 @@
                     android:layout_marginTop="6dp"
                     android:ellipsize="end"
                     android:maxLines="1"
-                    android:textColor="@color/hb_dark_sub"
+                    android:textColor="@color/hb_muted"
                     android:textSize="10sp" />
 
                 <LinearLayout
@@ -612,7 +612,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="20dp"
-                    android:background="@drawable/bg_hb_dark_part"
+                    android:background="@drawable/bg_hb_reset_row"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:paddingStart="12dp"
@@ -625,7 +625,7 @@
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:text="@string/home_granted_label"
-                        android:textColor="@color/hb_dark_sub"
+                        android:textColor="@color/hb_muted"
                         android:textSize="10sp" />
 
                     <TextView
@@ -633,7 +633,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="8dp"
-                        android:textColor="@color/hb_dark_text"
+                        android:textColor="@color/hb_ink"
                         android:textSize="12sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -642,7 +642,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="1dp"
                     android:layout_marginTop="15dp"
-                    android:background="@color/hb_dark_border" />
+                    android:background="@color/hb_stroke" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -655,7 +655,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="@string/home_threshold_label"
-                        android:textColor="@color/hb_dark_sub"
+                        android:textColor="@color/hb_muted"
                         android:textSize="10sp" />
 
                     <TextView
@@ -663,7 +663,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="6dp"
-                        android:textColor="@color/hb_dark_value"
+                        android:textColor="@color/hb_ink"
                         android:textSize="11sp"
                         android:textStyle="bold" />
 
@@ -676,7 +676,7 @@
                         android:id="@+id/tv_threshold_gap"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:textColor="@color/hb_dark_sub"
+                        android:textColor="@color/hb_muted"
                         android:textSize="10sp" />
 
                     <TextView
@@ -684,7 +684,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="6dp"
-                        android:textColor="@color/hb_dark_value"
+                        android:textColor="@color/hb_ink"
                         android:textSize="11sp"
                         android:textStyle="bold" />
                 </LinearLayout>
