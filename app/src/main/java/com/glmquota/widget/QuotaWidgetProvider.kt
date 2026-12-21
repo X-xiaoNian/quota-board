@@ -48,24 +48,41 @@ class QuotaWidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        if (intent.action == ACTION_REFRESH) {
-            val pending = goAsync()
-            Thread {
-                try {
-                    val outcome = RefreshEngine.manualRefreshAll(context)
-                    Handler(Looper.getMainLooper()).post {
-                        Toast.makeText(context.applicationContext, outcome.message, Toast.LENGTH_SHORT).show()
+        when (intent.action) {
+            ACTION_REFRESH -> {
+                val pending = goAsync()
+                Thread {
+                    try {
+                        val outcome = RefreshEngine.manualRefreshAll(context)
+                        Handler(Looper.getMainLooper()).post {
+                            Toast.makeText(context.applicationContext, outcome.message, Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (_: Throwable) {
+                    } finally {
+                        pending.finish()
                     }
-                } catch (_: Throwable) {
-                } finally {
-                    pending.finish()
+                }.start()
+            }
+
+            // v13 卡片分页：底部隐形点击区触发，按 delta 循环翻页后只重渲染这一个 widget。
+            ACTION_CYCLE_PAGE -> {
+                val id = intent.getIntExtra(
+                    AppWidgetManager.EXTRA_APPWIDGET_ID,
+                    AppWidgetManager.INVALID_APPWIDGET_ID,
+                )
+                if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                    val delta = intent.getIntExtra(EXTRA_DELTA, 1)
+                    val total = WidgetRenderer.pageCount(context, id)
+                    QuotaStore.cyclePageIndex(context, id, total, delta)
+                    WidgetUpdater.updateOne(context, id)
                 }
-            }.start()
+            }
         }
     }
 
     companion object {
         const val ACTION_REFRESH = "com.glmquota.widget.action.REFRESH"
-        const val ACTION_CYCLE_METRIC = "com.glmquota.widget.action.CYCLE_METRIC"
+        const val ACTION_CYCLE_PAGE = "com.glmquota.widget.action.CYCLE_PAGE"
+        const val EXTRA_DELTA = "extra_delta"
     }
 }

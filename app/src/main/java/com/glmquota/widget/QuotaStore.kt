@@ -255,6 +255,25 @@ object QuotaStore {
         sp(context).edit().putString(KEY_HISTORY, arr.toString()).apply()
     }
 
+    // ── v13 桌面卡片分页：每个 widget 独立记住「当前页」，按页数夹紧 ──
+
+    private fun pageKey(appWidgetId: Int) = "widget_page_$appWidgetId"
+
+    fun pageIndex(context: Context, appWidgetId: Int): Int =
+        sp(context).getInt(pageKey(appWidgetId), 0).coerceAtLeast(0)
+
+    /** 设置并夹紧到 0..total-1，返回夹紧后的值。 */
+    fun setPageIndex(context: Context, appWidgetId: Int, index: Int, total: Int): Int {
+        val t = total.coerceAtLeast(1)
+        val v = index.coerceIn(0, t - 1)
+        sp(context).edit().putInt(pageKey(appWidgetId), v).apply()
+        return v
+    }
+
+    /** 循环翻页（支持负 delta，环形回绕）。 */
+    fun cyclePageIndex(context: Context, appWidgetId: Int, total: Int, delta: Int): Int =
+        setPageIndex(context, appWidgetId, pageIndex(context, appWidgetId) + delta, total)
+
     /** 「清除 Key」：清掉 Key、快照和错误状态，保留/清空都可以；这里一并清空。 */
     fun clearAll(context: Context) {
         sp(context).edit().clear().apply()

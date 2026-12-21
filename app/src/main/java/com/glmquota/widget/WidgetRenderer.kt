@@ -26,7 +26,7 @@ import com.glmquota.widget.data.WidgetBindingEntity
  *
  * v12 起所有渲染通过 appWidgetId 读取 WidgetBinding：
  * - SINGLE：渲染绑定的单个监控实例。
- * - OVERVIEW：渲染绑定实例的汇总列表（共享 widget_overview_list 布局）。
+ * - OVERVIEW：按组件规格渲染汇总（大板纵向卡 / 横条迷你卡 / 小格单行紧凑条目）。
  * 不再通过全局 sourceId / 全局 snapshot 读取数据。
  */
 object WidgetRenderer {
@@ -103,6 +103,52 @@ object WidgetRenderer {
             ?: MonitorRepository.enabledMonitors(context).firstOrNull()?.let { listOf(it.id) }
             ?: emptyList()
 
+    /** 绑定（或回退）的实例列表，过滤已删除实例。 */
+    private fun boundMonitors(context: Context, appWidgetId: Int): List<MonitorInstanceEntity> =
+        instanceIds(context, appWidgetId).mapNotNull { MonitorRepository.monitor(context, it) }
+
+    // ------------------------------------------------------------------
+    // v13 卡片分页：单实例=逐实例翻页；总览=每页 4 张。翻页入口是卡片底部
+    // 左右两块透明点击区（nav_prev / nav_next），可见提示只有状态行里的
+    // 极淡页码点「● ○ ○」，不占用任何额外空间。
+    // ------------------------------------------------------------------
+
+    /** 页总数：单实例模式=绑定实例数；总览模式=按形态的每页张数分页。 */
+    internal fun pageCount(context: Context, appWidgetId: Int): Int =
+        if (isOverview(context, appWidgetId)) {
+            val per = overviewVariant(context, appWidgetId).pageSize
+            ((boundMonitors(context, appWidgetId).size + per - 1) / per).coerceAtLeast(1)
+        } else {
+            boundMonitors(context, appWidgetId).size.coerceAtLeast(1)
+        }
+
+    internal fun pageIndex(context: Context, appWidgetId: Int): Int =
+        QuotaStore.pageIndex(context, appWidgetId).coerceIn(0, pageCount(context, appWidgetId) - 1)
+
+    /** 极淡页码点「● ○ ○」；仅多页时返回，超过 8 页退化为「2/10」。 */
+    internal fun pagerText(context: Context, appWidgetId: Int): String {
+        val n = pageCount(context, appWidgetId)
+        if (n <= 1) return ""
+        val i = pageIndex(context, appWidgetId)
+        if (n > 8) return "${i + 1}/$n"
+        val sb = StringBuilder()
+        for (k in 0 until n) {
+            sb.append(if (k == i) "●" else "○")
+            if (k < n - 1) sb.append(" ")
+        }
+        return sb.toString()
+    }
+
+    private fun withPager(pager: String, status: String): String =
+        if (pager.isEmpty()) status else "$pager · $status"
+
+    private fun applyNavPendingIntents(rv: RemoteViews, context: Context, appWidgetId: Int) {
+        if (pageCount(context, appWidgetId) > 1) {
+            rv.setOnClickPendingIntent(R.id.nav_prev, cyclePendingIntent(context, appWidgetId, -1))
+            rv.setOnClickPendingIntent(R.id.nav_next, cyclePendingIntent(context, appWidgetId, 1))
+        }
+    }
+
     private class Single(
         val inst: MonitorInstanceEntity?,
         val primary: MetricVM?,
@@ -122,8 +168,8 @@ object WidgetRenderer {
         showRefreshing: Boolean,
         showNotice: String?,
     ): Single {
-        val inst = instanceIds(context, appWidgetId).firstOrNull()
-            ?.let { MonitorRepository.monitor(context, it) }
+        val inst = boundMonitors(context, appWidgetId)
+            .getOrNull(pageIndex(context, appWidgetId))
         val snap = inst?.let { MonitorRepository.snapshot(context, it.id) }
         val status = inst?.let { MonitorRepository.status(context, it.id) }
         val now = System.currentTimeMillis()
@@ -144,8 +190,79 @@ object WidgetRenderer {
     }
 
     // ------------------------------------------------------------------
-    // OVERVIEW：多实例汇总列表（全部规格共用一套列表布局）
+    // OVERVIEW：多实例汇总，按组件规格分三种形态
+    //   STACKED      4×2 / 4×3：纵向大卡列表（每页 4）
+    //   CHIPS        4×1：横向迷你卡（每页 4）
+    //   COMPACT*     1×1 / 2×1 / 2×2：单行紧凑条目（每页 2/3，小格隐藏标题）
     // ------------------------------------------------------------------
+
+    private enum class OverviewVariant(val pageSize: Int) {
+        COMPACT_SMALL(2), COMPACT(2), COMPACT_TALL(3), CHIPS(4), STACKED(4)
+    }
+
+    private fun overviewVariant(context: Context, appWidgetId: Int): OverviewVariant = when (
+        AppWidgetManager.getInstance(context).getAppWidgetInfo(appWidgetId)?.provider?.className
+    ) {
+        QuotaWidgetSmallProvider::class.java.name -> OverviewVariant.COMPACT_SMALL
+        QuotaWidgetProvider::class.java.name -> OverviewVariant.COMPACT
+        QuotaWidgetDashboardProvider::class.java.name -> OverviewVariant.COMPACT_TALL
+        QuotaWidgetWideProvider::class.java.name -> OverviewVariant.CHIPS
+        else -> OverviewVariant.STACKED
+    }
+
+    private data class OverviewItem(
+        val name: String,
+        val ok: Boolean,
+        val color: Int,
+        val value: String,
+        val sub: String,
+    )
+
+    private fun overviewItems(context: Context, appWidgetId: Int): List<OverviewItem> {
+        val pal = WidgetStyle.palette(context)
+        return instanceIds(context, appWidgetId)
+            .mapNotNull { MonitorRepository.monitor(context, it) }
+            .map { inst ->
+                val status = MonitorRepository.status(context, inst.id)
+                val running = status?.phase == MonitorStatusEntity.PHASE_RUNNING
+                val failed = status?.phase == MonitorStatusEntity.PHASE_FAIL
+                val snap = MonitorRepository.snapshot(context, inst.id)
+                val primary = snap?.primary()
+                val second = snap?.second()
+                val pct = if (primary?.type == MetricType.AMOUNT) null else primary?.remainingPercent?.toInt()
+                val low = pct != null && isLow(context, pct)
+                val ok = inst.enabled && !running && !failed
+                val color = when {
+                    running -> pal.accent
+                    failed -> pal.error
+                    !inst.enabled -> pal.muted
+                    low -> pal.warn
+                    else -> pal.good
+                }
+                val value = when {
+                    running -> "…"
+                    !inst.enabled -> "—"
+                    pct != null -> "$pct%"
+                    primary != null -> QuotaFormat.moneyCompact(primary.currentValue)
+                    else -> "—"
+                }
+                val sub = when {
+                    running -> "刷新中…"
+                    !inst.enabled -> "已停用"
+                    failed -> (status?.lastError ?: "").ifBlank { "刷新失败" }.take(20)
+                    second != null ->
+                        if (second.type == MetricType.AMOUNT) QuotaFormat.moneyCompact(second.currentValue)
+                        else second.label + " " + (second.remainingPercent?.toInt()?.toString() ?: "") + "%"
+                    else -> ""
+                }
+                OverviewItem(inst.name, ok, color, value, sub)
+            }
+    }
+
+    private fun placeholderItem(context: Context): OverviewItem {
+        val pal = WidgetStyle.palette(context)
+        return OverviewItem("点击添加监控实例", ok = false, color = pal.muted, value = "—", sub = "")
+    }
 
     private fun buildOverview(
         context: Context,
@@ -153,105 +270,132 @@ object WidgetRenderer {
         showRefreshing: Boolean,
         showNotice: String?,
     ): RemoteViews {
-        val rv = RemoteViews(context.packageName, R.layout.widget_overview_list)
-        val pal = WidgetStyle.palette(context)
-        WidgetStyle.applyBackground(rv, context, R.id.overview_root)
-        rv.setOnClickPendingIntent(R.id.overview_root, configPendingIntent(context, appWidgetId))
-        rv.setTextViewText(R.id.tv_overview_title, "监控概览")
-        rv.setTextColor(R.id.tv_overview_title, pal.muted)
-        rv.setTextColor(R.id.tv_overview_count, pal.muted)
-
-        rv.removeAllViews(R.id.overview_rows)
-        val rows = instanceIds(context, appWidgetId)
-            .mapNotNull { MonitorRepository.monitor(context, it) }
-
-        fun newCard(): RemoteViews {
-            val card = RemoteViews(context.packageName, R.layout.widget_overview_card)
-            card.setInt(
-                R.id.ov_card,
-                "setBackgroundResource",
-                if (WidgetStyle.isDark(context)) R.drawable.widget_card_bg_dark
-                else R.drawable.widget_card_bg_light,
-            )
-            card.setTextColor(R.id.ov_name, pal.text)
-            card.setTextColor(R.id.ov_value, pal.value)
-            card.setTextColor(R.id.ov_sub, pal.foot)
-            return card
-        }
-
-        if (rows.isEmpty()) {
-            rv.setTextViewText(R.id.tv_overview_count, "")
-            val empty = newCard()
-            empty.setInt(R.id.ov_dot, "setBackgroundColor", pal.muted)
-            empty.setTextViewText(R.id.ov_name, "点击添加监控实例")
-            empty.setTextViewText(R.id.ov_value, "—")
-            empty.setTextViewText(R.id.ov_sub, "")
-            rv.addView(R.id.overview_rows, empty)
-            return rv
-        }
-
-        // 先算每张卡的渲染数据（含未显示的实例，保证计数准确），再渲染前 4 张。
-        data class OverviewItem(
-            val inst: MonitorInstanceEntity,
-            val color: Int,
-            val value: String,
-            val sub: String,
-        )
-
-        var okCount = 0
-        val items = rows.map { inst ->
-            val status = MonitorRepository.status(context, inst.id)
-            val running = status?.phase == MonitorStatusEntity.PHASE_RUNNING
-            val failed = status?.phase == MonitorStatusEntity.PHASE_FAIL
-            val snap = MonitorRepository.snapshot(context, inst.id)
-            val primary = snap?.primary()
-            val second = snap?.second()
-            val pct = if (primary?.type == MetricType.AMOUNT) null else primary?.remainingPercent?.toInt()
-            val low = pct != null && isLow(context, pct)
-            if (inst.enabled && !running && !failed) okCount++
-            val color = when {
-                running -> pal.accent
-                failed -> pal.error
-                !inst.enabled -> pal.muted
-                low -> pal.warn
-                else -> pal.good
-            }
-            val value = when {
-                running -> "…"
-                !inst.enabled -> "—"
-                pct != null -> "$pct%"
-                primary != null -> QuotaFormat.moneyCompact(primary.currentValue)
-                else -> "—"
-            }
-            val sub = when {
-                running -> "刷新中…"
-                !inst.enabled -> "已停用"
-                failed -> (status?.lastError ?: "").ifBlank { "刷新失败" }.take(20)
-                second != null ->
-                    if (second.type == MetricType.AMOUNT) QuotaFormat.moneyCompact(second.currentValue)
-                    else second.label + " " + (second.remainingPercent?.toInt()?.toString() ?: "") + "%"
-                else -> ""
-            }
-            OverviewItem(inst, color, value, sub)
-        }
-
-        for (item in items.take(4)) {
-            val card = newCard()
-            card.setInt(R.id.ov_dot, "setBackgroundColor", item.color)
-            card.setTextViewText(R.id.ov_name, item.inst.name)
-            card.setTextViewText(R.id.ov_value, item.value)
-            card.setTextViewText(R.id.ov_sub, item.sub)
-            rv.addView(R.id.overview_rows, card)
-        }
-
-        rv.setTextViewText(
-            R.id.tv_overview_count,
+        val items = overviewItems(context, appWidgetId)
+        val count = withPager(
+            pagerText(context, appWidgetId),
             when {
                 showRefreshing -> "刷新中…"
                 showNotice != null -> showNotice
-                else -> "$okCount/${rows.size} 正常"
-            }
+                items.isEmpty() -> "点击添加"
+                else -> "${items.count { it.ok }}/${items.size} 正常"
+            },
         )
+        val variant = overviewVariant(context, appWidgetId)
+        return when (variant) {
+            OverviewVariant.CHIPS -> overviewChips(context, appWidgetId, items, count)
+            OverviewVariant.STACKED -> overviewStacked(context, appWidgetId, items, count)
+            else -> overviewCompact(context, appWidgetId, items, count, variant)
+        }
+    }
+
+    /** 紧凑形态：一行一条（状态点 + 名称 + 主值，值按状态着色），小格隐藏标题行。 */
+    private fun overviewCompact(
+        context: Context,
+        appWidgetId: Int,
+        items: List<OverviewItem>,
+        count: String,
+        variant: OverviewVariant,
+    ): RemoteViews {
+        val pal = WidgetStyle.palette(context)
+        val rv = RemoteViews(context.packageName, R.layout.widget_overview_compact)
+        WidgetStyle.applyBackground(rv, context, R.id.oc_root)
+        rv.setOnClickPendingIntent(R.id.oc_root, configPendingIntent(context, appWidgetId))
+        applyNavPendingIntents(rv, context, appWidgetId)
+        rv.setTextColor(R.id.tv_oc_title, pal.muted)
+        rv.setTextColor(R.id.tv_oc_count, pal.muted)
+        if (variant == OverviewVariant.COMPACT_SMALL) {
+            rv.setViewVisibility(R.id.tv_oc_title, View.GONE)
+        } else {
+            rv.setTextViewText(R.id.tv_oc_title, "监控概览")
+        }
+        rv.setTextViewText(R.id.tv_oc_count, count)
+        rv.removeAllViews(R.id.oc_rows)
+        val page = items.ifEmpty { listOf(placeholderItem(context)) }
+            .chunked(variant.pageSize).getOrNull(pageIndex(context, appWidgetId))
+            ?: items.take(variant.pageSize)
+        for (item in page.ifEmpty { listOf(placeholderItem(context)) }) {
+            val row = RemoteViews(context.packageName, R.layout.widget_overview_row)
+            row.setInt(R.id.or_dot, "setBackgroundColor", item.color)
+            row.setTextViewText(R.id.or_name, item.name)
+            row.setTextColor(R.id.or_name, pal.text)
+            row.setTextViewText(R.id.or_value, item.value)
+            row.setTextColor(R.id.or_value, item.color)
+            rv.addView(R.id.oc_rows, row)
+        }
+        return rv
+    }
+
+    /** 横条形态：一行最多 4 张迷你卡。 */
+    private fun overviewChips(
+        context: Context,
+        appWidgetId: Int,
+        items: List<OverviewItem>,
+        count: String,
+    ): RemoteViews {
+        val pal = WidgetStyle.palette(context)
+        val rv = RemoteViews(context.packageName, R.layout.widget_overview_wide)
+        WidgetStyle.applyBackground(rv, context, R.id.ow_root)
+        rv.setOnClickPendingIntent(R.id.ow_root, configPendingIntent(context, appWidgetId))
+        applyNavPendingIntents(rv, context, appWidgetId)
+        rv.setTextColor(R.id.tv_ow_title, pal.muted)
+        rv.setTextColor(R.id.tv_ow_count, pal.muted)
+        rv.setTextViewText(R.id.tv_ow_title, "监控概览")
+        rv.setTextViewText(R.id.tv_ow_count, count)
+        rv.removeAllViews(R.id.ow_rows)
+        val chipBg = if (WidgetStyle.isDark(context)) R.drawable.widget_card_bg_dark
+        else R.drawable.widget_card_bg_light
+        val page = items.ifEmpty { listOf(placeholderItem(context)) }
+            .chunked(4).getOrNull(pageIndex(context, appWidgetId))
+            ?: items.take(4)
+        for (item in page.ifEmpty { listOf(placeholderItem(context)) }) {
+            val chip = RemoteViews(context.packageName, R.layout.widget_overview_chip)
+            chip.setInt(R.id.ow_chip, "setBackgroundResource", chipBg)
+            chip.setInt(R.id.ow_dot, "setBackgroundColor", item.color)
+            chip.setTextViewText(R.id.ow_name, item.name)
+            chip.setTextColor(R.id.ow_name, pal.text)
+            chip.setTextViewText(R.id.ow_value, item.value)
+            chip.setTextColor(R.id.ow_value, pal.value)
+            chip.setTextViewText(R.id.ow_sub, item.sub)
+            chip.setTextColor(R.id.ow_sub, pal.foot)
+            rv.addView(R.id.ow_rows, chip)
+        }
+        return rv
+    }
+
+    /** 纵向大卡形态（4×2 / 4×3，每页 4 张）。 */
+    private fun overviewStacked(
+        context: Context,
+        appWidgetId: Int,
+        items: List<OverviewItem>,
+        count: String,
+    ): RemoteViews {
+        val pal = WidgetStyle.palette(context)
+        val rv = RemoteViews(context.packageName, R.layout.widget_overview_list)
+        WidgetStyle.applyBackground(rv, context, R.id.overview_root)
+        rv.setOnClickPendingIntent(R.id.overview_root, configPendingIntent(context, appWidgetId))
+        applyNavPendingIntents(rv, context, appWidgetId)
+        rv.setTextViewText(R.id.tv_overview_title, "监控概览")
+        rv.setTextColor(R.id.tv_overview_title, pal.muted)
+        rv.setTextColor(R.id.tv_overview_count, pal.muted)
+        rv.setTextViewText(R.id.tv_overview_count, count)
+        rv.removeAllViews(R.id.overview_rows)
+        val cardBg = if (WidgetStyle.isDark(context)) R.drawable.widget_card_bg_dark
+        else R.drawable.widget_card_bg_light
+        val page = items.ifEmpty { listOf(placeholderItem(context)) }
+            .chunked(4).getOrNull(pageIndex(context, appWidgetId))
+            ?: items.take(4)
+        for (item in page.ifEmpty { listOf(placeholderItem(context)) }) {
+            val card = RemoteViews(context.packageName, R.layout.widget_overview_card)
+            card.setInt(R.id.ov_card, "setBackgroundResource", cardBg)
+            card.setInt(R.id.ov_dot, "setBackgroundColor", item.color)
+            card.setTextViewText(R.id.ov_name, item.name)
+            card.setTextColor(R.id.ov_name, pal.text)
+            card.setTextViewText(R.id.ov_value, item.value)
+            card.setTextColor(R.id.ov_value, pal.value)
+            card.setTextViewText(R.id.ov_sub, item.sub)
+            card.setTextColor(R.id.ov_sub, pal.foot)
+            rv.addView(R.id.overview_rows, card)
+        }
         return rv
     }
 
@@ -279,6 +423,7 @@ object WidgetRenderer {
 
         rv.setOnClickPendingIntent(R.id.widget_root, configPendingIntent(context, appWidgetId))
         rv.setOnClickPendingIntent(R.id.btn_refresh, refreshPendingIntent(context, appWidgetId))
+        applyNavPendingIntents(rv, context, appWidgetId)
 
         val p = s.primary
         if (p != null) {
@@ -318,6 +463,7 @@ object WidgetRenderer {
             else -> ""
         }
         if (low) status = "⚠ 低余量 · $status"
+        status = withPager(pagerText(context, appWidgetId), status)
         rv.setTextViewText(R.id.tv_status, status)
         rv.setTextViewText(R.id.tv_status_alt, status)
         rv.setTextColor(R.id.tv_status, if (low) pal.warn else pal.muted)
@@ -365,18 +511,19 @@ object WidgetRenderer {
         rv.setImageViewBitmap(R.id.small_ring, ringBitmap(context, pct, px))
         rv.setTextColor(R.id.tv_small_percent, vmColor(context, s.primary))
         rv.setTextViewText(R.id.tv_small_percent, s.primary?.compact ?: "—%")
-        rv.setTextViewText(
-            R.id.tv_small_label,
-            when {
-                s.refreshing -> "刷新中…"
-                s.notice != null -> s.notice
-                s.primary == null -> if (s.inst == null) "添加" else "…"
-                s.err.isNotEmpty() -> "缓存"
-                s.primary.isBalance -> "余额"
-                else -> s.primary.short
-            }
-        )
+        var label = when {
+            s.refreshing -> "刷新中…"
+            s.notice != null -> s.notice
+            s.primary == null -> if (s.inst == null) "添加" else "…"
+            s.err.isNotEmpty() -> "缓存"
+            s.primary.isBalance -> "余额"
+            else -> s.primary.short
+        }
+        val pages = pageCount(context, appWidgetId)
+        if (pages > 1) label += " ${pageIndex(context, appWidgetId) + 1}/$pages"
+        rv.setTextViewText(R.id.tv_small_label, label)
         rv.setOnClickPendingIntent(R.id.widget_small_root, configPendingIntent(context, appWidgetId))
+        applyNavPendingIntents(rv, context, appWidgetId)
         return rv
     }
 
@@ -410,6 +557,7 @@ object WidgetRenderer {
 
         rv.setOnClickPendingIntent(R.id.dash_root, configPendingIntent(context, appWidgetId))
         rv.setOnClickPendingIntent(R.id.tv_dash_period, refreshPendingIntent(context, appWidgetId))
+        applyNavPendingIntents(rv, context, appWidgetId)
         rv.setImageViewBitmap(R.id.dash_ring, ringBitmap(context, h?.pct, ringPx))
         rv.setTextViewText(R.id.tv_dash_title, s.inst?.name ?: s.platformName)
 
@@ -427,19 +575,22 @@ object WidgetRenderer {
                 else -> "${QuotaFormat.clock(s.fetchedAt)} 更新"
             }
             if (h.pct != null && isLow(context, h.pct)) st = "⚠ 低余量"
-            rv.setTextViewText(R.id.tv_dash_updated, st)
+            rv.setTextViewText(R.id.tv_dash_updated, withPager(pagerText(context, appWidgetId), st))
         } else {
             rv.setTextViewText(R.id.tv_dash_percent, "—%")
             rv.setTextViewText(R.id.tv_dash_window, s.platformSummary)
             rv.setTextViewText(
                 R.id.tv_dash_updated,
-                when {
-                    s.refreshing -> "刷新中…"
-                    s.notice != null -> s.notice
-                    s.inst == null -> "点击添加"
-                    s.err.isNotEmpty() -> s.err.take(30)
-                    else -> "正在获取…"
-                }
+                withPager(
+                    pagerText(context, appWidgetId),
+                    when {
+                        s.refreshing -> "刷新中…"
+                        s.notice != null -> s.notice
+                        s.inst == null -> "点击添加"
+                        s.err.isNotEmpty() -> s.err.take(30)
+                        else -> "正在获取…"
+                    },
+                ),
             )
         }
         return rv
@@ -472,6 +623,7 @@ object WidgetRenderer {
 
         rv.setOnClickPendingIntent(R.id.wide_root, configPendingIntent(context, appWidgetId))
         rv.setOnClickPendingIntent(R.id.btn_wide_refresh, refreshPendingIntent(context, appWidgetId))
+        applyNavPendingIntents(rv, context, appWidgetId)
 
         val p = s.primary
         val w = s.secondary
@@ -513,7 +665,7 @@ object WidgetRenderer {
             else -> ""
         }
         if (low) st = "⚠ 低余量 · $st"
-        rv.setTextViewText(R.id.tv_wide_status, st)
+        rv.setTextViewText(R.id.tv_wide_status, withPager(pagerText(context, appWidgetId), st))
         return rv
     }
 
@@ -554,6 +706,7 @@ object WidgetRenderer {
         rv.setOnClickPendingIntent(R.id.med_root, configPendingIntent(context, appWidgetId))
         rv.setOnClickPendingIntent(R.id.btn_med_refresh, refreshPendingIntent(context, appWidgetId))
         rv.setOnClickPendingIntent(R.id.btn_med_refresh2, refreshPendingIntent(context, appWidgetId))
+        applyNavPendingIntents(rv, context, appWidgetId)
         rv.setTextViewText(R.id.tv_med_title, s.inst?.name ?: s.platformName)
 
         val h = s.primary
@@ -574,7 +727,10 @@ object WidgetRenderer {
             R.id.tv_med_weekly_inline,
             w?.let { "${it.short} ${it.compact}" } ?: "次窗口 —"
         )
-        rv.setTextViewText(R.id.tv_med_updated, "更新于 ${QuotaFormat.clock(s.fetchedAt)}")
+        rv.setTextViewText(
+            R.id.tv_med_updated,
+            withPager(pagerText(context, appWidgetId), "更新于 ${QuotaFormat.clock(s.fetchedAt)}"),
+        )
 
         val low = (h != null && h.pct != null && isLow(context, h.pct)) ||
             (w != null && w.pct != null && isLow(context, w.pct))
@@ -625,6 +781,7 @@ object WidgetRenderer {
 
         rv.setOnClickPendingIntent(R.id.lg_root, configPendingIntent(context, appWidgetId))
         rv.setOnClickPendingIntent(R.id.btn_lg_refresh, refreshPendingIntent(context, appWidgetId))
+        applyNavPendingIntents(rv, context, appWidgetId)
         rv.setTextViewText(R.id.tv_lg_title, s.inst?.name ?: s.platformName)
 
         val h = s.primary
@@ -682,7 +839,10 @@ object WidgetRenderer {
             s.inst == null -> "点击添加监控实例"
             else -> "正在获取…"
         }
-        rv.setTextViewText(R.id.tv_lg_meta, "● $st · ${QuotaFormat.clock(s.fetchedAt)}")
+        rv.setTextViewText(
+            R.id.tv_lg_meta,
+            withPager(pagerText(context, appWidgetId), "● $st · ${QuotaFormat.clock(s.fetchedAt)}"),
+        )
         rv.setTextColor(R.id.tv_lg_meta, if (s.err.isNotEmpty() && h != null) pal.warn else pal.good)
         return rv
     }
@@ -761,9 +921,38 @@ object WidgetRenderer {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
     }
+
+    private fun cyclePendingIntent(context: Context, appWidgetId: Int, delta: Int): PendingIntent {
+        val intent = Intent(context, QuotaWidgetProvider::class.java).apply {
+            action = QuotaWidgetProvider.ACTION_CYCLE_PAGE
+            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+            putExtra(QuotaWidgetProvider.EXTRA_DELTA, delta)
+        }
+        val code = 3000 + appWidgetId * 2 + if (delta > 0) 1 else 0
+        return PendingIntent.getBroadcast(
+            context, code, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
 }
 
 object WidgetUpdater {
+    /** 只刷新一个 widget，并按它的 provider 规格渲染（用于翻页后的定向更新）。 */
+    fun updateOne(context: Context, appWidgetId: Int) {
+        val mgr = AppWidgetManager.getInstance(context)
+        val info = mgr.getAppWidgetInfo(appWidgetId) ?: return
+        val rv = when (info.provider.className) {
+            QuotaWidgetProvider::class.java.name -> WidgetRenderer.buildDetailed(context, appWidgetId)
+            QuotaWidgetSmallProvider::class.java.name -> WidgetRenderer.buildSmall(context, appWidgetId)
+            QuotaWidgetDashboardProvider::class.java.name -> WidgetRenderer.buildDashboard(context, appWidgetId)
+            QuotaWidgetWideProvider::class.java.name -> WidgetRenderer.buildWide(context, appWidgetId)
+            QuotaWidgetMediumProvider::class.java.name -> WidgetRenderer.buildMedium(context, appWidgetId)
+            QuotaWidgetLargeProvider::class.java.name -> WidgetRenderer.buildLarge(context, appWidgetId)
+            else -> return
+        }
+        mgr.updateAppWidget(appWidgetId, rv)
+    }
+
     fun updateAll(context: Context, refreshing: Boolean = false, notice: String? = null) {
         val phase = QuotaStore.refreshPhase(context)
         val showRefreshing = refreshing || phase == RefreshFeedback.PHASE_RUNNING
