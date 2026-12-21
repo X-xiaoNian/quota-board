@@ -1,0 +1,142 @@
+# 更新日志
+
+记录 quota-board 的全部版本迭代。新条目追加在最上方；当前版本号见 `app/build.gradle.kts` 的 `versionCode` / `versionName`。发布新版本时同步更新本文件。
+
+- 1.15（2026-12-21）· versionCode 17 ← 当前
+- 1.14 / 1.13 / 1.12.3 / 1.12.2 / 1.12.1 / 1.12.0（2026-12-20 → 12-21）
+- 1.10.0（2026-12-20）· versionCode 10
+- 1.9.0（2026-12-19 → 12-20）· versionCode 9
+- v1–v8 内部迭代（2026-12-19）
+
+---
+
+## 1.15（2026-12-21）
+
+### 首页 UI 重构
+
+- 额度型实例改为圆环主卡（5 小时 / 每周窗口，大百分比圆环 + 剩余额度 + 重置倒计时）；余额型实例为深色大金额卡。
+- 实例列表轻量化；设置页对齐新视觉；深浅色主题完整跟随；主按钮与选中态改品牌柔绿。
+
+### 余额卡并入统一视觉
+
+- 去掉余额卡的固定深色底，随主题白卡 / 深卡自适应；状态色（充足绿 / 偏低琥珀 / 欠费红）双主题。
+
+## 1.14（2026-12-21）
+
+- 桌面小组件回滚到 v14 稳定版。
+- 应用本体页面重设计（首页 / 设置 / 添加 / 详情）。
+
+## 1.13（2026-12-21）
+
+- 多实例总览按组件尺寸自适应渲染（size-aware overview rendering）。
+- 修复底部导航条（nav strip）显示问题。
+
+## 1.12.3（2026-12-21）
+
+- 4×3 大板缩为 4×2，紧凑圆环布局。
+
+## 1.12.2（2026-12-21）
+
+- 大板左列改为极简圆环 + 中央百分比。
+
+## 1.12.1（2026-12-21）
+
+- 4×3 大板主百分比单行自适应防换行，加大字号与行距填充高度。
+
+## 1.12.0（2026-12-20 → 12-21）
+
+### 多实例监控
+
+- 数据层（`data` 包）：Room 多实例——`MonitorInstanceEntity` / `MonitorStatusEntity` / `MonitorSnapshotEntity` / `MonitorHistoryEntity` / `MonitorTrendEntity`；`MonitorDao`（43 个 @Query/@Upsert/@Transaction）；`MonitorRepository`（homeRows / createMonitor / updateMonitor / moveMonitor / deleteMonitor 级联 / binding / history / trend / trimTrend）。
+- API Key 改为 AES-256-GCM 加密存储（`KeyCrypto`，AndroidKeyStore 主密钥），后台明文仅驻内存。
+- 刷新引擎（`RefreshEngine`）：固定线程池并发上限 2；实例级 60 秒手动冷却；单实例失败不影响其他实例、保留上次成功快照；失败退避指数 30s 起；前台 15 分钟轮询 + WorkManager 周期兜底（`QuotaRefreshWorker → refreshAllBlocking`）；全局刷新动效计数器（并发时头尾只切换一次）。
+- 适配器层（`adapter` 包）：`MonitorAdapter` 接口（fetch / supportsCustomHost / displayName / summary）；`GlmAdapter` 复用已验证 QuotaApi（Bearer 失败自动裸 Key 重试）；`DeepSeekAdapter` 余额参考线换算；`MonitorAdapterRegistry` 按 sourceId 分发。`QuotaSourceCatalog` 仅保留 id 常量。
+- UI 五页：`QuotaConfigActivity`（统计头 + GLM/DeepSeek 筛选 + 实例卡片列表，点击卡片 → 详情）、`AddMonitorActivity`（平台选择 + Key 显隐 + 保存前 fetch 验证）、`MonitorDetailActivity`（指标行 / 近 24h 折线 / 刷新历史 20 条 / 编辑名与阈值 / 启停删除）、`WidgetConfigActivity`（单实例或总览聚合 ≤8，单实例即时生效）、`SettingsActivity`（外观：主题三档 + 不透明度三档 + 立即刷新全部）。
+- Widget：六规格 provider 保留；`onDeleted` 级联解绑 binding；点击主体打开应用首页；`WidgetRenderer` metricVM/multiCards 走多实例快照。
+- 多实例总览改为等分卡片（两行铺满 4×3 大板）。
+- debug 变体导出内部 Activity，便于 adb 直启冒烟截图。
+- 构建脚本 `build.ps1` 改用本地 JDK 17（jlink）作为默认 `JAVA_HOME`。
+
+历史安装包：`dist/quota-board-1.12.{0,1-hotfix,2,3}.apk`。
+
+## 1.10.0（v11，2026-12-20）
+
+### DeepSeek 开放平台接入
+
+- 新来源：`QuotaSourceCatalog` 增 `deepseek`（徽标 D，api.deepseek.com）；`QuotaApi.fetch(sourceId, key, host, baselineCents)` 按 id 分发——GLM 走 `open.bigmodel.cn/api/monitor/usage/quota/limit`（Bearer 失败自动裸 Key 重试一次），DeepSeek 走 `api.deepseek.com/user/balance`（仅 Bearer）。
+- 新解析器 `DeepSeekParser`（`QuotaModels.kt`）：取 `balance_infos` 中 CNY 项，账户余额=unit 8、赠送余额=unit 9，金额以「分」Long 存储；`QuotaFormat.money()` 输出 `¥x.xx`。
+- 余额口径：无官方百分比，用可配置参考线（`balance_baseline_cents`，默认 ¥100）当总量，已用=参考线−余额（下限 0），剩余% = 余额/参考线，沿用低余量预警与状态色；参考线在设置页输入、验证时保存。
+- 多来源存储：`QuotaStore` 的 api_key/host/snapshot 按来源分键（`<键>_<sourceId>`），首次访问 `migrateIfNeeded()` 把旧键迁到 GLM 名下再删旧键；切换来源后表单/小组件立即跟随。
+- 全部 UI 来源感知：小组件 + 首页卡的「5h/周」文案与数额行按快照类型切换为「余额/赠送」与金额；来源卡片可点击弹单选对话框。
+- versionCode=10，versionName="1.10.0"。正式签名与此前 debug 包不同，需先卸载旧包再安装 release。
+
+## 1.9.0（2026-12-19 → 12-20）
+
+### v9 · 独立设置页 + 应用改名 + 多来源预留（2026-12-19）
+
+- 应用显示名改为「余量看板」；包名仍为 `com.glmquota.widget`（升级不丢配置）。
+- 新增独立 `SettingsActivity` + `activity_settings.xml`：用量来源卡片、连接设置卡片（Key 显隐 / Host / 低余量阈值 / 验证并保存 / 立即刷新 / 清除 Key 二次确认）、关于卡片；主题 / 不透明度选择迁入设置页。
+- 首页改为只读总览（总览大卡 + 账户状态 + 刷新记录），右上角齿轮进设置页；首次添加组件无 Key 时自动进入设置页。
+- 新增 `QuotaSource.kt`：`QuotaSourceCatalog` 多来源登记，预留后续来源接入。
+
+### v10 · 发布化（2026-12-20）
+
+- 版本号对齐 v9：versionCode=9、versionName="1.9.0"。
+- 正式签名：`release.keystore` + `keystore.properties`（均 gitignore）；缺失时 release 构建仅出未签名包兜底。
+- release 开启 R8 minify + shrinkResources + proguard-android-optimize，新增 `app/proguard-rules.pro`。
+- 自适应图标 `mipmap-anydpi-v26/ic_launcher.xml`（minSdk 26 全覆盖），纯色背景 + 白色圆环前景。
+- 新增 `build.ps1` 一键构建；预览图脚本 `tools/gen_previews.py` 收进仓库。
+
+## v8 · 方向 1+2：数字滚动联动 + 壁纸自适应（2026-12-19）
+
+- 数字滚动与进度联动：`QuotaConfigActivity.animateWindow` 用 ValueAnimator + DecelerateInterpolator 650ms 同步更新百分比文本与进度条；进程复用时先 cancel 上一轮；颜色按余量档位设置。
+- 壁纸自适应：`WidgetStyle.isDark()`「自动」档改为「系统深色 OR 壁纸暗色」（`WallpaperManager.getWallpaperColors` 主色亮度判暗，60s 缓存，API<27 不调用）；`GlmQuotaApp` 动态注册系统/壁纸变化 receiver → 失效缓存并全量重绘。
+
+## v7 · 主题外观 + 刷新动效（2026-12-19）
+
+- 新增 `WidgetStyle.kt`：主题三选一（跟随系统 / 浅色 / 深色）+ 背景不透明度三档（通透 80 / 标准 94 / 不透明 100）；`palette(context)` 提供浅色 / 深色两套取色，六种组件全部动态取色，深色下玻璃卡同步换色。
+- 方向 4 刷新动效：新增 `RefreshFeedback.kt`，`refreshPhase` 四态（空闲/刷新中/成功/失败），「刷新中…」→「✓ 已更新」/「⚠ 更新失败」2.2s 自动回空闲（时间戳防串台）。
+
+## v6.1 · 修复（2026-12-19）
+
+- 2×2 底部窗口名拼上周窗口余量。
+- 修复 4×2 / 4×3 不显示：`<View>` 分隔线不是 RemoteViews 允许控件（lint `RemoteViewLayout`），换 `LinearLayout`。
+- 预览图重新生成；`lintDebug` 0 errors（`windowLightNavigationBar` 加 `tools:targetApi="27"`）。
+
+## v6 · 小组件视觉重做（2026-12-19）
+
+- 按设计稿重做 2×2 / 4×2 / 4×3：玻璃卡 + 品牌 G 标 + 中央百分比圆环 / 渐变进度条 / 双窗口竖列等新版式；新增玻璃底、渐变进度条、chip 等资源；预览图同步更新。
+
+## v5 · 设计系统重构（2026-12-19）
+
+- 按《UI 设计规范》整页重做：全部页面 token 来自 `values/colors.xml` 的 `ui_*` 与 `values/dimens.xml`。
+- 首页结构：顶栏 → 余量总览大卡（5 小时 / 每周）→ 账户状态卡 → 折叠连接设置 → 刷新记录。
+- 动效：页面淡入 260ms、卡片错位 45ms 入场、数字 ValueAnimator 500ms、进度条 ObjectAnimator 600ms、折叠展开 260ms、按钮 ripple。
+- 小组件扩到六种：新增 4×2 中尺寸 `QuotaWidgetMediumProvider`、4×3 大尺寸 `QuotaWidgetLargeProvider`。
+- 设计规范文档：`docs/DESIGN.md`（原仓库根 DESIGN.md）。
+
+## v4 · 视觉修正（2026-12-19）
+
+- 圆环内字号调小、双环线条变细，解决「100%」溢出。
+- 2×1 周窗口副文案缩短；4×1 文字放大。
+- 新增 `widget_good` 色：≥60% 绿、一般蓝、≤阈值橙、≤10% 红。
+- 已配置 Key 后添加新组件自动完成，不再弹配置页。
+
+## v3 · 「流光仪表盘」（2026-12-19）
+
+- 新增 2×2 双环仪表盘 `QuotaWidgetDashboardProvider`：外环 5 小时、内环每周，中间主指标点击切换，`Chronometer` 实时倒计时，24 小时趋势 sparkline。
+- 新增 4×1 横条 `QuotaWidgetWideProvider`。
+- 配置页新增 150dp 圆环 `QuotaGaugeView` 与页面动画；新增「低余量预警阈值」（默认 20）。
+- `QuotaStore.trendPoints` 最多 240 点 / 24 小时内；四张卡片根布局加入场动画。
+
+## v2 · 首批修复（2026-12-19）
+
+- 修复 2×1 详细组件不显示：`minWidth/minHeight` 远超 2×1 可用格，按 AppWidget 尺寸公式（`70×n−30`）改为 `110dp×40dp`，small 改 `40dp×40dp`。
+- 详细卡重排为紧凑 2×1；配置页视觉重做（渐变 Hero、圆角卡片、彩色按钮），适配 Android 15 edge-to-edge。
+
+## v1 · 初版（2026-12-19）
+
+- 2×1 详细卡 + 1×1 圆环卡两种组件；`updatePeriodMillis` 30 分钟自动刷新 + WorkManager 15 分钟周期任务；手动刷新（60 秒冷却）。
+- 配置页：API Key 验证并保存（SharedPreferences MODE_PRIVATE）、API Host 可配置（默认 `open.bigmodel.cn`，国际版 `api.z.ai`）。
+- 错误降级：Key 失效提示、网络失败保留上次成功值 + 「上次更新」时间戳；深色 / 浅色两套配色；窗口明细 + 最近 20 条刷新记录。
+- 权限仅自声明 `INTERNET`（WorkManager 合并 4 个非敏感系统权限）。

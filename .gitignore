@@ -25,3 +25,9 @@ keystore.properties
 
 # Locally downloaded JDK used for jlink (outside mirrors of the build)
 .tmp-jdk/
+
+# Temp smoke-test workspace
+.tmp-smoke/
+
+# Ad-hoc APK builds dropped in the repo root (versioned artifacts go to dist/)
+/quota-board-*.apk
