@@ -91,19 +91,29 @@ class SettingsActivity : Activity() {
             btnOpacity100 to (opacity == WidgetStyle.OPACITY_SOLID),
         )
         for ((v, selected) in choices) {
-            v.setBackgroundResource(if (selected) R.drawable.bg_chip_selected else R.drawable.bg_chip_choice)
-            v.setTextColor(getColor(if (selected) R.color.ui_brand else R.color.ui_ink_soft))
+            v.setBackgroundResource(if (selected) R.drawable.bg_hb_chip_sel else R.drawable.bg_hb_more)
+            v.setTextColor(getColor(if (selected) R.color.hb_green_deep else R.color.hb_chip_off_text))
         }
     }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     private fun applyInsets() {
         if (Build.VERSION.SDK_INT >= 35) {
             val root = findViewById<View>(R.id.settings_root)
-            root.setOnApplyWindowInsetsListener { v, windowInsets ->
-                val bars = windowInsets.getInsets(WindowInsets.Type.systemBars())
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            root.setOnApplyWindowInsetsListener { v, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars())
+                v.setPadding(
+                    dp(20) + bars.left,
+                    dp(18) + bars.top,
+                    dp(20) + bars.right,
+                    dp(36) + bars.bottom,
+                )
                 WindowInsets.CONSUMED
             }
+        }
+        else {
+            findViewById<View>(R.id.settings_root).setPadding(dp(20), dp(18), dp(20), dp(36))
         }
     }
 }

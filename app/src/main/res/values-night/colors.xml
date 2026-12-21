@@ -63,4 +63,44 @@
     <color name="app_accent_2">#8F7BFF</color>
     <color name="app_track">#2A354C</color>
     <color name="app_status_off">#4A5A78</color>
+
+    <!-- v17 首页重设计（暖灰 → 暖深） -->
+    <color name="hb_bg">#13160F</color>
+    <color name="hb_surface">#1B1F17</color>
+    <color name="hb_ink">#EDEFE7</color>
+    <color name="hb_muted">#96A08C</color>
+    <color name="hb_caption">#7C8773</color>
+    <color name="hb_stroke">#282D22</color>
+    <color name="hb_tile">#20251B</color>
+    <color name="hb_tile_label">#8B957D</color>
+    <color name="hb_chip_off">#242A1F</color>
+    <color name="hb_chip_off_text">#96A08C</color>
+    <color name="hb_green_ring">#A8DF58</color>
+    <color name="hb_green_deep">#A9D877</color>
+    <color name="hb_mint_soft">#22301C</color>
+    <color name="hb_mint_on_ink">#22301C</color>
+    <color name="hb_ring_track">#2A2F25</color>
+    <color name="hb_hero_deco">#1B2416</color>
+    <color name="hb_window_bg">#20261C</color>
+    <color name="hb_window_track">#2A2F25</color>
+    <color name="hb_window_text">#B4BFA9</color>
+    <color name="hb_reset_bg">#1C2218</color>
+    <color name="hb_reset_ink">#C3CBBB</color>
+    <color name="hb_more_bg">#242A20</color>
+    <color name="hb_more_ink">#96A08C</color>
+    <color name="hb_list_bg">#1B1F17</color>
+    <color name="hb_list_divider">#262B21</color>
+    <color name="hb_badge_bg">#26301F</color>
+    <color name="hb_badge_ink">#9CC284</color>
+    <color name="hb_ds_badge_bg">#223046</color>
+    <color name="hb_ds_badge_ink">#8FB2E3</color>
+    <color name="hb_chevron">#5A6352</color>
+    <color name="hb_live">#8FC84C</color>
+    <color name="hb_live_halo">#25341D</color>
+    <color name="hb_alert_bg">#292216</color>
+    <color name="hb_alert_stroke">#3A3220</color>
+    <color name="hb_alert_ink">#D8B98C</color>
+    <color name="hb_alert_text">#A99A82</color>
+    <color name="hb_alert_icon_bg">#3A2E1B</color>
+    <color name="hb_alert_icon_ink">#D9A15F</color>
 </resources>

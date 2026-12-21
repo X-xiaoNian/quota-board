@@ -17,6 +17,7 @@ keystore.properties
 # Local build caches created by build.ps1
 .gradle-home/
 .android-user/
+.tmp-build/
 
 # Temp tooling downloaded during packaging work
 .builder-jar/
