@@ -108,6 +108,7 @@ object RefreshEngine {
         val result = adapter.fetch(m.apiKey(), m.host)
         val outcome: Outcome = when (result) {
             is AdapterResult.Success -> {
+                val prevSnap = dao.snapshot(monitorId)
                 dao.upsertSnapshot(MonitorSnapshotEntity.of(monitorId, result.level, result.metrics, now))
                 dao.upsertStatus(
                     prev.copy(
@@ -120,6 +121,7 @@ object RefreshEngine {
                 dao.insertHistory(
                     MonitorHistoryEntity(monitorId = monitorId, time = now, source = source, ok = true, message = msg)
                 )
+                AlertNotifier.evaluate(context, m, prevSnap, result.metrics)
                 Outcome(true, msg)
             }
             is AdapterResult.Failure -> {
@@ -135,6 +137,7 @@ object RefreshEngine {
                         ok = false, message = "${result.kind}：${result.message}",
                     )
                 )
+                AlertNotifier.evaluateFail(context, m, prev.phase, result.message)
                 Outcome(false, result.message)
             }
         }

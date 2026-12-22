@@ -1,0 +1,130 @@
+package com.glmquota.widget.data
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import com.glmquota.widget.MonitorDetailActivity
+import com.glmquota.widget.QuotaFormat
+import com.glmquota.widget.R
+import java.util.TimeZone
+import kotlin.math.abs
+
+/**
+ * 刷新后的预警通知（M3）：阈值跨越 / 燃尽预警 / 刷新失败。
+ * 免打扰期静默丢弃；同类通知按 NotifierPolicy 冷却。
+ */
+object AlertNotifier {
+    private const val CHANNEL = "quota_alert"
+    private const val PREFS = "glm_notify"
+
+    fun ensureChannel(context: Context) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (nm.getNotificationChannel(CHANNEL) != null) return
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, "额度预警", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "余额跨越预警线、即将耗尽或刷新失败时提醒"
+            },
+        )
+    }
+
+    private fun cdKey(id: String, kind: String) = "cd_${id}_$kind"
+
+    /** 成功刷新后评估：阈值跨越 + 燃尽。在刷新线程调用。 */
+    fun evaluate(
+        context: Context,
+        inst: MonitorInstanceEntity,
+        prevSnap: MonitorSnapshotEntity?,
+        metrics: List<MonitorMetric>,
+    ) {
+        ensureChannel(context)
+        val now = System.currentTimeMillis()
+        if (NotifierPolicy.isQuietHour(now)) return
+        val primary = MonitorMetric.primaryOf(metrics) ?: return
+        if (primary.type != MetricType.AMOUNT) return
+        val thr = inst.lowThreshold.toDouble()
+        val oldState = prevSnap?.primary()
+            ?.takeIf { it.type == MetricType.AMOUNT }
+            ?.let { NotifierPolicy.balanceState(it.currentValue, thr) }
+        val newState = NotifierPolicy.balanceState(primary.currentValue, thr)
+
+        if (NotifierPolicy.worsened(oldState, newState)) {
+            when (newState) {
+                "error" -> post(
+                    context, inst, "level", NotifierPolicy.COOL_LEVEL_MS, now,
+                    "${inst.name}：余额不足",
+                    "当前余额 ${QuotaFormat.moneyUnit(primary.unit, primary.currentValue)} 为负数，请尽快充值恢复服务。",
+                )
+                "warn" -> post(
+                    context, inst, "level", NotifierPolicy.COOL_LEVEL_MS, now,
+                    "${inst.name}：余额低于预警线",
+                    "当前余额 ${QuotaFormat.moneyUnit(primary.unit, primary.currentValue)}，" +
+                        "预警线 ${QuotaFormat.moneyUnit(primary.unit, thr)}，建议尽快补充。",
+                )
+            }
+        }
+        // 燃尽预警：≤3 天时提醒（error 态已由跨越通知覆盖紧迫性，不再叠加）
+        if (newState != "error") {
+            val samples = MonitorRepository.trendOf(context, inst.id, now - TrendMath.DAY_MS * 7)
+                .mapNotNull { e -> e.value?.let { TrendMath.Sample(e.time, it) } }
+            val left = TrendMath.burn(samples, now, TimeZone.getDefault())
+                .daysLeft(primary.currentValue, thr)
+            if (left != null && left <= 3.0) {
+                post(
+                    context, inst, "burn", NotifierPolicy.COOL_BURN_MS, now,
+                    "${inst.name}：${TrendMath.daysLabel(left)}后触及预警线",
+                    "按近 7 天日均消耗，剩余 ${QuotaFormat.moneyUnit(primary.unit, primary.currentValue)} " +
+                        "只够 ${TrendMath.daysLabel(left)}，建议规划充值。",
+                )
+            }
+        }
+    }
+
+    /** 刷新失败通知：上一轮已失败则不重发（连续失败靠 2h 冷却兜底）。 */
+    fun evaluateFail(context: Context, inst: MonitorInstanceEntity, prevPhase: Int, message: String) {
+        ensureChannel(context)
+        val now = System.currentTimeMillis()
+        if (NotifierPolicy.isQuietHour(now)) return
+        if (prevPhase == MonitorStatusEntity.PHASE_FAIL) return
+        post(context, inst, "fail", NotifierPolicy.COOL_FAIL_MS, now, "${inst.name}：刷新失败", message)
+    }
+
+    private fun post(
+        context: Context,
+        inst: MonitorInstanceEntity,
+        kind: String,
+        coolMs: Long,
+        now: Long,
+        title: String,
+        text: String,
+    ) {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val key = cdKey(inst.id, kind)
+        if (!NotifierPolicy.cooledDown(p.getLong(key, 0L), now, coolMs)) return
+        p.edit().putLong(key, now).apply()
+        val pi = PendingIntent.getActivity(
+            context,
+            abs(inst.id.hashCode()),
+            Intent(context, MonitorDetailActivity::class.java)
+                .putExtra(MonitorDetailActivity.EXTRA_MONITOR_ID, inst.id)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(abs(inst.id.hashCode()), n)
+        } catch (_: SecurityException) {
+            // 未授予通知权限：静默跳过，不阻断刷新
+        }
+    }
+}

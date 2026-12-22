@@ -1,0 +1,43 @@
+package com.glmquota.widget.data
+
+import java.util.Calendar
+import java.util.TimeZone
+
+/**
+ * 通知节流与免打扰（纯逻辑，可单测）。
+ *
+ *  - 免打扰 23:00–08:00：静默丢弃，次日刷新时状态依旧异常会重新触发；
+ *  - 冷却：同类通知在冷却期内不重发（余额跨越/燃尽 24h，刷新失败 2h）；
+ *  - 跨级才通知：ok→warn、ok/warn→error，平级不重复打扰。
+ */
+object NotifierPolicy {
+    const val COOL_LEVEL_MS: Long = 24 * 3_600_000L
+    const val COOL_BURN_MS: Long = 24 * 3_600_000L
+    const val COOL_FAIL_MS: Long = 2 * 3_600_000L
+    const val QUIET_FROM = 23
+    const val QUIET_TO = 8
+
+    /** 免打扰（23:00–08:00，含端点）。 */
+    fun isQuietHour(now: Long, zone: TimeZone = TimeZone.getDefault()): Boolean {
+        val h = Calendar.getInstance(zone).apply { timeInMillis = now }.get(Calendar.HOUR_OF_DAY)
+        return h >= QUIET_FROM || h < QUIET_TO
+    }
+
+    /** 距上次同类通知是否已过冷却期。 */
+    fun cooledDown(lastAt: Long, now: Long, coolMs: Long): Boolean = now - lastAt >= coolMs
+
+    /** 余额告警态：error（负数）/ warn（低于预警线）/ ok。 */
+    fun balanceState(balance: Double, threshold: Double): String = when {
+        balance < 0.0 -> "error"
+        balance < threshold -> "warn"
+        else -> "ok"
+    }
+
+    /** 是否比 old 更糟；old 为 null（无旧快照）不视为跨越。 */
+    fun worsened(old: String?, new: String): Boolean = when (old) {
+        null -> false
+        "ok" -> new != "ok"
+        "warn" -> new == "error"
+        else -> false
+    }
+}
