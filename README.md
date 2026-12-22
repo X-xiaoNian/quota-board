@@ -1,11 +1,11 @@
 # 余量看板（quota-board）
 
-vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理页。把智谱 GLM Coding Plan、DeepSeek 开放平台的额度 / 余额余量放到桌面实时查看，支持多来源、多实例监控，已预留更多用量来源接入。
+vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理页。把智谱 GLM Coding Plan、DeepSeek 开放平台、OpenRouter、硅基流动的额度 / 余额余量放到桌面实时查看，支持多来源、多实例监控，已预留更多用量来源接入。
 
 | | |
 |---|---|
 | 包名 | `com.glmquota.widget` |
-| 当前版本 | 1.19（versionCode 21） |
+| 当前版本 | 1.22（versionCode 24） |
 | 技术栈 | Kotlin · Room · WorkManager · KSP，minSdk 26 / targetSdk 35 |
 | 构建 | JDK 17（需 jlink）· Gradle 8.10.2 · AGP 8.x |
 | 版本历史 | [CHANGELOG.md](CHANGELOG.md) · 设计规范 [docs/DESIGN.md](docs/DESIGN.md) |
@@ -33,8 +33,10 @@ vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理
 |---|---|---|---|
 | 智谱 GLM Coding Plan | `GET https://open.bigmodel.cn/api/monitor/usage/quota/limit`（Bearer，失败自动裸 Key 重试一次） | 5 小时窗口 + 每周窗口余量，`percentage` 为已用百分比，显示取 `100 − percentage` | `open.bigmodel.cn`（国际版填 `api.z.ai`） |
 | DeepSeek 开放平台 | `GET https://api.deepseek.com/user/balance`（Bearer） | 账户余额（unit 8）+ 赠送余额（unit 9），金额以「分」存储；无官方百分比，用可配置参考线（默认 ¥100）当总量换算余量 | `api.deepseek.com` |
+| OpenRouter | `GET https://openrouter.ai/api/v1/auth/key`（Bearer） | 单 Key 额度（USD）：`limit` 明确时显示剩余额度 + 真实百分比（优先 `limit_remaining`）；`limit` 为空只报已用量、不伪造百分比 | `openrouter.ai` |
+| 硅基流动 | `GET https://api.siliconflow.cn/v1/user/info`（Bearer） | 账户余额（`totalBalance` 优先、回退 `balance`）+ 赠送余额（CNY）；无官方百分比，用预警线换算余量 | `api.siliconflow.cn` |
 
-解析器按社区响应样例做了容错（camelCase / snake_case 都认），集中在 `QuotaModels.kt` 的 `QuotaParser` / `DeepSeekParser`；原始 JSON 解析失败会存入 `last_error`。接入新来源：`QuotaSourceCatalog.all` 追加登记 → `QuotaApi` / `MonitorAdapterRegistry` 加分发分支 → 写对应解析器。
+解析器按社区响应样例做了容错（camelCase / snake_case 都认）；原始 JSON 解析失败会存入 `last_error`。接入新来源（1.22 起）：`adapter/SourceSpecs.kt` 的 `SourceRegistry` 追加一份 `SourceSpec` → 实现 `MonitorAdapter`（HTTP + 纯函数解析）→ 配 `ic_source_*` 品牌矢量标与解析 fixture 单测，UI 零改动。
 
 ## 架构
 

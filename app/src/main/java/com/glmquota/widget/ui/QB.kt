@@ -6,7 +6,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.glmquota.widget.QuotaSourceCatalog
+import com.glmquota.widget.adapter.SourceRegistry
 
 /**
  * QB 设计 token 层（M2 §2.1 正典）。
@@ -63,15 +63,13 @@ object QB {
         val deepseekSoftDark: Color = Color(0xFF242E4A)
 
         /** 来源 id → 品牌主色；未知来源回退 GLM 蓝。 */
-        fun fg(sourceId: String): Color = when (sourceId) {
-            QuotaSourceCatalog.DEEPSEEK -> deepseek
-            else -> glm
-        }
+        fun fg(sourceId: String): Color =
+            Color(SourceRegistry.byId(sourceId)?.brandColor ?: SourceRegistry.GLM.brandColor)
 
         /** 来源 id → 品牌软底（跟随主题）。 */
-        fun soft(sourceId: String, dark: Boolean): Color = when (sourceId) {
-            QuotaSourceCatalog.DEEPSEEK -> if (dark) deepseekSoftDark else deepseekSoftLight
-            else -> if (dark) glmSoftDark else glmSoftLight
+        fun soft(sourceId: String, dark: Boolean): Color {
+            val spec = SourceRegistry.byId(sourceId) ?: SourceRegistry.GLM
+            return Color(if (dark) spec.brandSoftDark else spec.brandSoftLight)
         }
     }
 }

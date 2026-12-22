@@ -20,9 +20,9 @@ class GlmAdapter : MonitorAdapter {
 
     override val sourceId: String = "glm"
 
-    override fun displayName(): String = "智谱 GLM Coding Plan"
+    override fun displayName(): String = SourceRegistry.GLM.displayName
 
-    override fun summary(): String = "5 小时窗口 · 每周窗口"
+    override fun summary(): String = SourceRegistry.GLM.metricSummary
 
     override fun defaultHost(): String = "open.bigmodel.cn"
 

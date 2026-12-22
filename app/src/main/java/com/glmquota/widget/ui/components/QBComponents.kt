@@ -35,7 +35,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.glmquota.widget.QuotaSourceCatalog
+import com.glmquota.widget.adapter.SourceRegistry
 import com.glmquota.widget.R
 import com.glmquota.widget.ui.LocalQBColors
 import com.glmquota.widget.ui.QB
@@ -184,10 +184,9 @@ fun QBBrandBadge(
     modifier: Modifier = Modifier,
     size: Dp = 32.dp,
 ) {
-    val painter = when (sourceId) {
-        QuotaSourceCatalog.DEEPSEEK -> painterResource(R.drawable.ic_source_deepseek)
-        else -> painterResource(R.drawable.ic_source_glm)
-    }
+    val painter = painterResource(
+        SourceRegistry.byId(sourceId)?.brandMark ?: SourceRegistry.GLM.brandMark,
+    )
     Box(
         modifier = modifier
             .size(size)

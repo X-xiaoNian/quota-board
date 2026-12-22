@@ -57,8 +57,10 @@
 |---|---|---|---|---|
 | GLM | #4266F5（`qb_brand_glm`） | #EAEFFF | #223046 | `drawable/ic_source_glm.xml`（四角星光·白） |
 | DeepSeek | #4D6BFE（`qb_brand_ds`） | #EAF0FF | #242E4A | `drawable/ic_source_deepseek.xml`（鲸鱼剪影·白+品牌色眼点） |
+| OpenRouter | #6E56CF（仅注册表常量） | #EFECFB | #251F3D | `drawable/ic_source_openrouter.xml`（路由风筝·白+品牌色定位点） |
+| 硅基流动 | #1E6FFF（仅注册表常量） | #E8F1FF | #16294A | `drawable/ic_source_siliconflow.xml`（三条流动线·白） |
 
-取值一律 `QB.Brand.fg(sourceId)` / `QB.Brand.soft(sourceId, dark)`；未知来源回退 GLM 蓝。XML 侧品牌色仅 `qb_brand_*` 两个（View 页/小组件过渡用）。
+取值一律 `QB.Brand.fg(sourceId)` / `QB.Brand.soft(sourceId, dark)`；`QB.Brand` 按 `adapter/SourceSpecs.kt` 的 `SourceRegistry` 查表（1.22 起 UI 不再写平台 when 分支），未知来源回退 GLM 蓝。XML 侧品牌色仅 `qb_brand_*` 两个（View 页/小组件过渡用）；新来源颜色与图标只进注册表，不新增 XML token。
 
 ### 2.4 间距 / 圆角 / 字号
 

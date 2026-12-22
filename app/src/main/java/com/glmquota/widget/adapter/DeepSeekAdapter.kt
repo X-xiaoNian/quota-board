@@ -24,9 +24,9 @@ class DeepSeekAdapter : MonitorAdapter {
 
     override val sourceId: String = "deepseek"
 
-    override fun displayName(): String = "DeepSeek 开放平台"
+    override fun displayName(): String = SourceRegistry.DEEPSEEK.displayName
 
-    override fun summary(): String = "API 余额（真实金额） · 充值/赠送拆分"
+    override fun summary(): String = SourceRegistry.DEEPSEEK.metricSummary
 
     override fun defaultHost(): String = "api.deepseek.com"
 

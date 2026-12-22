@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- OpenRouter 品牌矢量标：路由风筝（白色主体）+ 中心定位点（品牌紫） -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,3.2 L18.8,9.8 L12,20.8 L5.2,9.8 Z" />
+    <path
+        android:fillColor="#6E56CF"
+        android:pathData="M11,12.2a1.05,1.05 0 1,0 2.1,0a1.05,1.05 0 1,0 -2.1,0" />
+</vector>

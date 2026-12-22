@@ -180,7 +180,7 @@ object RefreshEngine {
     private fun describe(metrics: List<MonitorMetric>): String =
         metrics.take(2).joinToString(" · ") { m ->
             val v = when (m.type) {
-                MetricType.AMOUNT -> String.format(Locale.US, "¥%,.2f", m.currentValue)
+                MetricType.AMOUNT -> com.glmquota.widget.QuotaFormat.moneyUnit(m.unit, m.currentValue)
                 MetricType.COUNT, MetricType.DURATION ->
                     if (m.totalValue > 0) String.format(Locale.US, "%,.0f/%,.0f", m.currentValue, m.totalValue)
                     else String.format(Locale.US, "%,.0f", m.currentValue)

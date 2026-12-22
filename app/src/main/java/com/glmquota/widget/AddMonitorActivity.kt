@@ -50,7 +50,10 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.glmquota.widget.adapter.AdapterResult
+import com.glmquota.widget.adapter.Capability
 import com.glmquota.widget.adapter.MonitorAdapterRegistry
+import com.glmquota.widget.adapter.SourceRegistry
+import com.glmquota.widget.adapter.SourceSpec
 import com.glmquota.widget.data.MetricType
 import com.glmquota.widget.data.MonitorDatabase
 import com.glmquota.widget.data.MonitorRepository
@@ -84,49 +87,15 @@ class AddMonitorActivity : ComponentActivity() {
     }
 }
 
-// ── 来源描述（本地固定两项；SourceRegistry 归 M4 §4.1） ──────────────────────
+// ── 来源描述：统一读 SourceRegistry（ROADMAP §4.1；UI 不写平台 when 分支） ───
 
-private class SourceSpec(
-    val id: String,
-    val title: String,
-    val metricLine: String,
-    val typeLabel: String,
-    val keyRegex: Regex,
-    val keyPlaceholder: String,
-    val consoleUrl: String,
-    val consoleLabel: String,
-)
-
-private val SPECS = listOf(
-    SourceSpec(
-        id = QuotaSourceCatalog.GLM,
-        title = "智谱 GLM",
-        metricLine = "5 小时窗口 · 每周窗口",
-        typeLabel = "额度型",
-        keyRegex = Regex("^[0-9a-fA-F]{32}\\.[A-Za-z0-9]{16}$"),
-        keyPlaceholder = "粘贴 32 位 ID.secret 格式的 API Key",
-        consoleUrl = "https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys",
-        consoleLabel = "open.bigmodel.cn → API Keys",
-    ),
-    SourceSpec(
-        id = QuotaSourceCatalog.DEEPSEEK,
-        title = "DeepSeek",
-        metricLine = "账户余额 · 赠送余额",
-        typeLabel = "余额型",
-        keyRegex = Regex("^sk-[A-Za-z0-9]{20,}$"),
-        keyPlaceholder = "粘贴 sk- 开头的 API Key",
-        consoleUrl = "https://platform.deepseek.com/api_keys",
-        consoleLabel = "platform.deepseek.com → API Keys",
-    ),
-)
-
-private fun specOf(id: String): SourceSpec = SPECS.firstOrNull { it.id == id } ?: SPECS.first()
+private fun specOf(id: String): SourceSpec = SourceRegistry.byId(id) ?: SourceRegistry.all.first()
 
 // ── 状态 ────────────────────────────────────────────────────────────────────
 
 private class WizardState {
     var step by mutableStateOf(1)
-    var sourceId by mutableStateOf(QuotaSourceCatalog.GLM)
+    var sourceId by mutableStateOf(SourceRegistry.all.first().id)
     var key by mutableStateOf("")
     var keyVisible by mutableStateOf(false)
     var host by mutableStateOf("")
@@ -210,7 +179,7 @@ private fun StepPlatform(st: WizardState) {
         Card {
             Text("选择平台", color = qb.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(12.dp))
-            SPECS.forEach { spec ->
+            SourceRegistry.all.forEach { spec ->
                 PlatformCard(spec, selected = spec.id == st.sourceId) { st.sourceId = spec.id }
                 Spacer(Modifier.height(10.dp))
             }
@@ -242,17 +211,22 @@ private fun PlatformCard(spec: SourceSpec, selected: Boolean, onSelect: () -> Un
             Spacer(Modifier.width(8.dp))
             QBBrandBadge(spec.id, size = 24.dp)
             Spacer(Modifier.width(8.dp))
-            Text(spec.title, color = qb.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(spec.displayName, color = qb.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(qb.tile)
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-            ) { Text("✓ ${spec.typeLabel}", color = qb.muted, fontSize = 12.sp) }
         }
         Spacer(Modifier.height(6.dp))
-        Text(spec.metricLine, color = qb.muted, fontSize = 13.sp)
+        Text(spec.metricSummary, color = qb.muted, fontSize = 13.sp)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            spec.capabilities.forEach { c ->
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(qb.tile)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) { Text(c.label, color = qb.muted, fontSize = 11.sp) }
+            }
+        }
     }
 }
 
@@ -265,12 +239,12 @@ private fun StepKey(st: WizardState) {
     val ctx = LocalContext.current
     val spec = specOf(st.sourceId)
     val adapter = MonitorAdapterRegistry.require(st.sourceId)
-    val formatOk = spec.keyRegex.matches(st.key.trim())
+    val formatOk = spec.keyPattern?.matches(st.key.trim()) ?: st.key.isNotBlank()
 
     Column {
         Card {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("粘贴 ${spec.title} API Key", color = qb.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text("粘贴 ${spec.displayName} API Key", color = qb.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.weight(1f))
                 Text(
                     "打开 ↗",
@@ -279,20 +253,20 @@ private fun StepKey(st: WizardState) {
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable {
-                            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(spec.consoleUrl)))
+                            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(spec.keyDocsUrl)))
                         }
                         .padding(4.dp),
                 )
             }
             Spacer(Modifier.height(4.dp))
-            Text("在 ${spec.consoleLabel} 创建；仅用于本机读取额度", color = qb.muted, fontSize = 12.sp)
+            Text("在 ${spec.keyDocsLabel} 创建；仅用于本机读取额度", color = qb.muted, fontSize = 12.sp)
             Spacer(Modifier.height(12.dp))
 
             OutlinedTextField(
                 value = st.key,
                 onValueChange = { st.key = it; st.verifyFail = null; st.preview = null },
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text(spec.keyPlaceholder, color = qb.caption, fontSize = 13.sp) },
+                placeholder = { Text(spec.keyHint, color = qb.caption, fontSize = 13.sp) },
                 visualTransformation =
                     if (st.keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -325,7 +299,7 @@ private fun StepKey(st: WizardState) {
                     when {
                         st.key.isBlank() -> "支持直接粘贴，自动提取 Key 片段"
                         formatOk -> "✓ 格式正确"
-                        else -> "格式不符：应为 ${spec.keyPlaceholder}"
+                        else -> "格式不符：应为 ${spec.keyHint}"
                     },
                     color = when {
                         st.key.isBlank() -> qb.caption
@@ -348,7 +322,7 @@ private fun StepKey(st: WizardState) {
             }
 
             // 高级：仅支持自定义 Host 的来源显示（GLM 国际版填 api.z.ai）
-            if (adapter.supportsCustomHost()) {
+            if (spec.supportsCustomHost) {
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -367,7 +341,7 @@ private fun StepKey(st: WizardState) {
                         value = st.host,
                         onValueChange = { st.host = it; st.verifyFail = null; st.preview = null },
                         modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text(adapter.defaultHost(), color = qb.caption, fontSize = 13.sp) },
+                        placeholder = { Text(spec.defaultHost, color = qb.caption, fontSize = 13.sp) },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -381,7 +355,7 @@ private fun StepKey(st: WizardState) {
                         ),
                     )
                     Spacer(Modifier.height(4.dp))
-                    Text("GLM 国际版填 api.z.ai；留空使用默认地址", color = qb.caption, fontSize = 12.sp)
+                    Text(spec.hostHint ?: "留空使用默认地址", color = qb.caption, fontSize = 12.sp)
                 }
             }
 
@@ -424,7 +398,7 @@ private fun StepKey(st: WizardState) {
 private fun pasteKey(ctx: Context, spec: SourceSpec, st: WizardState) {
     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     val raw = cm?.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-    val extracted = spec.keyRegex.find(raw)?.value ?: raw.trim()
+    val extracted = spec.keyPattern?.find(raw)?.value ?: raw.trim()
     if (extracted.isNotBlank()) {
         st.key = extracted
         st.verifyFail = null
@@ -444,10 +418,11 @@ private fun verify(ctx: Context, st: WizardState, adapter: com.glmquota.widget.a
             when (result) {
                 is AdapterResult.Success -> {
                     st.preview = result
-                    // 预警线默认：余额型 = 当前余额 20%（向下取整，最低 1）；额度型 20%
-                    val balance = result.metrics.firstOrNull { it.id == "balance_main" }?.currentValue ?: 0.0
-                    st.threshold = if (adapter.supportsCustomHost()) "20"
-                    else floor(balance * 0.2).toInt().coerceAtLeast(1).toString()
+                    // 预警线默认：带百分比（窗口额度型）→ 20%；金额型 = 余额 20%（向下取整，最低 1）
+                    val main = result.metrics.firstOrNull { it.id.endsWith("_main") }
+                        ?: result.metrics.firstOrNull()
+                    st.threshold = if (main?.remainingPercent != null) "20"
+                    else floor((main?.currentValue ?: 0.0) * 0.2).toInt().coerceAtLeast(1).toString()
                 }
                 is AdapterResult.Failure -> st.verifyFail = friendlyError(result, host)
             }
@@ -514,8 +489,9 @@ private fun PreviewCard(succ: AdapterResult.Success, spec: SourceSpec) {
 private fun StepConfirm(st: WizardState, ctx: Context, onDone: () -> Unit) {
     val qb = LocalQBColors.current
     val spec = specOf(st.sourceId)
-    val adapter = MonitorAdapterRegistry.require(st.sourceId)
-    val isAmount = !adapter.supportsCustomHost() // DeepSeek = 余额型（金额）；GLM = 额度型（%）
+    val isAmount = !spec.capabilities.contains(Capability.WINDOW_QUOTA) // 窗口额度型 = %；余额型 = 金额
+    val previewMain = st.preview?.metrics?.firstOrNull { it.id.endsWith("_main") }
+    val sym = com.glmquota.widget.QuotaFormat.currencySymbol(previewMain?.unit)
     val defaultName = remember(st.sourceId) { MonitorRepository.defaultName(ctx, st.sourceId) }
 
     Column {
@@ -541,7 +517,7 @@ private fun StepConfirm(st: WizardState, ctx: Context, onDone: () -> Unit) {
             )
             Spacer(Modifier.height(16.dp))
             Text(
-                if (isAmount) "预警线（¥）" else "低量阈值（%）",
+                if (isAmount) "预警线（$sym）" else "低量阈值（%）",
                 color = qb.ink,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -568,7 +544,7 @@ private fun StepConfirm(st: WizardState, ctx: Context, onDone: () -> Unit) {
             Spacer(Modifier.height(6.dp))
             if (isAmount && st.preview != null) {
                 val balance =
-                    st.preview?.metrics?.firstOrNull { it.id == "balance_main" }?.currentValue ?: 0.0
+                    previewMain?.currentValue ?: 0.0
                 val pct: Int = if (balance > 0) {
                     ((st.threshold.toIntOrNull() ?: 0) / balance * 100).toInt()
                 } else {
@@ -600,9 +576,10 @@ private fun saveAndFinish(ctx: Context, st: WizardState, onDone: () -> Unit) {
     if (st.saving) return
     st.saving = true
     val adapter = MonitorAdapterRegistry.require(st.sourceId)
+    val spec = specOf(st.sourceId)
     val key = st.key.trim()
     val host = st.host.trim().ifBlank { adapter.defaultHost() }
-    val fallbackThreshold = if (adapter.supportsCustomHost()) 20 else 1
+    val fallbackThreshold = if (spec.capabilities.contains(Capability.WINDOW_QUOTA)) 20 else 1
     val threshold = st.threshold.toIntOrNull()?.coerceIn(1, 10000) ?: fallbackThreshold
 
     val entity = MonitorRepository.createMonitor(

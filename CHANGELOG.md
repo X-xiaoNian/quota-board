@@ -2,7 +2,8 @@
 
 记录 quota-board 的全部版本迭代。新条目追加在最上方；当前版本号见 `app/build.gradle.kts` 的 `versionCode` / `versionName`。发布新版本时同步更新本文件。
 
-- 1.21（2026-12-22）· versionCode 23 ← 当前
+- 1.22（2026-12-22）· versionCode 24 ← 当前
+- 1.21（2026-12-22）· versionCode 23
 - 1.20（2026-12-22）· versionCode 22
 - 1.19（2026-12-22）· versionCode 21
 - 1.18（2026-12-22）· versionCode 20
@@ -15,6 +16,15 @@
 - v1–v8 内部迭代（2026-12-19）
 
 ---
+
+## 1.22（2026-12-22）
+
+### 来源接入框架 v2：SourceSpec 数据化 + OpenRouter / 硅基流动（M4 §4 · R3）
+
+- 新增 `adapter/SourceSpecs.kt`：`Capability`（余额 / 窗口额度 / 用量 / 多币种 / 自定义 Host）+ `SourceSpec`（品牌矢量标 / 品牌色 / 指标摘要 / Key 格式与文档链接 / Host 能力与提示）+ `SourceRegistry` 四来源注册表；`MonitorAdapterRegistry` 改注册表驱动。
+- UI 平台分支清零（ADR-04）：`QB.Brand.fg/soft`、`QBBrandBadge`、添加流程全部读 `SourceRegistry`；平台卡能力标签改为 Capability chips；预警线默认值按指标能力推导（带百分比 → 20%，金额型 → 余额 20% 向下取整）；预警线币种符号跟随指标（¥ / $）。
+- 新来源接入：**OpenRouter**（`GET /api/v1/auth/key`，剩余额度 USD，`limit` 为空只报已用、不伪造百分比，`limit_remaining` 优先）与**硅基流动**（`GET /v1/user/info`，`totalBalance` 优先回退 `balance` + 赠送拆分，CNY）；各配品牌矢量标 `ic_source_openrouter` / `ic_source_siliconflow` 与解析 fixture 单测 9 例。
+- 金额格式统一：`RefreshEngine.describe()` 金额分支改走 `QuotaFormat.moneyUnit`（按指标币种输出），删除硬编码 `¥`。
 
 ## 1.21（2026-12-22）
 

@@ -32,7 +32,9 @@ interface MonitorAdapter {
 
 /** 平台注册表：来源顺序 = 添加监控时的选择顺序。 */
 object MonitorAdapterRegistry {
-    val all: List<MonitorAdapter> by lazy { listOf(GlmAdapter(), DeepSeekAdapter()) }
+    val all: List<MonitorAdapter> by lazy {
+        listOf(GlmAdapter(), DeepSeekAdapter(), OpenRouterAdapter(), SiliconFlowAdapter())
+    }
 
     fun byId(sourceId: String): MonitorAdapter? = all.firstOrNull { it.sourceId == sourceId }
 
