@@ -5,7 +5,7 @@ vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理
 | | |
 |---|---|
 | 包名 | `com.glmquota.widget` |
-| 当前版本 | 1.23（versionCode 25） |
+| 当前版本 | 1.24（versionCode 26） |
 | 技术栈 | Kotlin · Room · WorkManager · KSP，minSdk 26 / targetSdk 35 |
 | 构建 | JDK 17（需 jlink）· Gradle 8.10.2 · AGP 8.x |
 | 版本历史 | [CHANGELOG.md](CHANGELOG.md) · 设计规范 [docs/DESIGN.md](docs/DESIGN.md) |
@@ -59,8 +59,6 @@ vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理
 │ Room：MonitorInstance/Status/Snapshot/History/Trend        │
 │ MonitorDao · MonitorRepository · KeyCrypto（AES-256-GCM）  │
 │ TrendMath（燃尽）· AlertNotifier + NotifierPolicy（预警）   │
-├─ 平台旧链路（单实例兼容，QuotaApi/GLM 仍复用）─────────────┤
-│ QuotaApi · QuotaModels（Parser）· QuotaStore · QuotaFormat │
 ├─ 小组件 ───────────────────────────────────────────────────┤
 │ 6 个 Provider · WidgetRenderer · WidgetStyle（主题/取色）   │
 └───────────────────────────────────────────────────────────┘
@@ -102,10 +100,8 @@ quota-board\
       │  ├─ adapter\
       │  │  ├─ MonitorAdapter.kt / MonitorAdapterRegistry.kt
       │  │  ├─ GlmAdapter.kt / DeepSeekAdapter.kt
-      │  ├─ QuotaApi.kt             # HTTP 层（GLM / DeepSeek 分发）
-      │  ├─ QuotaModels.kt          # 模型 + 容错解析（QuotaParser / DeepSeekParser）
-      │  ├─ QuotaSource.kt          # 来源登记（QuotaSourceCatalog）
-      │  ├─ QuotaStore.kt / QuotaFormat.kt / QuotaGaugeView.kt / SlimBarView.kt
+      │  ├─ QuotaModels.kt          # 旧快照模型 + 容错解析（QuotaParser）
+      │  ├─ WidgetPrefs.kt / QuotaFormat.kt / QuotaGaugeView.kt / SlimBarView.kt
       │  ├─ RefreshScheduler.kt / QuotaRefreshWorker.kt / RefreshFeedback.kt
       │  ├─ WidgetRenderer.kt / WidgetStyle.kt
       │  └─ QuotaWidgetProvider.kt + Small/Dashboard/Wide/Medium/Large Provider

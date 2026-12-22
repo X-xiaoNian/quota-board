@@ -33,7 +33,7 @@ class QuotaWidgetMediumProvider : AppWidgetProvider() {
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
         RefreshScheduler.ensureScheduled(context)
-        if (QuotaStore.hasKey(context)) RefreshScheduler.scheduleImmediate(context)
+        if (MonitorRepository.enabledMonitors(context).isNotEmpty()) RefreshScheduler.scheduleImmediate(context)
     }
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {

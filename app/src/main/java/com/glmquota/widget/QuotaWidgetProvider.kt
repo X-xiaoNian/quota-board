@@ -39,14 +39,14 @@ class QuotaWidgetProvider : AppWidgetProvider() {
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
         RefreshScheduler.ensureScheduled(context)
-        if (QuotaStore.hasKey(context)) RefreshScheduler.scheduleImmediate(context)
+        if (MonitorRepository.enabledMonitors(context).isNotEmpty()) RefreshScheduler.scheduleImmediate(context)
     }
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         super.onDeleted(context, appWidgetIds)
         for (id in appWidgetIds) {
             MonitorRepository.deleteBinding(context, id)
-            QuotaStore.clearWidgetState(context, id)
+            WidgetPrefs.clearWidgetState(context, id)
         }
     }
 
@@ -77,7 +77,7 @@ class QuotaWidgetProvider : AppWidgetProvider() {
                 if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
                     val delta = intent.getIntExtra(EXTRA_DELTA, 1)
                     val total = WidgetRenderer.pageCount(context, id)
-                    QuotaStore.cyclePageIndex(context, id, total, delta)
+                    WidgetPrefs.cyclePageIndex(context, id, total, delta)
                     WidgetUpdater.updateOne(context, id)
                 }
             }
@@ -107,8 +107,8 @@ class QuotaWidgetProvider : AppWidgetProvider() {
                 for (cls in providers) {
                     for (id in mgr.getAppWidgetIds(ComponentName(context, cls))) {
                         val total = WidgetRenderer.pageCount(context, id)
-                        if (total > 1 && QuotaStore.autoRotate(context, id)) {
-                            QuotaStore.cyclePageIndex(context, id, total, 1)
+                        if (total > 1 && WidgetPrefs.autoRotate(context, id)) {
+                            WidgetPrefs.cyclePageIndex(context, id, total, 1)
                         }
                     }
                 }

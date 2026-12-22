@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** DeepSeek 余额解析单测（v16 口径：真实金额 + topped_up_balance，无参考线伪百分比）。 */
-class DeepSeekParserTest {
+class DeepSeekAdapterTest {
 
     private val adapter = DeepSeekAdapter()
 

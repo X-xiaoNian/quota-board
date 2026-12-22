@@ -52,18 +52,4 @@ object QuotaFormat {
         return "$days 天 $hh 小时后重置"
     }
 
-    /** 详情页：列出所有窗口 + 等级 + 更新时间。 */
-    fun detailText(snap: QuotaSnapshot): String {
-        val sb = StringBuilder()
-        val now = System.currentTimeMillis()
-        for (w in snap.windows) {
-            sb.append(w.label).append("：剩余 ").append(w.remainingPercent).append("%")
-            sb.append(" · ").append(number(w.remaining)).append(" / ").append(number(w.usage))
-            if (w.resetAt > 0L) sb.append(" · ").append(resetText(w.resetAt, now))
-            sb.append('\n')
-        }
-        sb.append("等级：").append(if (snap.level.isBlank()) "未知" else snap.level)
-        sb.append(" · 更新于 ").append(dateTime(snap.fetchedAt))
-        return sb.toString()
-    }
 }

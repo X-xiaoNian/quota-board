@@ -70,7 +70,7 @@ data class QuotaWindow(
     }
 }
 
-/** 一次成功拉取得到的完整快照（缓存到 SharedPreferences）。 */
+/** 一次成功拉取得到的完整快照（v15 §4.5 后仅剩 GlmAdapter 映射与 v12 旧数据迁移使用）。 */
 data class QuotaSnapshot(
     val level: String,
     val windows: List<QuotaWindow>,
@@ -205,61 +205,4 @@ internal fun JSONObject.doubleAny(vararg names: String): Double? {
         }
     }
     return null
-}
-
-/**
- * DeepSeek 开放平台余额解析（v10）。
- *
- * 接口：GET https://api.deepseek.com/user/balance（Bearer API Key）
- * 响应：{"is_available":true,"balance_infos":[{"currency":"CNY",
- *        "total_balance":"110.03","granted_balance":"10.03","topped_up_balance":"100.00"}]}
- *
- * 余额没有天然的「窗口/重置」，展示口径：
- *  - 参考线（QuotaStore.balanceBaselineCents，默认 ¥100）当作窗口总量 usage；
- *  - 已用 used = 参考线 − 当前余额（下限 0）；
- *  - 剩余百分比 = 余额 / 参考线，沿用现有低余量预警与配色逻辑；
- *  - 主指标 unit=8 账户余额，副指标 unit=9 赠送余额，金额以「分」存储。
- */
-object DeepSeekParser {
-    fun parse(body: String, baselineCents: Long, now: Long = System.currentTimeMillis()): QuotaSnapshot {
-        val root: JSONObject = try {
-            JSONObject(body)
-        } catch (e: Exception) {
-            throw QuotaError("PARSE", "响应不是有效 JSON")
-        }
-        root.optJSONObject("error")?.let { err ->
-            val msg = err.optString("message", "").ifBlank { "无效的 API Key" }
-            throw QuotaError("AUTH", "Key 失效：$msg")
-        }
-        val arr = root.optJSONArray("balance_infos")
-            ?: throw QuotaError("PARSE", "响应中缺少 balance_infos")
-        var info: JSONObject? = null
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            if (o.strAny("currency")?.equals("CNY", ignoreCase = true) == true) {
-                info = o
-                break
-            }
-            if (info == null) info = o
-        }
-        info ?: throw QuotaError("PARSE", "balance_infos 为空")
-
-        val baseline = baselineCents.coerceAtLeast(100L)
-        fun balanceWindow(unit: Int, cents: Long): QuotaWindow {
-            val used = (baseline - cents).coerceAtLeast(0L)
-            val pct = used * 100.0 / baseline
-            return QuotaWindow("DEEPSEEK_BALANCE", unit, 0, baseline, used, cents, pct, 0L)
-        }
-        val windows = listOf(
-            balanceWindow(8, toCents(info.strAny("total_balance"))),
-            balanceWindow(9, toCents(info.strAny("granted_balance"))),
-        )
-        val level = if (root.optBoolean("is_available", true)) "DeepSeek" else "DeepSeek·已停用"
-        return QuotaSnapshot(level, windows, now)
-    }
-
-    private fun toCents(text: String?): Long {
-        val v = text?.trim()?.toDoubleOrNull() ?: 0.0
-        return Math.round(v * 100.0)
-    }
 }

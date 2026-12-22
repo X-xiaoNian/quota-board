@@ -2,7 +2,8 @@
 
 记录 quota-board 的全部版本迭代。新条目追加在最上方；当前版本号见 `app/build.gradle.kts` 的 `versionCode` / `versionName`。发布新版本时同步更新本文件。
 
-- 1.23（2026-12-22）· versionCode 25 ← 当前
+- 1.24（2026-12-22）· versionCode 26 ← 当前
+- 1.23（2026-12-22）· versionCode 25
 - 1.22（2026-12-22）· versionCode 24
 - 1.21（2026-12-22）· versionCode 23
 - 1.20（2026-12-22）· versionCode 22
@@ -17,6 +18,17 @@
 - v1–v8 内部迭代（2026-12-19）
 
 ---
+
+## 1.24（2026-12-22）
+
+### 旧链路合并收官（§4.5 · R5）
+
+- `GlmAdapter` 内置 HTTP 与解析：`GET https://{host}/api/monitor/usage/quota/limit`（Bearer → AUTH 裸 Key 重试一次 + `QuotaParser` 容错解析）全部内联，五个来源适配器自此同一形态（自持 HTTP + internal 纯解析）。
+- 删除旧分发层：`QuotaApi.kt`（含 `FetchResult`）、`QuotaSource.kt`（v9 来源目录 `QuotaSourceCatalog`）、`QuotaModels.kt` 里的 `DeepSeekParser`（v10 参考线口径，已被 v16 真实金额口径取代）、`QuotaFormat.detailText`（无调用死代码）。
+- `QuotaStore` 瘦身重命名为 `WidgetPrefs`：只剩桌面小组件自己的 UI 状态（刷新动效相位、每组件分页页码、自动轮播开关），存储沿用 `glm_quota_prefs` 旧文件与旧键名，升级零迁移；全局阈值 / 参考线 / 单监控快照 / 趋势 / 历史 / sourceId 等访问器全部删除。
+- 迁移收敛：`MonitorRepository.ensureMigrated` 头部并入 v9→v10 裸键分键迁移（幂等），确保「v9 直升最新版」用户先分键再走 v12 入库；迁移读取趋势 / 历史 / 阈值 / quota_source 改为直读旧 prefs，不再依赖旧包装层。
+- 组件「是否需要立即刷新」判断从 `hasKey`（旧 prefs）改为 `MonitorRepository.enabledMonitors().isNotEmpty()`（真实库状态）；渲染阈值兜底常量 `WidgetRenderer.DEFAULT_LOW_THRESHOLD = 20`。
+- 测试：`DeepSeekParserTest` 更名 `DeepSeekAdapterTest`（1.22 起实际测 `DeepSeekAdapter.parseBalance`）。
 
 ## 1.23（2026-12-22）
 

@@ -4,8 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import com.glmquota.widget.QuotaSnapshot
-import com.glmquota.widget.QuotaStore
-import com.glmquota.widget.QuotaWidgetDashboardProvider
+ import com.glmquota.widget.QuotaWidgetDashboardProvider
 import com.glmquota.widget.QuotaWidgetLargeProvider
 import com.glmquota.widget.QuotaWidgetMediumProvider
 import com.glmquota.widget.QuotaWidgetProvider
@@ -18,6 +17,7 @@ import java.util.UUID
  * 多监控仓库（v12）：实例 CRUD、旧 SharedPreferences 数据迁移、组件绑定辅助。
  *
  * 迁移（幂等）：
+ *  - v9→v10 分键迁移：裸 api_key/api_host/snapshot_json → *_glm（先于 v12，保证 v9 直升用户不丢 Key）；
  *  - 标记键 legacy_migrated_v12（保留旧 prefs，不清空任何旧键）；
  *  - api_key_glm / api_key_deepseek → 各自的「主账号」实例（Key 经 Keystore 加密入库）；
  *  - 快照迁移时按平台语义重建指标：GLM=COUNT，DeepSeek=AMOUNT 真实金额（丢弃旧参考线口径）；
@@ -28,6 +28,16 @@ import java.util.UUID
 object MonitorRepository {
 
     private const val LEGACY_MONITOR_ID = "_legacy"
+
+    /** 旧快照迷你趋势点 / 刷新历史（迁移读取用，与旧 prefs JSON 字段一一对应）。 */
+    private data class LegacyTrend(val time: Long, val pct: Int)
+
+    private data class LegacyHistory(
+        val time: Long,
+        val source: String,
+        val ok: Boolean,
+        val message: String,
+    )
 
     /** 首页列表行：实例 + 最近快照 + 刷新状态。 */
     data class HomeRow(
@@ -42,6 +52,7 @@ object MonitorRepository {
     fun ensureMigrated(context: Context) {
         val app = context.applicationContext
         val prefs = app.getSharedPreferences("glm_quota_prefs", Context.MODE_PRIVATE)
+        migrateV9Keys(prefs)
         if (prefs.getBoolean("legacy_migrated_v12", false)) return
 
         val dao = MonitorDatabase.dao(app)
@@ -63,13 +74,39 @@ object MonitorRepository {
         migrateTrend(app, dao, owner)
         migrateHistory(app, dao, owner)
 
-        // 现存组件：无绑定则默认绑定旧来源主实例
-        bindLegacyWidgets(app, dao, when (QuotaStore.sourceId(app)) {
+        // 现存组件：无绑定则默认绑定旧来源主实例（旧全局 quota_source，缺省 glm）
+        bindLegacyWidgets(app, dao, when (prefs.getString("quota_source", "glm") ?: "glm") {
             "deepseek" -> dsId
             else -> glmId
         } ?: glmId ?: dsId)
 
         prefs.edit().putBoolean("legacy_migrated_v12", true).apply()
+    }
+
+    /**
+     * v9→v10 分键迁移（幂等）：早期版本只有单一 api_key/api_host/snapshot_json，
+     * v10 起按来源分键。原实现挂在旧 QuotaStore 的读取路径上，v15 §4.5 收敛到这里，
+     * 确保「v9 直升最新版」用户先分键、再走 v12 入库。
+     */
+    private fun migrateV9Keys(prefs: android.content.SharedPreferences) {
+        if (prefs.getString("api_key", null).isNullOrBlank() &&
+            prefs.getString("api_host", null).isNullOrBlank() &&
+            prefs.getString("snapshot_json", null) == null
+        ) return
+        val e = prefs.edit()
+        val oldKey = prefs.getString("api_key", null)
+        if (!oldKey.isNullOrBlank() &&
+            prefs.getString("api_key_glm", null).isNullOrBlank()
+        ) e.putString("api_key_glm", oldKey)
+        val oldHost = prefs.getString("api_host", null)
+        if (!oldHost.isNullOrBlank() &&
+            prefs.getString("api_host_glm", null).isNullOrBlank()
+        ) e.putString("api_host_glm", oldHost)
+        val oldSnap = prefs.getString("snapshot_json", null)
+        if (oldSnap != null &&
+            prefs.getString("snapshot_json_glm", null) == null
+        ) e.putString("snapshot_json_glm", oldSnap)
+        e.remove("api_key").remove("api_host").remove("snapshot_json").apply()
     }
 
     /** 迁移单个平台主实例（含快照/状态），返回实例 id；已存在则直接返回既有 id（幂等）。 */
@@ -99,7 +136,7 @@ object MonitorRepository {
             host = host,
             enabled = true,
             sortOrder = dao.maxSortOrder()?.plus(1) ?: 0,
-            lowThreshold = QuotaStore.lowThreshold(context),
+            lowThreshold = prefs.getInt("low_threshold", 20).coerceIn(1, 100),
             createdAt = now,
             updatedAt = now,
         )
@@ -118,7 +155,9 @@ object MonitorRepository {
         }
         // 状态：迁移为空闲（下次刷新会写入真实状态）
         val err = prefs.getString("last_error", null).orEmpty()
-        val status = if (err.isNotBlank() && QuotaStore.sourceId(context) == sourceId)
+        val status = if (err.isNotBlank() &&
+            (prefs.getString("quota_source", "glm") ?: "glm") == sourceId
+        )
             MonitorStatusEntity(entity.id, MonitorStatusEntity.PHASE_FAIL, now, err, now, 0L, now)
         else MonitorStatusEntity.idle(entity.id, now)
         dao.upsertStatus(status)
@@ -171,7 +210,7 @@ object MonitorRepository {
     }
 
     private fun migrateTrend(context: Context, dao: MonitorDao, owner: String?) {
-        val points = QuotaStore.trendPoints(context)
+        val points = legacyTrendPoints(context)
         if (points.isEmpty()) return
         val target = owner ?: LEGACY_MONITOR_ID
         // 幂等：该目标已有趋势点则视为已迁移
@@ -181,7 +220,7 @@ object MonitorRepository {
     }
 
     private fun migrateHistory(context: Context, dao: MonitorDao, owner: String?) {
-        val entries = QuotaStore.history(context)
+        val entries = legacyHistory(context)
         if (entries.isEmpty()) return
         val target = owner ?: LEGACY_MONITOR_ID
         if (dao.historyOf(target, 1).isNotEmpty()) return
@@ -197,6 +236,47 @@ object MonitorRepository {
                 )
             )
         }
+    }
+
+    /** 旧 prefs trend_points → 迷你趋势（24h 内，最多 240 点），解析容错。 */
+    private fun legacyTrendPoints(context: Context): List<LegacyTrend> {
+        val prefs = context.getSharedPreferences("glm_quota_prefs", Context.MODE_PRIVATE)
+        val arr = try {
+            org.json.JSONArray(prefs.getString("trend_points", "[]") ?: "[]")
+        } catch (_: Exception) {
+            org.json.JSONArray()
+        }
+        val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+        val out = ArrayList<LegacyTrend>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val t = o.optLong("t", 0L)
+            if (t >= cutoff) out.add(LegacyTrend(t, o.optInt("p", 0).coerceIn(0, 100)))
+        }
+        return out
+    }
+
+    /** 旧 prefs history → 刷新历史（最近 20 条），解析容错。 */
+    private fun legacyHistory(context: Context): List<LegacyHistory> {
+        val prefs = context.getSharedPreferences("glm_quota_prefs", Context.MODE_PRIVATE)
+        val arr = try {
+            org.json.JSONArray(prefs.getString("history", "[]") ?: "[]")
+        } catch (_: Exception) {
+            org.json.JSONArray()
+        }
+        val out = ArrayList<LegacyHistory>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out.add(
+                LegacyHistory(
+                    time = o.optLong("time", 0L),
+                    source = o.optString("source", ""),
+                    ok = o.optBoolean("ok", false),
+                    message = o.optString("message", ""),
+                )
+            )
+        }
+        return out
     }
 
     private fun bindLegacyWidgets(context: Context, dao: MonitorDao, defaultMonitorId: String?) {

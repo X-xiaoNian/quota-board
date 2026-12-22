@@ -101,7 +101,7 @@ private fun ConfigScreen(appWidgetId: Int, onClose: () -> Unit) {
             MonitorRepository.binding(ctx, appWidgetId)?.ids()?.toSet().orEmpty(),
         )
     }
-    var autoRotate by rememberSaveable { mutableStateOf(QuotaStore.autoRotate(ctx, appWidgetId)) }
+    var autoRotate by rememberSaveable { mutableStateOf(WidgetPrefs.autoRotate(ctx, appWidgetId)) }
 
     LaunchedEffect(invalid) { if (invalid) onClose() }
     if (invalid) {
@@ -117,7 +117,7 @@ private fun ConfigScreen(appWidgetId: Int, onClose: () -> Unit) {
             WidgetBindingEntity.overview(appWidgetId, ids)
         }
         MonitorRepository.saveBinding(ctx, binding)
-        QuotaStore.setAutoRotate(ctx, appWidgetId, autoRotate)
+        WidgetPrefs.setAutoRotate(ctx, appWidgetId, autoRotate)
         RefreshScheduler.ensureScheduled(ctx)
         WidgetUpdater.updateAll(ctx)
         onClose()

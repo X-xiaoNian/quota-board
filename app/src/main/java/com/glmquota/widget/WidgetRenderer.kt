@@ -31,11 +31,14 @@ import com.glmquota.widget.data.TrendMath
  */
 object WidgetRenderer {
 
+    /** 实例无 lowThreshold（旧数据缺省）时的兜底值；§4.5 全局阈值已删除。 */
+    const val DEFAULT_LOW_THRESHOLD = 20
+
     // ------------------------------------------------------------------
     // 基础工具（沿用旧视觉系统）
     // ------------------------------------------------------------------
 
-    /** 状态色按实例阈值（§5.2），不再读全局 QuotaStore.lowThreshold。 */
+    /** 状态色按实例阈值（§5.2）；实例缺省阈值时兜底 20。 */
     private fun statusColor(context: Context, pct: Int, threshold: Int): Int = when {
         pct <= 10 -> WidgetStyle.palette(context).error
         pct <= threshold -> WidgetStyle.palette(context).warn
@@ -133,7 +136,7 @@ object WidgetRenderer {
         boundMonitors(context, appWidgetId).size.coerceAtLeast(1)
 
     private fun pageIndex(context: Context, appWidgetId: Int): Int =
-        QuotaStore.pageIndex(context, appWidgetId).coerceIn(0, pageCount(context, appWidgetId) - 1)
+        WidgetPrefs.pageIndex(context, appWidgetId).coerceIn(0, pageCount(context, appWidgetId) - 1)
 
     /**
      * 底部轻量指示：多实例时「实例名 · i/N · 状态」。
@@ -188,7 +191,7 @@ object WidgetRenderer {
         val now = System.currentTimeMillis()
         val metrics = snap?.metrics() ?: emptyList()
         val source = inst?.let { MonitorAdapterRegistry.byId(it.sourceId) }
-        val threshold = inst?.lowThreshold ?: QuotaStore.lowThreshold(context)
+        val threshold = inst?.lowThreshold ?: DEFAULT_LOW_THRESHOLD
         val burnLine = burnLineOf(context, inst, threshold, now)
         return Single(
             inst = inst,
@@ -787,7 +790,7 @@ object WidgetUpdater {
     }
 
     fun updateAll(context: Context, refreshing: Boolean = false, notice: String? = null) {
-        val phase = QuotaStore.refreshPhase(context)
+        val phase = WidgetPrefs.refreshPhase(context)
         val showRefreshing = refreshing || phase == RefreshFeedback.PHASE_RUNNING
         val showNotice = notice ?: when (phase) {
             RefreshFeedback.PHASE_OK -> "✓ 已更新"

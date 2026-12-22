@@ -258,11 +258,13 @@ sealed class AdapterError {
 
 用量型（USAGE）来源需要第三种版式：日成本柱状 / 月累计，复用 §3.4 的 `daily_rollup` 表结构（字段换为 `cost`）。
 
-### 4.5 旧链路合并
+### 4.5 旧链路合并 ✅（1.24）
 
 - `GlmAdapter` 内置 HTTP + 解析（从 `QuotaApi` / `QuotaParser` 迁入），删除 `DeepSeekParser`、`QuotaModels.legacy`。
 - `QuotaStore` 仅剩小组组件偏好，改名 `WidgetPrefs`；全局阈值逻辑删除，改为实例阈值。
-- 迁移：DB schema 版本 +1（§8.3），`legacy_migrated_v12` 逻辑保留一次幂等迁移即可。
+- 迁移：`legacy_migrated_v12` 逻辑保留一次幂等迁移；v9→v10 裸键分键迁入 `MonitorRepository.ensureMigrated` 头部（幂等），覆盖「v9 直升最新版」路径。
+
+落地记录（1.24）：GlmAdapter 内置 `GET /api/monitor/usage/quota/limit`（AUTH 裸 Key 重试 + QuotaParser 容错）；`QuotaApi.kt` / `QuotaSource.kt` / `DeepSeekParser` / `QuotaFormat.detailText` 删除；`QuotaStore`→`WidgetPrefs` 沿用旧 prefs 文件与键名，升级零迁移；DB schema 无需 +1（Room 侧本轮无变更）；小组件「是否需要立即刷新」改读 `MonitorRepository.enabledMonitors()`；`DeepSeekParserTest` 更名 `DeepSeekAdapterTest`。
 
 ---
 
@@ -461,7 +463,7 @@ CI（GitHub Actions）：`actions/checkout` → JDK 17 + Android SDK → `./grad
 | **M4** | 更多来源 | §4.1 SourceSpec；§4.5 旧链路合并；OpenRouter、硅基流动（验证后）；用量型版式（若接 Admin Key 来源） | 新增 ≥ 2 来源，UI 零改动 | 1 周 | 1.19 |
 | **M5** | 打磨与发布 | 小组件 v2 全规格；导出 / 导入；关于页；冷启动 < 1s；vivo 实测；截图基线 | 发版清单完成；2.0 | 1 周 | 2.0 |
 
-执行进度（2026-12-22 第三轮）：M0 ✅；M1 ✅（§3.2 三步引导 Compose + MuMu 实测步骤 1/2 与 AUTH 错误态；§3.3/3.4/3.5 前轮落地；小组件余额型——实例阈值状态色、进度条隐藏、wide/medium 燃尽行「今日 −¥x · 约 N 天」、large 状态行附带——1.17 落地；余额型真值回归待真 Key）；M3 核心 ✅（设置页开关并入 M2）；M2 地基 ✅（1.19：QB.* token 层 + 六态语气 + QB.Brand 品牌色 + 矢量标 + 组件库首批 + 设置页 Compose 零 XML + DESIGN.md 重写唯一真源；收口 = R2 / 1.20）；M4 部分 ✅（R3 / 1.22：SourceSpec + SourceRegistry 数据化、UI 平台分支清零（QB.Brand / QBBrandBadge / 添加流程全读注册表）、OpenRouter / 硅基流动接入 + 品牌矢量标 + 解析 fixture 单测 9 例；端点真 Key 全字段验证与 §4.5 旧链路合并未做，转下轮前置）；M5 未动。依赖不变。
+执行进度（2026-12-22 第五轮）：M0 ✅；M1 ✅（§3.2 三步引导 Compose + MuMu 实测步骤 1/2 与 AUTH 错误态；§3.3/3.4/3.5 前轮落地；小组件余额型——实例阈值状态色、进度条隐藏、wide/medium 燃尽行「今日 −¥x · 约 N 天」、large 状态行附带——1.17 落地；余额型真值回归待真 Key）；M3 核心 ✅（设置页开关并入 M2）；M2 ✅（1.19–1.20：QB.* token 层 + 六态语气 + QB.Brand 品牌色 + 矢量标 + 组件库 + QB.Motion 动效 + 设置 / 详情 / 首页 Compose + DESIGN.md 唯一真源）；M4 部分 ✅（R3 / 1.22：SourceSpec + SourceRegistry 数据化、UI 平台分支清零、OpenRouter / 硅基流动接入 + 品牌矢量标 + 解析 fixture 单测 9 例；R4 / 1.23 Moonshot 接入；R5 / 1.24 §4.5 旧链路合并完成——GlmAdapter 内置 HTTP + 解析、QuotaApi / QuotaSource / DeepSeekParser 删除、QuotaStore→WidgetPrefs 零迁移、v9 直升迁移修正；端点真 Key 全字段验证仍未做，穿插挂账）；M5 未动。依赖不变。
 
 下轮排期（2026-12-22 规划；版本按实际消耗重映射，M1/M3 已占 1.16–1.18）：
 
@@ -470,7 +472,8 @@ CI（GitHub Actions）：`actions/checkout` → JDK 17 + Android SDK → `./grad
 | R1 | 1.19 | M2 地基：`QB.*` token 合并（六态语义色 + 来源品牌色）、品牌矢量标（ic_source_glm / ic_source_deepseek）、组件库首批（BrandBadge / StatusChip / StatTile / SectionCard / MetricRow / Sparkline / 按钮组）、设置页迁 Compose、DESIGN.md 重写为唯一真源 | DESIGN.md 与代码一致；设置页零 XML —— ✅ 已达成（1.19 已发） |
 | R2 | 1.20 | M2 收口：`QB.Motion` 动效落地（tnum 数字滚动、刷新骨架、内联通知替代 Toast、状态胶囊过渡）、详情页与首页迁 Compose、主卡→详情共享元素、减少动效开关、5 页 × 深浅色 × 三态截图入库 | 全应用 Toast 清零；截图 15 张入库 |
 | R3 | 1.21 | M4：`SourceSpec` + `SourceRegistry`、`MonitorMetric` v2（kind + currency）、Adapter 契约 v2（suspend fetch + `AdapterError` 分类）、旧链路合并（GlmAdapter 内置 HTTP+解析、QuotaStore→WidgetPrefs）、OpenRouter / 硅基流动接入（端点真 Key 验证后才进 Adapter） | 新增 ≥2 来源且 UI 零平台分支；解析器 fixture 单测全绿 —— ✅ 核心已达成（实发 1.22：注册表数据化 + 双新来源 + UI 零分支 + 9 例单测；MonitorMetric v2 / Adapter 契约 v2 / 旧链路合并 / 真 Key 端点验证顺延为 R4 前置） |
-| R4 | 2.0 | M5：小组件余额型全规格新版式（1×1 大金额、2×1 徽标+迷你趋势、2×2 四格、4×1 燃尽行、4×2 面积图 Bitmap）、卡片点击直达实例详情、导出导入（不含 Key）、关于页、冷启动 <1s、vivo 实测、截图基线 | 发版清单完成，2.0 发布 |
+| R4 | 2.0 | M5：小组件余额型全规格新版式（1×1 大金额、2×1 徽标+迷你趋势、2×2 四格、4×1 燃尽行、4×2 面积图 Bitmap）、卡片点击直达实例详情、导出导入（不含 Key）、关于页、冷启动 <1s、vivo 实测、截图基线 | 发版清单完成，2.0 发布 —— 实际 R4 发 1.23 Moonshot（§4.4 ③），M5 顺延 |
+| R5 | 1.24 | M4 收尾：§4.5 旧链路合并（GlmAdapter 内置 HTTP + 解析、删 QuotaApi / QuotaSource / DeepSeekParser / detailText、QuotaStore→WidgetPrefs 零迁移、v9 直升迁移并入 ensureMigrated 头部、组件刷新判断改库状态、DeepSeekParserTest→DeepSeekAdapterTest） | 五来源单链路；`testDebugUnitTest` 全绿；升级零迁移 —— ✅ 已达成（1.24 已发） |
 | 穿插 | — | 余额型真值回归（真 Key 全字段验证 + 燃尽手算核对，R3 前完成，为解析器重写锁回归基线）；GLM 真实 schema 全字段验证；vivo 后台冻结抽测 | `last_error` 为空，fixture 与真值一致 |
 
 顺序理由：M2 先于 M4（铁律「扩来源排在视觉体系之后」，否则每个新来源复制半成品体验）；真值回归提前到 R3 前（解析器要进新契约重写，先锁行为基线再迁移）。
