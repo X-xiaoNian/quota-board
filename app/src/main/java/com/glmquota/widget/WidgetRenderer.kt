@@ -19,6 +19,7 @@ import com.glmquota.widget.data.MonitorInstanceEntity
 import com.glmquota.widget.data.MonitorRepository
 import com.glmquota.widget.data.MonitorMetric
 import com.glmquota.widget.data.MonitorStatusEntity
+import com.glmquota.widget.data.TrendMath
 
 /**
  * 六种规格（2×1 详细 / 1×1 圆环 / 2×2 仪表盘 / 4×1 横条 / 4×2 中尺寸 / 4×3 大尺寸）的 RemoteViews 渲染。
@@ -34,14 +35,15 @@ object WidgetRenderer {
     // 基础工具（沿用旧视觉系统）
     // ------------------------------------------------------------------
 
-    private fun statusColor(context: Context, pct: Int): Int = when {
+    /** 状态色按实例阈值（§5.2），不再读全局 QuotaStore.lowThreshold。 */
+    private fun statusColor(context: Context, pct: Int, threshold: Int): Int = when {
         pct <= 10 -> WidgetStyle.palette(context).error
-        pct <= QuotaStore.lowThreshold(context) -> WidgetStyle.palette(context).warn
+        pct <= threshold -> WidgetStyle.palette(context).warn
         pct >= 60 -> WidgetStyle.palette(context).good
         else -> WidgetStyle.palette(context).progress
     }
 
-    private fun isLow(context: Context, pct: Int): Boolean = pct <= QuotaStore.lowThreshold(context)
+    private fun isLow(context: Context, pct: Int, threshold: Int): Boolean = pct <= threshold
 
     /** 单个指标的展示模型：窗口型显示百分比，余额型显示真实金额（不做伪百分比）。 */
     private data class MetricVM(
@@ -53,6 +55,7 @@ object WidgetRenderer {
         val reset: String,
         val resetAt: Long,
         val isBalance: Boolean,
+        val amountValue: Double,
     )
 
     private fun metricVM(m: MonitorMetric?, now: Long): MetricVM? {
@@ -76,14 +79,29 @@ object WidgetRenderer {
         return MetricVM(
             label = m.label, short = short, pct = pct, compact = compact,
             amount = amount, reset = QuotaFormat.resetText(m.resetAt.toLong(), now),
-            resetAt = m.resetAt.toLong(), isBalance = balance,
+            resetAt = m.resetAt.toLong(), isBalance = balance, amountValue = m.currentValue,
         )
     }
 
-    private fun vmColor(context: Context, vm: MetricVM?): Int = when {
-        vm == null -> WidgetStyle.palette(context).muted
-        vm.pct != null -> statusColor(context, vm.pct)
-        else -> WidgetStyle.palette(context).text
+    /** 指标色：百分比走 statusColor(pct, 实例阈值)；余额型按 金额 vs 阈值(元) 六态映射（低于阈值红、低于 1.5× 琥珀）。 */
+    private fun vmColor(context: Context, vm: MetricVM?, threshold: Int): Int {
+        val pal = WidgetStyle.palette(context)
+        return when {
+            vm == null -> pal.muted
+            vm.pct != null -> statusColor(context, vm.pct, threshold)
+            threshold <= 0 -> pal.text
+            vm.amountValue <= threshold -> pal.error
+            vm.amountValue <= threshold * 1.5 -> pal.warn
+            else -> pal.text
+        }
+    }
+
+    /** 低量判定：百分比 vs 阈值(%)，或余额 vs 阈值(元)。 */
+    private fun vmLow(context: Context, vm: MetricVM?, threshold: Int): Boolean = when {
+        vm == null -> false
+        vm.pct != null -> isLow(context, vm.pct, threshold)
+        threshold > 0 -> vm.amountValue <= threshold
+        else -> false
     }
 
     // ------------------------------------------------------------------
@@ -145,6 +163,7 @@ object WidgetRenderer {
 
     private class Single(
         val inst: MonitorInstanceEntity?,
+        val threshold: Int,
         val primary: MetricVM?,
         val secondary: MetricVM?,
         val status: MonitorStatusEntity?,
@@ -154,6 +173,7 @@ object WidgetRenderer {
         val fetchedAt: Long,
         val platformName: String,
         val platformSummary: String,
+        val burnLine: String?,
     )
 
     private fun single(
@@ -168,8 +188,11 @@ object WidgetRenderer {
         val now = System.currentTimeMillis()
         val metrics = snap?.metrics() ?: emptyList()
         val source = inst?.let { MonitorAdapterRegistry.byId(it.sourceId) }
+        val threshold = inst?.lowThreshold ?: QuotaStore.lowThreshold(context)
+        val burnLine = burnLineOf(context, inst, threshold, now)
         return Single(
             inst = inst,
+            threshold = threshold,
             primary = metricVM(metrics.getOrNull(0), now),
             secondary = metricVM(metrics.getOrNull(1), now),
             status = status,
@@ -179,7 +202,27 @@ object WidgetRenderer {
             fetchedAt = snap?.fetchedAt ?: 0L,
             platformName = source?.displayName() ?: "未配置",
             platformSummary = source?.summary() ?: "点击添加监控实例",
+            burnLine = burnLine,
         )
+    }
+
+    /** 余额型燃尽行「今日 −¥x · 约 N 天」；无样本或非余额型 → null。 */
+    private fun burnLineOf(
+        context: Context,
+        inst: MonitorInstanceEntity?,
+        threshold: Int,
+        now: Long,
+    ): String? {
+        val primary = MonitorRepository.snapshot(context, inst?.id ?: return null)
+            ?.metrics()?.firstOrNull() ?: return null
+        if (primary.type != MetricType.AMOUNT) return null
+        val samples = MonitorRepository.trendOf(context, inst.id, now - TrendMath.DAY_MS * 7)
+            .mapNotNull { e -> e.value?.let { TrendMath.Sample(e.time, it) } }
+        val burn = TrendMath.burn(samples, now)
+        val left = burn.daysLeft(primary.currentValue, threshold.toDouble())
+        val today = burn.todaySpend?.let { "今日 −${QuotaFormat.moneyYuan(it)}" }
+        return listOfNotNull(today, left?.let { TrendMath.daysLabel(it) })
+            .joinToString(" · ").ifEmpty { null }
     }
 
     // ------------------------------------------------------------------
@@ -208,7 +251,7 @@ object WidgetRenderer {
         val p = s.primary
         if (p != null) {
             rv.setTextViewText(R.id.tv_percent, p.compact)
-            rv.setTextColor(R.id.tv_percent, vmColor(context, p))
+            rv.setTextColor(R.id.tv_percent, vmColor(context, p, s.threshold))
             rv.setTextViewText(R.id.tv_remaining, p.amount)
             rv.setTextViewText(R.id.tv_reset, p.reset)
         } else {
@@ -233,7 +276,7 @@ object WidgetRenderer {
             s.secondary?.let { "${it.short} ${it.compact}" } ?: "次窗口 —"
         )
 
-        val low = p != null && p.pct != null && isLow(context, p.pct)
+        val low = vmLow(context, p, s.threshold)
         var status = when {
             s.refreshing -> "刷新中…"
             s.notice != null -> s.notice
@@ -285,8 +328,8 @@ object WidgetRenderer {
 
         val density = context.resources.displayMetrics.density
         val px = (128 * density).toInt().coerceIn(128, 384)
-        rv.setImageViewBitmap(R.id.small_ring, ringBitmap(context, pct, px))
-        rv.setTextColor(R.id.tv_small_percent, vmColor(context, s.primary))
+        rv.setImageViewBitmap(R.id.small_ring, ringBitmap(context, pct, px, s.threshold))
+        rv.setTextColor(R.id.tv_small_percent, vmColor(context, s.primary, s.threshold))
         rv.setTextViewText(R.id.tv_small_percent, s.primary?.compact ?: "—%")
         var label = when {
             s.refreshing -> "刷新中…"
@@ -334,12 +377,12 @@ object WidgetRenderer {
         rv.setOnClickPendingIntent(R.id.dash_root, configPendingIntent(context, appWidgetId))
         rv.setOnClickPendingIntent(R.id.tv_dash_period, refreshPendingIntent(context, appWidgetId))
         applyNavPendingIntents(rv, context, appWidgetId)
-        rv.setImageViewBitmap(R.id.dash_ring, ringBitmap(context, h?.pct, ringPx))
+        rv.setImageViewBitmap(R.id.dash_ring, ringBitmap(context, h?.pct, ringPx, s.threshold))
         rv.setTextViewText(R.id.tv_dash_title, s.inst?.name ?: s.platformName)
 
         if (h != null) {
             rv.setTextViewText(R.id.tv_dash_percent, h.compact)
-            rv.setTextColor(R.id.tv_dash_percent, vmColor(context, h))
+            rv.setTextColor(R.id.tv_dash_percent, vmColor(context, h, s.threshold))
             rv.setTextViewText(
                 R.id.tv_dash_window,
                 if (w != null) "${h.label} · ${w.short} ${w.compact}" else h.label
@@ -350,7 +393,7 @@ object WidgetRenderer {
                 s.err.isNotEmpty() -> "缓存"
                 else -> "${QuotaFormat.clock(s.fetchedAt)} 更新"
             }
-            if (h.pct != null && isLow(context, h.pct)) st = "⚠ 低余量"
+            if (vmLow(context, h, s.threshold)) st = "⚠ 低余量"
             rv.setTextViewText(
                 R.id.tv_dash_updated,
                 withIndicator(context, appWidgetId, s.inst, st, includeName = false),
@@ -406,7 +449,7 @@ object WidgetRenderer {
         val w = s.secondary
         if (p != null) {
             rv.setTextViewText(R.id.tv_wide_percent, p.compact)
-            rv.setTextColor(R.id.tv_wide_percent, vmColor(context, p))
+            rv.setTextColor(R.id.tv_wide_percent, vmColor(context, p, s.threshold))
             rv.setTextViewText(R.id.tv_wide_label, p.label)
             if (p.pct != null && p.resetAt > 0L) {
                 val base = SystemClock.elapsedRealtime() + (p.resetAt - now).coerceAtLeast(0L)
@@ -427,12 +470,13 @@ object WidgetRenderer {
         )
         rv.setTextViewText(
             R.id.tv_wide_weekly,
-            w?.let { "${it.short} ${it.compact}" } ?: ""
+            s.burnLine ?: w?.let { "${it.short} ${it.compact}" } ?: ""
         )
-        rv.setProgressBar(R.id.wide_bar_hourly, 100, p?.pct ?: 0, false)
-        rv.setProgressBar(R.id.wide_bar_weekly, 100, w?.pct ?: 0, false)
+        // 余额型没有百分比语义：进度条隐藏（§5.1），腾出的位置由燃尽行占用
+        rv.setViewVisibility(R.id.wide_bar_hourly, if (p?.pct != null) View.VISIBLE else View.GONE)
+        rv.setViewVisibility(R.id.wide_bar_weekly, if (w?.pct != null) View.VISIBLE else View.GONE)
 
-        val low = p != null && p.pct != null && isLow(context, p.pct)
+        val low = vmLow(context, p, s.threshold)
         var st = when {
             s.refreshing -> "刷新中…"
             s.notice != null -> s.notice
@@ -490,19 +534,21 @@ object WidgetRenderer {
         val w = s.secondary
         if (h != null) {
             rv.setTextViewText(R.id.tv_med_hero_percent, h.compact)
-            rv.setTextColor(R.id.tv_med_hero_percent, vmColor(context, h))
+            rv.setTextColor(R.id.tv_med_hero_percent, vmColor(context, h, s.threshold))
             rv.setProgressBar(R.id.bar_med_hourly, 100, h.pct ?: 0, false)
+            rv.setViewVisibility(R.id.bar_med_hourly, if (h.pct != null) View.VISIBLE else View.GONE)
             rv.setTextViewText(R.id.tv_med_hourly_amount, h.amount)
             rv.setTextViewText(R.id.tv_med_reset, h.reset)
         } else {
             rv.setTextViewText(R.id.tv_med_hero_percent, "—%")
             rv.setProgressBar(R.id.bar_med_hourly, 100, 0, false)
+            rv.setViewVisibility(R.id.bar_med_hourly, View.GONE)
             rv.setTextViewText(R.id.tv_med_hourly_amount, "— / —")
             rv.setTextViewText(R.id.tv_med_reset, "")
         }
         rv.setTextViewText(
             R.id.tv_med_weekly_inline,
-            w?.let { "${it.short} ${it.compact}" } ?: "次窗口 —"
+            s.burnLine ?: w?.let { "${it.short} ${it.compact}" } ?: "次窗口 —"
         )
         rv.setTextViewText(
             R.id.tv_med_updated,
@@ -513,8 +559,7 @@ object WidgetRenderer {
             ),
         )
 
-        val low = (h != null && h.pct != null && isLow(context, h.pct)) ||
-            (w != null && w.pct != null && isLow(context, w.pct))
+        val low = vmLow(context, h, s.threshold) || vmLow(context, w, s.threshold)
         var st = when {
             s.refreshing -> "刷新中…"
             s.notice != null -> s.notice
@@ -572,6 +617,7 @@ object WidgetRenderer {
                 mp,
                 (60 * context.resources.displayMetrics.density).toInt(),
                 if (mp != null) "$mp%" else "—%",
+                s.threshold,
             ),
         )
         rv.setTextViewText(
@@ -587,28 +633,33 @@ object WidgetRenderer {
         rv.setTextViewText(R.id.tv_lg_period, s.platformName)
         if (h != null) {
             rv.setTextViewText(R.id.tv_lg_hourly_percent, h.compact)
-            rv.setTextColor(R.id.tv_lg_hourly_percent, vmColor(context, h))
+            rv.setTextColor(R.id.tv_lg_hourly_percent, vmColor(context, h, s.threshold))
             rv.setProgressBar(R.id.bar_lg_hourly, 100, h.pct ?: 0, false)
+            rv.setViewVisibility(R.id.bar_lg_hourly, if (h.pct != null) View.VISIBLE else View.GONE)
             rv.setTextViewText(R.id.tv_lg_hourly_amount, h.amount)
             rv.setTextViewText(R.id.tv_lg_hourly_reset, h.reset)
         } else {
             rv.setTextViewText(R.id.tv_lg_hourly_percent, "—%")
             rv.setProgressBar(R.id.bar_lg_hourly, 100, 0, false)
+            rv.setViewVisibility(R.id.bar_lg_hourly, View.GONE)
             rv.setTextViewText(R.id.tv_lg_hourly_amount, "— / —")
             rv.setTextViewText(R.id.tv_lg_hourly_reset, "")
         }
         if (w != null) {
             rv.setTextViewText(R.id.tv_lg_weekly_percent, w.compact)
-            rv.setTextColor(R.id.tv_lg_weekly_percent, vmColor(context, w))
+            rv.setTextColor(R.id.tv_lg_weekly_percent, vmColor(context, w, s.threshold))
             rv.setProgressBar(R.id.bar_lg_weekly, 100, w.pct ?: 0, false)
+            rv.setViewVisibility(R.id.bar_lg_weekly, if (w.pct != null) View.VISIBLE else View.GONE)
             rv.setTextViewText(R.id.tv_lg_weekly_amount, w.amount)
             rv.setTextViewText(R.id.tv_lg_weekly_reset, w.reset)
         } else {
             rv.setTextViewText(R.id.tv_lg_weekly_percent, "—%")
             rv.setProgressBar(R.id.bar_lg_weekly, 100, 0, false)
+            rv.setViewVisibility(R.id.bar_lg_weekly, View.GONE)
             rv.setTextViewText(R.id.tv_lg_weekly_amount, "— / —")
             rv.setTextViewText(R.id.tv_lg_weekly_reset, "")
         }
+        val burnSuffix = s.burnLine?.let { " · $it" } ?: ""
         val st = when {
             s.refreshing -> "刷新中…"
             s.notice != null -> s.notice
@@ -621,7 +672,7 @@ object WidgetRenderer {
             R.id.tv_lg_meta,
             withIndicator(
                 context, appWidgetId, s.inst,
-                "● $st · ${QuotaFormat.clock(s.fetchedAt)}",
+                "● $st$burnSuffix · ${QuotaFormat.clock(s.fetchedAt)}",
                 includeName = false,
             ),
         )
@@ -633,17 +684,17 @@ object WidgetRenderer {
     // 位图工具（沿用旧实现）
     // ------------------------------------------------------------------
 
-    private fun ringBitmap(context: Context, percent: Int?, size: Int): Bitmap {
+    private fun ringBitmap(context: Context, percent: Int?, size: Int, threshold: Int): Bitmap {
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val stroke = size * 0.075f
         val pad = stroke / 2f + 1f
-        drawRing(canvas, RectF(pad, pad, size - pad, size - pad), stroke, percent, context)
+        drawRing(canvas, RectF(pad, pad, size - pad, size - pad), stroke, percent, context, threshold)
         return bmp
     }
 
     private fun drawRing(
-        canvas: Canvas, rect: RectF, stroke: Float, percent: Int?, context: Context,
+        canvas: Canvas, rect: RectF, stroke: Float, percent: Int?, context: Context, threshold: Int,
     ) {
         val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -657,7 +708,7 @@ object WidgetRenderer {
                 style = Paint.Style.STROKE
                 strokeWidth = stroke
                 strokeCap = Paint.Cap.ROUND
-                color = statusColor(context, p)
+                color = statusColor(context, p, threshold)
             }
             canvas.drawArc(rect, -90f, 360f * p / 100f, false, prog)
         }
@@ -665,16 +716,16 @@ object WidgetRenderer {
 
     /** 大板左侧的简约圆环：环形进度 + 圆心数字。 */
     private fun ringBitmapLabeled(
-        context: Context, percent: Int?, sizePx: Int, text: String,
+        context: Context, percent: Int?, sizePx: Int, text: String, threshold: Int,
     ): Bitmap {
-        val bmp = ringBitmap(context, percent, sizePx)
+        val bmp = ringBitmap(context, percent, sizePx, threshold)
         val canvas = Canvas(bmp)
         val pal = WidgetStyle.palette(context)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
             textSize = sizePx * 0.26f
             isFakeBoldText = true
-            color = if (percent == null) pal.muted else statusColor(context, percent.coerceIn(0, 100))
+            color = if (percent == null) pal.muted else statusColor(context, percent.coerceIn(0, 100), threshold)
         }
         val baseline = sizePx / 2f - (paint.descent() + paint.ascent()) / 2f
         canvas.drawText(text, sizePx / 2f, baseline, paint)
