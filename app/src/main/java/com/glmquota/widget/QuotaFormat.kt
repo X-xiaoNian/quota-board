@@ -14,6 +14,19 @@ object QuotaFormat {
     /** 金额（元，Double → ¥x.xx），v12 指标模型直接存真实金额。 */
     fun moneyYuan(v: Double): String = String.format(Locale.US, "¥%,.2f", v)
 
+    /** 币种符号：unit 为 ISO 代码；未知/空 → ¥（人民币为主的默认显示）。 */
+    fun currencySymbol(unit: String?): String = when (unit?.uppercase(Locale.US)) {
+        "USD" -> "$"
+        "EUR" -> "€"
+        "GBP" -> "£"
+        "JPY" -> "JP¥"
+        else -> "¥"
+    }
+
+    /** 带币种金额（unit → ¥/$ + 金额），余额型指标按 unit 映射。 */
+    fun moneyUnit(unit: String?, v: Double): String =
+        currencySymbol(unit) + String.format(Locale.US, "%,.2f", v)
+
     /** 紧凑金额：≥100 元省略小数，小组件小字号场景使用。 */
     fun moneyCompact(v: Double): String =
         if (v >= 100.0) String.format(Locale.US, "¥%,.0f", v) else moneyYuan(v)

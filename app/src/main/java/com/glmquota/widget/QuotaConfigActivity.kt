@@ -18,9 +18,11 @@ import android.widget.TextView
 import android.widget.Toast
 import com.glmquota.widget.adapter.MonitorAdapterRegistry
 import com.glmquota.widget.data.MetricType
+import com.glmquota.widget.data.MonitorMetric
 import com.glmquota.widget.data.MonitorRepository
 import com.glmquota.widget.data.MonitorStatusEntity
 import com.glmquota.widget.data.RefreshEngine
+import com.glmquota.widget.data.TrendMath
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -55,6 +57,20 @@ class QuotaConfigActivity : Activity() {
             startActivity(Intent(this, AddMonitorActivity::class.java))
         }
         findViewById<View>(R.id.btn_home_refresh).setOnClickListener { refreshAll() }
+        requestNotificationPermissionIfNeeded()
+    }
+
+    /** Android 13+ 通知权限：进首页时请求一次（预警通知依赖）。 */
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        runCatching {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7001)
+        }
     }
 
     override fun onResume() {
@@ -396,8 +412,11 @@ class QuotaConfigActivity : Activity() {
         val isGlm = inst.sourceId == QuotaSourceCatalog.GLM
         val metrics = snap?.metrics().orEmpty()
         val primary = metrics.firstOrNull { it.isPrimary } ?: metrics.firstOrNull()
-        val granted =
-            primary?.let { p -> metrics.firstOrNull { m -> m !== p && m.type == MetricType.AMOUNT } }
+        // 赠送行：优先取 granted_second（DeepSeek 三指标），兜底取任一非主 AMOUNT（GLM）
+        val granted = primary?.let { p ->
+            metrics.firstOrNull { m -> m !== p && m.id == "granted_second" }
+                ?: metrics.firstOrNull { m -> m !== p && m.type == MetricType.AMOUNT }
+        }
         val thr = inst.lowThreshold.toDouble()
 
         findViewById<View>(R.id.icon_balance_bg).background?.setTint(
@@ -457,7 +476,9 @@ class QuotaConfigActivity : Activity() {
         findViewById<View>(R.id.hero_balance).alpha = if (state == BalanceState.DISABLED) 0.7f else 1f
 
         val value = primary?.currentValue
-        findViewById<TextView>(R.id.tv_balance_symbol).text = if (value != null && value < 0) "−¥" else "¥"
+        val symbol = QuotaFormat.currencySymbol(primary?.unit)
+        findViewById<TextView>(R.id.tv_balance_symbol).text =
+            if (value != null && value < 0) "−$symbol" else symbol
         findViewById<TextView>(R.id.tv_balance_amount).text =
             if (value == null) "—" else String.format(Locale.US, "%,.2f", abs(value))
         findViewById<TextView>(R.id.tv_balance_note).text =
@@ -468,7 +489,7 @@ class QuotaConfigActivity : Activity() {
         findViewById<View>(R.id.balance_granted_row).visibility =
             if (granted != null) View.VISIBLE else View.GONE
         findViewById<TextView>(R.id.tv_granted_value).text =
-            granted?.let { QuotaFormat.moneyYuan(it.currentValue) } ?: ""
+            granted?.let { QuotaFormat.moneyUnit(it.unit, it.currentValue) } ?: ""
 
         // 预警线：底部信息行，明确表达距离
         findViewById<TextView>(R.id.tv_threshold_value).text = QuotaFormat.moneyYuan(thr)
@@ -493,6 +514,47 @@ class QuotaConfigActivity : Activity() {
                     text = QuotaFormat.moneyYuan(primary.currentValue - thr)
                     setTextColor(getColor(R.color.hb_green_deep))
                 }
+            }
+        }
+
+        renderBalanceTrend(row, primary, thr)
+    }
+
+    /** 趋势 + 燃尽：曲线表达“花钱的速度”，文案表达“还能用多久”。 */
+    private fun renderBalanceTrend(row: MonitorRepository.HomeRow, primary: MonitorMetric?, thr: Double) {
+        val spark = findViewById<SparklineView>(R.id.spark_balance)
+        val burnRow = findViewById<View>(R.id.burn_row)
+        if (primary == null) {
+            spark.visibility = View.GONE
+            burnRow.visibility = View.GONE
+            return
+        }
+        val since = System.currentTimeMillis() - TrendMath.DAY_MS * 7
+        val samples = MonitorRepository.trendOf(this, row.instance.id, since)
+            .mapNotNull { e -> e.value?.let { TrendMath.Sample(e.time, it) } }
+        val burn = TrendMath.burn(samples, System.currentTimeMillis())
+        val points = burn.spark.map { it.value }
+
+        spark.visibility = if (points.size >= 2) View.VISIBLE else View.GONE
+        if (points.size >= 2) {
+            spark.setData(points)
+            spark.setTint(getColor(if (primary.currentValue < thr) R.color.hb_warn else R.color.hb_green_deep))
+        }
+
+        val left = burn.daysLeft(primary.currentValue, thr)
+        burnRow.visibility = if (left == null) View.GONE else View.VISIBLE
+        if (left != null) {
+            findViewById<TextView>(R.id.tv_burn_today).text = getString(
+                R.string.home_burn_today,
+                burn.todaySpend?.let { QuotaFormat.moneyUnit(primary.unit, it) } ?: "—",
+            )
+            findViewById<TextView>(R.id.tv_burn_avg).text = getString(
+                R.string.home_burn_avg,
+                burn.avgDailySpend?.let { QuotaFormat.moneyUnit(primary.unit, it) } ?: "—",
+            )
+            findViewById<TextView>(R.id.tv_burn_left).apply {
+                text = getString(R.string.home_burn_left, TrendMath.daysLabel(left))
+                setTextColor(getColor(if (left <= 7.0) R.color.hb_warn else R.color.hb_muted))
             }
         }
     }
@@ -523,11 +585,38 @@ class QuotaConfigActivity : Activity() {
             "ok" -> getString(R.string.home_alert_ok_body)
             "warn" -> getString(
                 R.string.home_alert_warn_body,
-                QuotaFormat.moneyYuan(row.instance.lowThreshold.toDouble()),
+                QuotaFormat.moneyUnit(primary?.unit, row.instance.lowThreshold.toDouble()),
             )
             "error" -> getString(R.string.home_alert_error_body)
             else ->
                 status?.lastError?.takeIf { it.isNotBlank() } ?: getString(R.string.home_state_fail)
+        }
+        if (state == "ok") {
+            strip.visibility = View.GONE
+            return
+        }
+        // warn/error：正文追加燃尽预估；fail：右侧给重试入口
+        if (state == "warn" || state == "error") {
+            val since = System.currentTimeMillis() - TrendMath.DAY_MS * 7
+            val samples = MonitorRepository.trendOf(this, row.instance.id, since)
+                .mapNotNull { e -> e.value?.let { TrendMath.Sample(e.time, it) } }
+            val left = TrendMath.burn(samples, System.currentTimeMillis())
+                .daysLeft(primary?.currentValue ?: 0.0, row.instance.lowThreshold.toDouble())
+            if (left != null) {
+                findViewById<TextView>(R.id.tv_alert_body).append(
+                    getString(R.string.home_alert_burn_suffix, TrendMath.daysLabel(left)),
+                )
+            }
+        }
+        findViewById<TextView>(R.id.tv_alert_cta).apply {
+            if (state == "fail") {
+                visibility = View.VISIBLE
+                text = getString(R.string.home_alert_cta_retry)
+                setOnClickListener { refreshOne(row.instance.id) }
+            } else {
+                visibility = View.GONE
+                setOnClickListener(null)
+            }
         }
         findViewById<TextView>(R.id.tv_alert_tag).text = when (state) {
             "ok" -> getString(R.string.home_alert_tag_ok)

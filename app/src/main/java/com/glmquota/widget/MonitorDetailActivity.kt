@@ -20,6 +20,7 @@ import com.glmquota.widget.data.MonitorMetric
 import com.glmquota.widget.data.MonitorRepository
 import com.glmquota.widget.data.MonitorStatusEntity
 import com.glmquota.widget.data.RefreshEngine
+import com.glmquota.widget.data.TrendMath
 
 /** 监控详情（v12）：指标总览、手动刷新、重命名/低量阈值/启停/删除、近 24 小时趋势与刷新历史。 */
 class MonitorDetailActivity : Activity() {
@@ -82,7 +83,11 @@ class MonitorDetailActivity : Activity() {
         findViewById<TextView>(R.id.tv_detail_time).text =
             snap?.fetchedAt?.let { "数据更新于 " + QuotaFormat.dateTime(it) }.orEmpty()
         findViewById<TextView>(R.id.tv_detail_threshold).text =
-            "低量阈值：${inst.lowThreshold}%（低于此值标记为黄色）"
+            if (primary?.type == MetricType.AMOUNT) {
+                "余额预警线：${QuotaFormat.moneyYuan(inst.lowThreshold.toDouble())}（低于此值黄色提醒）"
+            } else {
+                "低量阈值：${inst.lowThreshold}%（低于此值黄色提醒）"
+            }
 
         bindHero(inst, snap, status, primary, pct ?: 0)
 
@@ -121,19 +126,36 @@ class MonitorDetailActivity : Activity() {
 
         if (isAmount) {
             findViewById<TextView>(R.id.detail_money_value).text =
-                QuotaFormat.moneyYuan(primary.currentValue)
+                QuotaFormat.moneyUnit(primary.unit, primary.currentValue)
             findViewById<TextView>(R.id.detail_money_sub).text =
                 snap?.metrics().orEmpty().joinToString(" · ") {
-                    "${it.label} ${QuotaFormat.moneyYuan(it.currentValue)}"
+                    "${it.label} ${QuotaFormat.moneyUnit(it.unit, it.currentValue)}"
                 }
             val bar = findViewById<SlimBarView>(R.id.detail_bar_balance)
-            bar.setFraction(((primary.remainingPercent?.toDouble() ?: 0.0) / 100.0).toFloat())
-            when {
-                status?.phase == MonitorStatusEntity.PHASE_FAIL -> bar.setColor(R.color.ui_error)
-                pct < inst.lowThreshold -> bar.setColor(R.color.ui_warning)
-                else -> bar.setColor(R.color.ui_teal)
+            // 余额类进度条口径（v16）：以近 30 天最大余额为满刻度；无历史时隐藏条，只留预警线文案
+            val maxBal = MonitorRepository
+                .trendOf(this, monitorId ?: "", System.currentTimeMillis() - 30L * 24 * 3600_000L)
+                .mapNotNull { it.value }
+                .maxOrNull()
+            val frac = if (maxBal != null && maxBal > 0.0) {
+                (primary.currentValue / maxBal).coerceIn(0.0, 1.0)
+            } else {
+                null
             }
-            findViewById<TextView>(R.id.detail_balance_caption).text = "预警线 ¥${inst.lowThreshold}"
+            if (frac == null) {
+                bar.visibility = View.GONE
+            } else {
+                bar.visibility = View.VISIBLE
+                bar.setFraction(frac.toFloat())
+                when {
+                    status?.phase == MonitorStatusEntity.PHASE_FAIL -> bar.setColor(R.color.ui_error)
+                    primary.currentValue < inst.lowThreshold -> bar.setColor(R.color.ui_warning)
+                    else -> bar.setColor(R.color.ui_teal)
+                }
+            }
+            findViewById<TextView>(R.id.detail_balance_caption).text =
+                "预警线 ${QuotaFormat.moneyYuan(inst.lowThreshold.toDouble())}"
+            renderDetailTrend(primary, inst.lowThreshold.toDouble())
         } else {
             val gauge = findViewById<QuotaGaugeView>(R.id.detail_gauge)
             gauge.setPercent(pct)
@@ -179,7 +201,11 @@ class MonitorDetailActivity : Activity() {
 
     private fun metricLine(m: MonitorMetric): TextView {
         val value = when (m.type) {
-            MetricType.AMOUNT -> QuotaFormat.moneyYuan(m.currentValue)
+            MetricType.AMOUNT -> {
+                val cur = m.unit.uppercase()
+                val money = QuotaFormat.moneyYuan(m.currentValue)
+                if (cur == "CNY" || cur.isEmpty()) money else "$money（$cur）"
+            }
             else -> (m.remainingPercent?.toInt()?.toString() ?: "—") + "%"
         }
         val rest = when (m.type) {
@@ -205,6 +231,38 @@ class MonitorDetailActivity : Activity() {
             "近 24 小时 ${trend.size} 条记录" +
                 (avg?.let { "，均值 ${it.toInt()}%" } ?: "") +
                 (pcts.minOrNull()?.let { "，最低 $it%" } ?: "")
+    }
+
+    /** 余额详情：7 天曲线 + 燃尽预估（与主页口径一致）。 */
+    private fun renderDetailTrend(primary: MonitorMetric, thr: Double) {
+        val spark = findViewById<SparklineView>(R.id.spark_detail)
+        val row = findViewById<View>(R.id.detail_burn_row)
+        val since = System.currentTimeMillis() - TrendMath.DAY_MS * 7
+        val samples = MonitorRepository.trendOf(this, monitorId ?: "", since)
+            .mapNotNull { e -> e.value?.let { TrendMath.Sample(e.time, it) } }
+        val burn = TrendMath.burn(samples, System.currentTimeMillis())
+        val points = burn.spark.map { it.value }
+        spark.visibility = if (points.size >= 2) View.VISIBLE else View.GONE
+        if (points.size >= 2) {
+            spark.setData(points)
+            spark.setTint(getColor(if (primary.currentValue < thr) R.color.ui_warning else R.color.ui_teal))
+        }
+        val left = burn.daysLeft(primary.currentValue, thr)
+        row.visibility = if (left == null) View.GONE else View.VISIBLE
+        if (left != null) {
+            findViewById<TextView>(R.id.tv_detail_burn_today).text = getString(
+                R.string.home_burn_today,
+                burn.todaySpend?.let { QuotaFormat.moneyUnit(primary.unit, it) } ?: "—",
+            )
+            findViewById<TextView>(R.id.tv_detail_burn_avg).text = getString(
+                R.string.home_burn_avg,
+                burn.avgDailySpend?.let { QuotaFormat.moneyUnit(primary.unit, it) } ?: "—",
+            )
+            findViewById<TextView>(R.id.tv_detail_burn_left).apply {
+                text = getString(R.string.home_burn_left, TrendMath.daysLabel(left))
+                setTextColor(getColor(if (left <= 7.0) R.color.ui_warning else R.color.ui_muted))
+            }
+        }
     }
 
     private fun renderHistory(id: String) {

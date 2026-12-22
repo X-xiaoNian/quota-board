@@ -9,15 +9,16 @@ import java.net.URL
 import java.net.UnknownHostException
 
 /**
- * DeepSeek 开放平台 Adapter（v12）。
+ * DeepSeek 开放平台 Adapter（v16）。
  *
- * v10 的「余额参考线 → 虚拟百分比」口径按任务书要求取消：余额就是真实金额，
- * 不再生成任何伪装的配额百分比（remainingPercent 恒为 null）。
+ * 口径：余额就是真实金额，不生成任何伪装的配额百分比（remainingPercent 恒为 null）；
  * 低量预警由实例的 lowThreshold 解释为「元」在渲染层判断。
  *
- * 指标：
- *  - balance_main   ：账户总余额（已充值 + 赠送），AMOUNT，元。
- *  - granted_second ：赠送余额 —— 它是总余额的组成部分，单独展示但不与总余额相加。
+ * 指标（顺序 = 首页/详情展示顺序）：
+ *  - balance_main   ：账户总余额（已充值 + 赠送），AMOUNT，主指标；
+ *  - topped_third   ：充值余额 —— 接口明确给出的到账部分，单独展示；
+ *  - granted_second ：赠送余额 —— 总余额的组成部分，单独展示但不与总余额相加。
+ * 币种：优先 CNY，无 CNY 回退第一项；unit = 币种代码（¥ 符号仅在 CNY 时由 UI 映射）。
  */
 class DeepSeekAdapter : MonitorAdapter {
 
@@ -25,7 +26,7 @@ class DeepSeekAdapter : MonitorAdapter {
 
     override fun displayName(): String = "DeepSeek 开放平台"
 
-    override fun summary(): String = "API 余额（真实金额） · 赠送余额"
+    override fun summary(): String = "API 余额（真实金额） · 充值/赠送拆分"
 
     override fun defaultHost(): String = "api.deepseek.com"
 
@@ -56,7 +57,7 @@ class DeepSeekAdapter : MonitorAdapter {
                     AdapterResult.Failure("RATE", "请求过于频繁，请稍后再试（HTTP 429）")
                 code !in 200..299 ->
                     AdapterResult.Failure("HTTP", "服务返回 HTTP $code")
-                else -> parseBody(body)
+                else -> parseBalance(body)
             }
         } catch (e: UnknownHostException) {
             AdapterResult.Failure("NETWORK", "网络不可用（无法连接服务器）")
@@ -69,7 +70,8 @@ class DeepSeekAdapter : MonitorAdapter {
         }
     }
 
-    private fun parseBody(body: String): AdapterResult {
+    /** 纯解析（internal：单测直测）；网络无关。 */
+    internal fun parseBalance(body: String): AdapterResult {
         val root: JSONObject = try {
             JSONObject(body)
         } catch (e: Exception) {
@@ -93,29 +95,35 @@ class DeepSeekAdapter : MonitorAdapter {
         }
         info ?: return AdapterResult.Failure("PARSE", "balance_infos 为空")
 
-        val totalYuan = toYuan(info.optString("total_balance", "0"))
-        val grantedYuan = toYuan(info.optString("granted_balance", "0"))
-        val metrics = listOf(
+        val currency = info.optString("currency", "CNY").uppercase()
+        val total = toYuan(info.optString("total_balance", "0"))
+        val granted = toYuan(info.optString("granted_balance", "0"))
+        val toppedRaw = info.optString("topped_up_balance", "").trim()
+        val topped = toppedRaw.toDoubleOrNull()
+
+        val metrics = ArrayList<MonitorMetric>(3)
+        metrics.add(
             MonitorMetric(
-                id = "balance_main",
-                label = "账户余额",
-                type = MetricType.AMOUNT,
-                currentValue = totalYuan,
-                totalValue = 0.0,
-                unit = "¥",
-                resetAt = 0L,
-                remainingPercent = null,
-            ),
+                id = "balance_main", label = "账户余额", type = MetricType.AMOUNT,
+                currentValue = total, totalValue = 0.0, unit = currency,
+                resetAt = 0L, remainingPercent = null,
+            )
+        )
+        if (topped != null) {
+            metrics.add(
+                MonitorMetric(
+                    id = "topped_third", label = "充值余额", type = MetricType.AMOUNT,
+                    currentValue = topped, totalValue = 0.0, unit = currency,
+                    resetAt = 0L, remainingPercent = null,
+                )
+            )
+        }
+        metrics.add(
             MonitorMetric(
-                id = "granted_second",
-                label = "赠送余额（含于总额）",
-                type = MetricType.AMOUNT,
-                currentValue = grantedYuan,
-                totalValue = 0.0,
-                unit = "¥",
-                resetAt = 0L,
-                remainingPercent = null,
-            ),
+                id = "granted_second", label = "赠送余额（含于总额）", type = MetricType.AMOUNT,
+                currentValue = granted, totalValue = 0.0, unit = currency,
+                resetAt = 0L, remainingPercent = null,
+            )
         )
         val level = if (root.optBoolean("is_available", true)) "DeepSeek" else "DeepSeek·已停用"
         return AdapterResult.Success(level, metrics)

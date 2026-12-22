@@ -190,6 +190,11 @@
     <string name="home_alert_fail_title">刷新失败</string>
     <string name="home_alert_fail_body">%1$s</string>
     <string name="home_alert_tag_fail">异常</string>
+    <string name="home_alert_burn_suffix">\n按当前消耗速度，约 %1$s后触及预警线。</string>
+    <string name="home_alert_cta_retry">重试 ›</string>
+    <string name="home_burn_today">今日消耗 %1$s</string>
+    <string name="home_burn_avg">日均 %1$s</string>
+    <string name="home_burn_left">%1$s后触线</string>
     <string name="home_sub_quota">额度型 · 5 小时窗口</string>
     <string name="home_sub_balance">余额型 · API 计费</string>
     <string name="home_cap_quota">剩余额度</string>
