@@ -22,8 +22,8 @@ android {
         applicationId = "com.glmquota.widget"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.15"
+        versionCode = 18
+        versionName = "1.16"
     }
 
     signingConfigs {
@@ -67,4 +67,8 @@ dependencies {
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
+
+    // 单元测试：JUnit4 + 真实 org.json（android.jar 里的 stub 会直接抛异常）
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

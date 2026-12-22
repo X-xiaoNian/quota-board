@@ -5,7 +5,7 @@ vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理
 | | |
 |---|---|
 | 包名 | `com.glmquota.widget` |
-| 当前版本 | 1.15（versionCode 17） |
+| 当前版本 | 1.16（versionCode 18） |
 | 技术栈 | Kotlin · Room · WorkManager · KSP，minSdk 26 / targetSdk 35 |
 | 构建 | JDK 17（需 jlink）· Gradle 8.10.2 · AGP 8.x |
 | 版本历史 | [CHANGELOG.md](CHANGELOG.md) · 设计规范 [docs/DESIGN.md](docs/DESIGN.md) |
@@ -18,9 +18,11 @@ vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理
 ## 功能特性
 
 - **多来源多实例**：同一来源可添加多个监控实例（不同 Key / Host），实例间数据、状态、历史、趋势完全隔离；首页按来源筛选，总览大卡 + 轻量实例列表。
+- **趋势与燃尽**：余额型实例首页 / 详情页有 7 天余额趋势折线；燃尽预估给出今日消耗、近 7 日日均与"还能用多久"（充值日不计入日均，噪声级差分忽略）。
+- **预警通知**：余额跨越预警线 / 转负、燃尽剩余 ≤3 天、刷新失败时系统通知提醒；跨级才发、平级不打扰；23:00–08:00 免打扰静默，同类通知冷却（余额 24h / 失败 2h）。
 - **六种桌面小组件**：2×1 详细、1×1 圆环、2×2、4×1 横条、4×2、4×3，均可 resize、带预览图；绑定时可选择单个实例或总览聚合（≤8 个实例等分卡片）。
 - **刷新引擎**：前台 15 分钟轮询 + WorkManager 周期兜底；固定线程池并发上限 2；实例级 60 秒手动冷却；单实例失败不影响其他实例、保留上次成功快照；失败退避指数 30s 起。
-- **安全**：API Key 用 AndroidKeyStore 主密钥 AES-256-GCM 加密后存 Room，明文仅驻内存；权限仅自声明 `INTERNET`（WorkManager 合并 4 个非敏感系统权限）。
+- **安全**：API Key 用 AndroidKeyStore 主密钥 AES-256-GCM 加密后存 Room，明文仅驻内存；权限仅自声明 `INTERNET` 与 `POST_NOTIFICATIONS`（预警通知用，Android 13+ 进首页时请求一次）。
 - **外观**：主题三选一（跟随系统 / 浅色 / 深色）、背景不透明度三档（通透 80 / 标准 94 / 不透明）；「跟随系统」档同时参考壁纸明暗，系统 / 壁纸变化即时全量重绘。
 - **动效**：数字滚动与进度条联动（ValueAnimator 650ms）、刷新状态四态反馈（刷新中 / ✓ 已更新 / ⚠ 更新失败）、卡片入场动画、低余量预警（阈值可配，默认 20）。
 
@@ -39,7 +41,7 @@ vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理
 ┌─ UI ──────────────────────────────────────────────────────┐
 │ QuotaConfigActivity   首页：统计头 + 来源筛选 + 实例列表   │
 │ AddMonitorActivity    添加监控：平台选择 + Key 验证         │
-│ MonitorDetailActivity 详情：指标 / 24h 折线 / 历史 / 编辑   │
+│ MonitorDetailActivity 详情：指标 / 趋势 / 历史 / 编辑      │
 │ WidgetConfigActivity  小组件绑定：单实例或总览聚合          │
 │ SettingsActivity      设置：外观 / 立即刷新全部             │
 ├─ 刷新 ────────────────────────────────────────────────────┤
@@ -52,6 +54,7 @@ vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理
 ├─ 数据 ────────────────────────────────────────────────────┤
 │ Room：MonitorInstance/Status/Snapshot/History/Trend        │
 │ MonitorDao · MonitorRepository · KeyCrypto（AES-256-GCM）  │
+│ TrendMath（燃尽）· AlertNotifier + NotifierPolicy（预警）   │
 ├─ 平台旧链路（单实例兼容，QuotaApi/GLM 仍复用）─────────────┤
 │ QuotaApi · QuotaModels（Parser）· QuotaStore · QuotaFormat │
 ├─ 小组件 ───────────────────────────────────────────────────┤
@@ -87,8 +90,11 @@ quota-board\
       │  ├─ data\
       │  │  ├─ MonitorModels.kt     # Room 实体
       │  │  ├─ MonitorDao.kt / MonitorDatabase.kt / MonitorRepository.kt
-      │  │  ├─ RefreshEngine.kt     # 多实例刷新引擎
-      │  │  └─ KeyCrypto.kt         # Key AES-256-GCM 加密
+       │  │  ├─ RefreshEngine.kt     # 多实例刷新引擎
+       │  │  ├─ TrendMath.kt         # 燃尽数学（日均 / 剩余天数）
+       │  │  ├─ AlertNotifier.kt     # 预警通知（阈值 / 燃尽 / 失败）
+       │  │  ├─ NotifierPolicy.kt    # 通知节流与免打扰
+       │  │  └─ KeyCrypto.kt         # Key AES-256-GCM 加密
       │  ├─ adapter\
       │  │  ├─ MonitorAdapter.kt / MonitorAdapterRegistry.kt
       │  │  ├─ GlmAdapter.kt / DeepSeekAdapter.kt
@@ -110,7 +116,7 @@ quota-board\
 
 本机环境（`build.ps1` 已固化）：
 
-- JDK 17（需 jlink）：`.tmp-jdk\jdk-17.0.21.1+2`（缺失时回退 `D:\IntelliJ IDEA 2025.1.1.1\jbr`）
+- JDK 17（需 jlink）：直接钉死 `.tmp-jdk\jdk-17.0.21.1+2`（不探测不回退——回退 JBR 会因缺 jlink 静默炸 JdkImageTransform）
 - Android SDK：`D:\rea\tools\android-sdk`（platforms/android-35、build-tools/35.0.0）
 - Gradle 8.10.2：`D:\rea\tools\gradle-8.10.2\bin\gradle.bat`
 - Gradle / Android 可写缓存收进仓库内 `.gradle-home`、`.android-user`（已 gitignore）

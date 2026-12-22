@@ -56,6 +56,13 @@
 - 实例列表（`monitor_card_item` / `item_home_other`）：额度型为圆环主卡（大百分比 + 剩余额度 + 重置倒计时），余额型为金额卡；点击卡片进入 `MonitorDetailActivity`。
 - 刷新记录 / 刷新状态反馈内嵌于列表与状态区。
 
+### 3.1 趋势与燃尽（1.16+）
+
+- **余额趋势线**：`SparklineView`（自绘 Polyline，无第三方库），7 天余额快照折线，随主题着色；首页余额卡 `spark_home`（22dp 高）与详情页 `spark_detail`（34dp 高）共用组件。样本 < 2 个时整块隐藏。
+- **燃尽预估行**：`今日消耗 ¥X · 日均 ¥Y · 还能用 N 天`（`burn_row_home` / `detail_burn_row`），数学由 `TrendMath` 提供：充值日不计日均、噪声级差分（±1% 总量）忽略、样本 < 2 天不显示预估；剩余 ≤ 7 天用 `ui_warning` 橙。
+- **告警条**：`alert_bar` 三态——ok 时不渲染（不占版面）；warn / error 正文附带燃尽预估；refresh_fail 提供整条可点的「重试」。
+- **币种符号**：金额一律经 `QuotaFormat.moneyUnit` 输出，符号跟随实例币种（¥ / $ / € / £ / JP¥），禁止硬编码 `¥`。
+
 ## 4. 小组件（6 种）
 
 | 规格 | provider | layout | 内容 |
