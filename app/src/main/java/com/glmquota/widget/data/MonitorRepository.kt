@@ -384,8 +384,8 @@ object MonitorRepository {
     fun trendOf(context: Context, monitorId: String, since: Long): List<MonitorTrendEntity> =
         MonitorDatabase.dao(context).trendOf(monitorId, since)
 
-    /** 写入侧趋势裁剪：保留 24h。 */
+    /** 写入侧趋势裁剪：保留 30 天（§3.4：余额型燃尽需要 ≥7 天样本）。 */
     fun trimTrend(context: Context) {
-        MonitorDatabase.dao(context).trimTrend(System.currentTimeMillis() - 24L * 60L * 60L * 1000L)
+        MonitorDatabase.dao(context).trimTrend(System.currentTimeMillis() - 30L * 24L * 60L * 60L * 1000L)
     }
 }
