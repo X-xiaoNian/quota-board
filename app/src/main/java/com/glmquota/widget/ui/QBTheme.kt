@@ -40,6 +40,9 @@ data class QBColors(
     val fail: Color,
     val failSoft: Color,
     val runSoft: Color,
+    // 首页 Hero 角部装饰色块（额度 = 绿调 / 余额 = 蓝调）
+    val deco: Color,
+    val decoAlt: Color,
 )
 
 private val LightQB = QBColors(
@@ -66,6 +69,8 @@ private val LightQB = QBColors(
     fail = Color(0xFFA08580),
     failSoft = Color(0xFFF2EAE8),
     runSoft = Color(0xFFE4EFD8),
+    deco = Color(0xFFF0F7E8),
+    decoAlt = Color(0xFFE9EFF8),
 )
 
 private val DarkQB = QBColors(
@@ -92,6 +97,8 @@ private val DarkQB = QBColors(
     fail = Color(0xFFC4A9A3),
     failSoft = Color(0xFF2E2624),
     runSoft = Color(0xFF232B16),
+    deco = Color(0xFF212A18),
+    decoAlt = Color(0xFF1E2734),
 )
 
 val LocalQBColors = staticCompositionLocalOf { LightQB }

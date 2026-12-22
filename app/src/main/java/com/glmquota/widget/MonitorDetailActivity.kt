@@ -1,390 +1,658 @@
 package com.glmquota.widget
 
 import android.app.Activity
-import android.app.AlertDialog
-import android.graphics.Color
-import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.view.Gravity
-import android.view.View
-import android.view.WindowInsets
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.TextView
-import android.widget.Toast
-import com.glmquota.widget.adapter.MonitorAdapterRegistry
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.glmquota.widget.data.MetricType
-import com.glmquota.widget.data.MonitorMetric
 import com.glmquota.widget.data.MonitorRepository
 import com.glmquota.widget.data.MonitorStatusEntity
 import com.glmquota.widget.data.RefreshEngine
 import com.glmquota.widget.data.TrendMath
+import com.glmquota.widget.ui.LocalQBColors
+import com.glmquota.widget.ui.QB
+import com.glmquota.widget.ui.QBMotion
+import com.glmquota.widget.ui.QBState
+import com.glmquota.widget.ui.QBTheme
+import com.glmquota.widget.ui.components.QBBrandBadge
+import com.glmquota.widget.ui.components.QBDangerButton
+import com.glmquota.widget.ui.components.QBGauge
+import com.glmquota.widget.ui.components.QBMetricRow
+import com.glmquota.widget.ui.components.QBPrimaryButton
+import com.glmquota.widget.ui.components.QBSectionCard
+import com.glmquota.widget.ui.components.QBSlimBar
+import com.glmquota.widget.ui.components.QBSparkline
+import com.glmquota.widget.ui.rememberReducedMotion
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
-/** 监控详情（v12）：指标总览、手动刷新、重命名/低量阈值/启停/删除、近 24 小时趋势与刷新历史。 */
-class MonitorDetailActivity : Activity() {
-
-    private var monitorId: String? = null
-    private val main = Handler(Looper.getMainLooper())
+/**
+ * 监控详情（v1.20 · 全量 Compose）：
+ *  - 实例头（品牌标 + 名称 + 状态点）+ 主指标 Hero（金额条 / 百分比圆环）+ 指标明细
+ *    + 24h 趋势 + 刷新历史；
+ *  - 动作：刷新 / 重命名 / 启停 / 删除 / 预警线，全部 Compose 内联对话框，不再使用 Toast；
+ *  - 返回上一页带页面切换动画。
+ */
+class MonitorDetailActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_monitor_detail)
-        applyInsets()
-        monitorId = intent?.getStringExtra(EXTRA_MONITOR_ID)
-        if (monitorId.isNullOrBlank()) {
-            finish()
-            return
-        }
-        findViewById<View>(R.id.btn_detail_back).setOnClickListener { finish() }
-        findViewById<View>(R.id.btn_detail_refresh).setOnClickListener { refreshOne() }
-        findViewById<View>(R.id.btn_detail_edit).setOnClickListener { editName() }
-        findViewById<View>(R.id.btn_detail_toggle).setOnClickListener { toggleEnabled() }
-        findViewById<View>(R.id.btn_detail_delete).setOnClickListener { confirmDelete() }
-        findViewById<View>(R.id.tv_detail_threshold).setOnClickListener { editThreshold() }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        render()
-    }
-
-    private fun render() {
-        val id = monitorId ?: return
-        val inst = MonitorRepository.monitor(this, id) ?: run { finish(); return }
-        val snap = MonitorRepository.snapshot(this, id)
-        val status = MonitorRepository.status(this, id)
-        val adapter = MonitorAdapterRegistry.require(inst.sourceId)
-
-        findViewById<TextView>(R.id.tv_detail_title).text = inst.name
-        findViewById<TextView>(R.id.tv_detail_name).text = inst.name
-        findViewById<TextView>(R.id.tv_detail_platform).text = adapter.displayName()
-
-        val dot = findViewById<View>(R.id.detail_dot)
-        val primary = snap?.primary()
-        val pct = primary?.remainingPercent?.toInt()
-        dot.background?.setTint(
-            when {
-                status?.phase == MonitorStatusEntity.PHASE_FAIL -> getColor(R.color.ui_error)
-                snap == null -> getColor(R.color.ui_muted)
-                pct != null && pct < inst.lowThreshold -> getColor(R.color.ui_warning)
-                else -> getColor(R.color.ui_success)
-            },
-        )
-
-        findViewById<TextView>(R.id.tv_detail_status).text = when (status?.phase) {
-            MonitorStatusEntity.PHASE_RUNNING -> "刷新中…"
-            MonitorStatusEntity.PHASE_FAIL -> "异常：" + status.lastError.ifBlank { "刷新失败" }
-            MonitorStatusEntity.PHASE_OK ->
-                "正常 · 上次刷新 " + QuotaFormat.clock(status.lastAttemptAt)
-            else -> "等待首次刷新"
-        }
-        findViewById<TextView>(R.id.tv_detail_time).text =
-            snap?.fetchedAt?.let { "数据更新于 " + QuotaFormat.dateTime(it) }.orEmpty()
-        findViewById<TextView>(R.id.tv_detail_threshold).text =
-            if (primary?.type == MetricType.AMOUNT) {
-                "余额预警线：${QuotaFormat.moneyYuan(inst.lowThreshold.toDouble())}（低于此值黄色提醒）"
-            } else {
-                "低量阈值：${inst.lowThreshold}%（低于此值黄色提醒）"
-            }
-
-        bindHero(inst, snap, status, primary, pct ?: 0)
-
-        val metricsBox = findViewById<LinearLayout>(R.id.detail_metrics)
-        metricsBox.removeAllViews()
-        val metrics = snap?.metrics().orEmpty()
-        if (metrics.isEmpty()) {
-            metricsBox.addView(
-                line("尚未获取到数据，点击下方「立即刷新」。", R.color.ui_muted),
-            )
-        } else {
-            for (m in metrics) metricsBox.addView(metricLine(m))
-        }
-
-        renderTrend(id)
-        renderHistory(id)
-
-        findViewById<TextView>(R.id.btn_detail_toggle).text =
-            if (inst.enabled) "停用监控" else "启用监控"
-    }
-
-    /** 顶部可视化：余量类 = 大圆环 + 双窗口条；余额类 = 大金额 + 预警线。 */
-    private fun bindHero(
-        inst: com.glmquota.widget.data.MonitorInstanceEntity,
-        snap: com.glmquota.widget.data.MonitorSnapshotEntity?,
-        status: MonitorStatusEntity?,
-        primary: MonitorMetric?,
-        pct: Int,
-    ) {
-        val isAmount = primary?.type == MetricType.AMOUNT
-        findViewById<View>(R.id.detail_hero_percent).visibility =
-            if (primary == null || isAmount) View.GONE else View.VISIBLE
-        findViewById<View>(R.id.detail_hero_balance).visibility =
-            if (primary != null && isAmount) View.VISIBLE else View.GONE
-        if (primary == null) return
-
-        if (isAmount) {
-            findViewById<TextView>(R.id.detail_money_value).text =
-                QuotaFormat.moneyUnit(primary.unit, primary.currentValue)
-            findViewById<TextView>(R.id.detail_money_sub).text =
-                snap?.metrics().orEmpty().joinToString(" · ") {
-                    "${it.label} ${QuotaFormat.moneyUnit(it.unit, it.currentValue)}"
-                }
-            val bar = findViewById<SlimBarView>(R.id.detail_bar_balance)
-            // 余额类进度条口径（v16）：以近 30 天最大余额为满刻度；无历史时隐藏条，只留预警线文案
-            val maxBal = MonitorRepository
-                .trendOf(this, monitorId ?: "", System.currentTimeMillis() - 30L * 24 * 3600_000L)
-                .mapNotNull { it.value }
-                .maxOrNull()
-            val frac = if (maxBal != null && maxBal > 0.0) {
-                (primary.currentValue / maxBal).coerceIn(0.0, 1.0)
-            } else {
-                null
-            }
-            if (frac == null) {
-                bar.visibility = View.GONE
-            } else {
-                bar.visibility = View.VISIBLE
-                bar.setFraction(frac.toFloat())
-                when {
-                    status?.phase == MonitorStatusEntity.PHASE_FAIL -> bar.setColor(R.color.ui_error)
-                    primary.currentValue < inst.lowThreshold -> bar.setColor(R.color.ui_warning)
-                    else -> bar.setColor(R.color.ui_teal)
-                }
-            }
-            findViewById<TextView>(R.id.detail_balance_caption).text =
-                "预警线 ${QuotaFormat.moneyYuan(inst.lowThreshold.toDouble())}"
-            renderDetailTrend(primary, inst.lowThreshold.toDouble())
-        } else {
-            val gauge = findViewById<QuotaGaugeView>(R.id.detail_gauge)
-            gauge.setPercent(pct)
-            gauge.setLabel(primary.label.ifBlank { "剩余" })
-            when {
-                status?.phase == MonitorStatusEntity.PHASE_FAIL ->
-                    gauge.setColors(R.color.ui_error, R.color.ui_track, R.color.ui_ink, R.color.ui_muted)
-                pct < inst.lowThreshold ->
-                    gauge.setColors(R.color.ui_warning, R.color.ui_track, R.color.ui_ink, R.color.ui_muted)
-                else -> gauge.resetBrand()
-            }
-            findViewById<TextView>(R.id.detail_label_primary).text =
-                primary.label.ifBlank { "主" }
-            bindDetailBar(R.id.detail_bar_primary, R.id.detail_pct_primary, primary, inst, status)
-            val second = snap?.second()
-            findViewById<View>(R.id.detail_row_second).visibility =
-                if (second == null) View.GONE else View.VISIBLE
-            if (second != null) {
-                findViewById<TextView>(R.id.detail_label_secondary).text =
-                    second.label.ifBlank { "次" }
-                bindDetailBar(R.id.detail_bar_secondary, R.id.detail_pct_secondary, second, inst, status)
-            }
-        }
-    }
-
-    private fun bindDetailBar(
-        barId: Int,
-        pctId: Int,
-        metric: MonitorMetric,
-        inst: com.glmquota.widget.data.MonitorInstanceEntity,
-        status: MonitorStatusEntity?,
-    ) {
-        val bar = findViewById<SlimBarView>(barId)
-        val p = metric.remainingPercent
-        bar.setFraction(((p?.toDouble() ?: 0.0) / 100.0).toFloat())
-        when {
-            status?.phase == MonitorStatusEntity.PHASE_FAIL -> bar.setColor(R.color.ui_error)
-            p != null && p.toInt() < inst.lowThreshold -> bar.setColor(R.color.ui_warning)
-            else -> bar.resetBrand()
-        }
-        findViewById<TextView>(pctId).text = if (p != null) "${p.toInt()}%" else "—"
-    }
-
-    private fun metricLine(m: MonitorMetric): TextView {
-        val value = when (m.type) {
-            MetricType.AMOUNT -> {
-                val cur = m.unit.uppercase()
-                val money = QuotaFormat.moneyYuan(m.currentValue)
-                if (cur == "CNY" || cur.isEmpty()) money else "$money（$cur）"
-            }
-            else -> (m.remainingPercent?.toInt()?.toString() ?: "—") + "%"
-        }
-        val rest = when (m.type) {
-            MetricType.AMOUNT -> ""
-            else ->
-                " · 剩余 " + QuotaFormat.number(m.currentValue.toLong()) +
-                    " / " + QuotaFormat.number(m.totalValue.toLong())
-        }
-        val reset = if (m.resetAt > 0L) " · " + QuotaFormat.resetText(m.resetAt) else ""
-        return line("${m.label}：$value$rest$reset", R.color.ui_ink)
-    }
-
-    private fun renderTrend(id: String) {
-        val tv = findViewById<TextView>(R.id.tv_detail_trend)
-        val trend = MonitorRepository.trendOf(this, id, System.currentTimeMillis() - 24 * 3600_000L)
-        if (trend.isEmpty()) {
-            tv.text = ""
-            return
-        }
-        val pcts = trend.mapNotNull { it.pct }
-        val avg = if (pcts.isEmpty()) null else pcts.sum() / pcts.size
-        tv.text =
-            "近 24 小时 ${trend.size} 条记录" +
-                (avg?.let { "，均值 ${it.toInt()}%" } ?: "") +
-                (pcts.minOrNull()?.let { "，最低 $it%" } ?: "")
-    }
-
-    /** 余额详情：7 天曲线 + 燃尽预估（与主页口径一致）。 */
-    private fun renderDetailTrend(primary: MonitorMetric, thr: Double) {
-        val spark = findViewById<SparklineView>(R.id.spark_detail)
-        val row = findViewById<View>(R.id.detail_burn_row)
-        val since = System.currentTimeMillis() - TrendMath.DAY_MS * 7
-        val samples = MonitorRepository.trendOf(this, monitorId ?: "", since)
-            .mapNotNull { e -> e.value?.let { TrendMath.Sample(e.time, it) } }
-        val burn = TrendMath.burn(samples, System.currentTimeMillis())
-        val points = burn.spark.map { it.value }
-        spark.visibility = if (points.size >= 2) View.VISIBLE else View.GONE
-        if (points.size >= 2) {
-            spark.setData(points)
-            spark.setTint(getColor(if (primary.currentValue < thr) R.color.ui_warning else R.color.ui_teal))
-        }
-        val left = burn.daysLeft(primary.currentValue, thr)
-        row.visibility = if (left == null) View.GONE else View.VISIBLE
-        if (left != null) {
-            findViewById<TextView>(R.id.tv_detail_burn_today).text = getString(
-                R.string.home_burn_today,
-                burn.todaySpend?.let { QuotaFormat.moneyUnit(primary.unit, it) } ?: "—",
-            )
-            findViewById<TextView>(R.id.tv_detail_burn_avg).text = getString(
-                R.string.home_burn_avg,
-                burn.avgDailySpend?.let { QuotaFormat.moneyUnit(primary.unit, it) } ?: "—",
-            )
-            findViewById<TextView>(R.id.tv_detail_burn_left).apply {
-                text = getString(R.string.home_burn_left, TrendMath.daysLabel(left))
-                setTextColor(getColor(if (left <= 7.0) R.color.ui_warning else R.color.ui_muted))
-            }
-        }
-    }
-
-    private fun renderHistory(id: String) {
-        val box = findViewById<LinearLayout>(R.id.detail_history_list)
-        box.removeAllViews()
-        val empty = findViewById<TextView>(R.id.tv_detail_history_empty)
-        val history = MonitorRepository.historyOf(this, id, 20)
-        if (history.isEmpty()) {
-            empty.visibility = View.VISIBLE
-            return
-        }
-        empty.visibility = View.GONE
-        for (h in history) {
-            val mark = if (h.ok) "✓" else "✗"
-            val color = if (h.ok) R.color.ui_success else R.color.ui_error
-            box.addView(line("${QuotaFormat.clock(h.time)}  ${h.source}  $mark ${h.message}", color))
-        }
-    }
-
-    private fun line(text: String, colorRes: Int): TextView {
-        val tv = TextView(this)
-        tv.text = text
-        tv.textSize = 13f
-        tv.setTextColor(getColor(colorRes))
-        tv.setPadding(0, dp(4), 0, dp(4))
-        return tv
-    }
-
-    private fun refreshOne() {
-        val id = monitorId ?: return
-        Thread {
-            val outcome = RefreshEngine.manualRefreshOne(this, id)
-            main.post {
-                Toast.makeText(applicationContext, outcome.message, Toast.LENGTH_SHORT).show()
-                render()
-            }
-        }.start()
-    }
-
-    private fun editName() {
-        val id = monitorId ?: return
-        val inst = MonitorRepository.monitor(this, id) ?: return
-        val input = EditText(this)
-        input.setText(inst.name)
-        input.setSelection(input.text?.length ?: 0)
-        AlertDialog.Builder(this)
-            .setTitle("重命名监控")
-            .setView(wrapInput(input))
-            .setPositiveButton("保存") { _, _ ->
-                val name = input.text?.toString()?.trim().orEmpty()
-                if (name.isNotBlank()) {
-                    MonitorRepository.setName(this, id, name)
-                    render()
-                }
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-
-    private fun editThreshold() {
-        val id = monitorId ?: return
-        val inst = MonitorRepository.monitor(this, id) ?: return
-        val input = EditText(this)
-        input.inputType = android.text.InputType.TYPE_CLASS_NUMBER
-        input.setText(inst.lowThreshold.toString())
-        input.setSelection(input.text?.length ?: 0)
-        AlertDialog.Builder(this)
-            .setTitle("低量阈值（%）")
-            .setView(wrapInput(input))
-            .setPositiveButton("保存") { _, _ ->
-                val v = input.text?.toString()?.trim()?.toIntOrNull()
-                if (v != null) {
-                    MonitorRepository.setLowThreshold(this, id, v)
-                    render()
-                }
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-
-    private fun wrapInput(input: EditText): View {
-        val box = android.widget.FrameLayout(this)
-        val pad = dp(20)
-        box.setPadding(pad, dp(8), pad, 0)
-        box.addView(input)
-        return box
-    }
-
-    private fun toggleEnabled() {
-        val id = monitorId ?: return
-        val inst = MonitorRepository.monitor(this, id) ?: return
-        MonitorRepository.setEnabled(this, id, !inst.enabled)
-        render()
-    }
-
-    private fun confirmDelete() {
-        val id = monitorId ?: return
-        AlertDialog.Builder(this)
-            .setTitle("删除监控")
-            .setMessage("将删除该实例及其快照、历史与桌面小组件绑定，确定删除？")
-            .setPositiveButton("删除") { _, _ ->
-                MonitorRepository.deleteMonitor(this, id)
-                finish()
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
-
-    private fun applyInsets() {
-        if (Build.VERSION.SDK_INT >= 35) {
-            val root = findViewById<View>(R.id.detail_root)
-            root.setOnApplyWindowInsetsListener { v, windowInsets ->
-                val bars = windowInsets.getInsets(WindowInsets.Type.systemBars())
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-                WindowInsets.CONSUMED
+        enableEdgeToEdge()
+        val monitorId = intent?.getStringExtra(EXTRA_MONITOR_ID)
+        setContent {
+            QBTheme {
+                DetailScreen(
+                    monitorId = monitorId,
+                    onClose = {
+                        finish()
+                        QBMotion.closeWithTransition(this)
+                    },
+                )
             }
         }
     }
 
     companion object {
         const val EXTRA_MONITOR_ID = "extra_monitor_id"
+    }
+}
+
+/** 页面单帧渲染所需数据（render() 一次取全，Compose 只做展示）。 */
+private data class DetailState(
+    val exists: Boolean,
+    val instance: com.glmquota.widget.data.MonitorInstanceEntity? = null,
+    val snapshot: com.glmquota.widget.data.MonitorSnapshotEntity? = null,
+    val status: com.glmquota.widget.data.MonitorStatusEntity? = null,
+    val burn: TrendMath.Burn? = null,
+    val maxBalance: Double? = null,
+    val trendStat: Triple<Int, Double, Double>? = null, // 24h：条数 / 均值 / 最低
+    val history: List<com.glmquota.widget.data.MonitorHistoryEntity> = emptyList(),
+)
+
+@Composable
+private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val qb = LocalQBColors.current
+    val reduced = rememberReducedMotion()
+
+    var state by remember { mutableStateOf(DetailState(exists = monitorId != null)) }
+    var refreshing by remember { mutableStateOf(false) }
+    var showRename by remember { mutableStateOf(false) }
+    var showThreshold by remember { mutableStateOf(false) }
+    var showDelete by remember { mutableStateOf(false) }
+
+    fun render() {
+        val id = monitorId ?: return
+        val inst = MonitorRepository.monitor(ctx, id) ?: run {
+            state = DetailState(exists = false)
+            return
+        }
+        val snap = MonitorRepository.snapshot(ctx, id)
+        val status = MonitorRepository.status(ctx, id)
+        val now = System.currentTimeMillis()
+        val primary = snap?.primary()
+        val burn = if (primary?.type == MetricType.AMOUNT) {
+            val samples = MonitorRepository.trendOf(ctx, id, now - TrendMath.DAY_MS * 7)
+                .map { TrendMath.Sample(it.time, it.value ?: 0.0) }
+            TrendMath.burn(samples, now)
+        } else null
+        val maxBalance = if (primary?.type == MetricType.AMOUNT) {
+            MonitorRepository.trendOf(ctx, id, now - TrendMath.DAY_MS * 30)
+                .mapNotNull { it.value }
+                .maxOrNull()
+        } else null
+        val daySamples = MonitorRepository.trendOf(ctx, id, now - TrendMath.DAY_MS)
+            .mapNotNull { it.pct }
+        val trendStat = if (daySamples.isNotEmpty()) {
+            Triple(daySamples.size, daySamples.average(), daySamples.min().toDouble())
+        } else null
+        state = DetailState(
+            exists = true,
+            instance = inst,
+            snapshot = snap,
+            status = status,
+            burn = burn,
+            maxBalance = maxBalance,
+            trendStat = trendStat,
+            history = MonitorRepository.historyOf(ctx, id, 20),
+        )
+    }
+
+    fun refresh() {
+        val id = monitorId ?: return
+        if (refreshing) return
+        refreshing = true
+        Thread {
+            RefreshEngine.manualRefreshOne(ctx, id)
+            (ctx as? Activity)?.runOnUiThread {
+                refreshing = false
+                render()
+            }
+        }.start()
+    }
+
+    LaunchedEffect(Unit) { render() }
+    if (!state.exists) {
+        LaunchedEffect(state.exists) { onClose() }
+        Box(Modifier.fillMaxSize().background(qb.bg))
+        return
+    }
+    val inst = state.instance ?: return
+    val snap = state.snapshot
+    val status = state.status
+    val phase = status?.phase ?: MonitorStatusEntity.PHASE_IDLE
+    val primary = snap?.primary()
+    val low = inst.lowThreshold
+
+    val dotColor = when {
+        phase == MonitorStatusEntity.PHASE_FAIL -> qb.err
+        snap == null -> qb.muted
+        primaryRemainingPct(primary)?.let { it < low } == true -> qb.warn
+        else -> qb.success
+    }
+    val statusLine = when (phase) {
+        MonitorStatusEntity.PHASE_RUNNING -> stringResource(R.string.home_state_running)
+        MonitorStatusEntity.PHASE_FAIL -> "异常：" + (status?.lastError?.ifBlank { null } ?: "刷新失败")
+        MonitorStatusEntity.PHASE_OK -> "正常 · 上次刷新 " + QuotaFormat.clock(status?.lastAttemptAt ?: 0L)
+        else -> stringResource(R.string.home_note_wait)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(qb.bg)
+            .systemBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = QB.Space.s5),
+    ) {
+        Spacer(Modifier.height(QB.Space.s3 + QB.Space.s2))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(QB.Radius.small))
+                    .background(qb.tile)
+                    .clickable { onClose() }
+                    .padding(horizontal = QB.Space.s3, vertical = QB.Space.s2),
+            ) { Text(stringResource(R.string.action_back), color = qb.muted, fontSize = QB.Type.body) }
+            Spacer(Modifier.width(QB.Space.s3))
+            Text(
+                stringResource(R.string.detail_title),
+                color = qb.ink,
+                fontSize = QB.Type.title,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        Spacer(Modifier.height(QB.Space.s4))
+
+        // ── 实例头 ────────────────────────────────────────────────
+        QBSectionCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                QBBrandBadge(inst.sourceId, size = 40.dp)
+                Spacer(Modifier.width(QB.Space.s3))
+                Column(Modifier.weight(1f)) {
+                    Text(inst.name, color = qb.ink, fontSize = QB.Type.section, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(2.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+                        Spacer(Modifier.width(QB.Space.s1))
+                        Text(statusLine, color = qb.muted, fontSize = QB.Type.caption)
+                    }
+                }
+                Text(
+                    if (snap == null || snap.fetchedAt <= 0) "" else "数据更新于 " + QuotaFormat.dateTime(snap.fetchedAt),
+                    color = qb.caption,
+                    fontSize = QB.Type.caption,
+                )
+            }
+            Spacer(Modifier.height(QB.Space.s3))
+            Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(QB.Space.s2)) {
+                ActionPill(stringResource(R.string.action_refresh_now), qb.btn, qb.btnInk, Modifier.weight(1f), enabled = !refreshing) { refresh() }
+                ActionPill(stringResource(R.string.action_edit), qb.tile, qb.ink, Modifier.weight(1f)) { showRename = true }
+                ActionPill(
+                    if (inst.enabled) "停用" else "启用",
+                    qb.tile,
+                    qb.ink,
+                    Modifier.weight(1f),
+                ) {
+                    MonitorRepository.setEnabled(ctx, inst.id, !inst.enabled)
+                    render()
+                }
+                ActionPill(stringResource(R.string.action_delete), qb.errSoft, qb.err, Modifier.weight(1f)) { showDelete = true }
+            }
+            Spacer(Modifier.height(QB.Space.s2))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(QB.Radius.input))
+                    .background(qb.tile)
+                    .clickable { showThreshold = true }
+                    .padding(horizontal = QB.Space.s3, vertical = QB.Space.s2),
+            ) {
+                Text(thresholdLine(primary?.type, low), color = qb.muted, fontSize = QB.Type.caption)
+                Spacer(Modifier.weight(1f))
+                Text("›", color = qb.caption, fontSize = 16.sp)
+            }
+        }
+        Spacer(Modifier.height(QB.Space.s4))
+
+        // ── 主指标 Hero ───────────────────────────────────────────
+        if (primary != null && primary.type == MetricType.AMOUNT) {
+            AmountHero(state = state, cur = primary.currentValue, low = low, reduced = reduced)
+        } else {
+            PercentHero(
+                primary = primary,
+                second = snap?.second(),
+                low = low,
+                label = primary?.label,
+                reduced = reduced,
+            )
+        }
+        Spacer(Modifier.height(QB.Space.s4))
+
+        // ── 指标明细 ──────────────────────────────────────────────
+        QBSectionCard(title = stringResource(R.string.detail_metrics_title)) {
+            val metrics = snap?.metrics() ?: emptyList()
+            if (metrics.isEmpty()) {
+                Text("尚未获取到数据，点击上方「立即刷新」。", color = qb.muted, fontSize = QB.Type.caption)
+            } else {
+                metrics.forEach { m ->
+                    val valueText = if (m.type == MetricType.AMOUNT) {
+                        val unit = m.unit.uppercase(Locale.US)
+                        if (unit == "CNY" || unit.isEmpty()) {
+                            QuotaFormat.moneyYuan(m.currentValue)
+                        } else {
+                            QuotaFormat.moneyUnit(m.unit, m.currentValue) + "（${m.currentValue}）"
+                        }
+                    } else {
+                        (m.remainingPercent?.roundToInt()?.toString() ?: "—") + "%" +
+                            " · 剩余 " + QuotaFormat.number(m.currentValue.toLong()) +
+                            " / " + QuotaFormat.number(m.totalValue.toLong())
+                    }
+                    QBMetricRow(
+                        label = m.label.ifBlank { m.id.removeSuffix("_main") },
+                        value = valueText,
+                        valueTone = metricTone(qb, m, low),
+                    )
+                    if (m.resetAt > 0) {
+                        Text(
+                            QuotaFormat.resetText(m.resetAt),
+                            color = qb.caption,
+                            fontSize = QB.Type.caption,
+                            modifier = Modifier.padding(start = QB.Space.s1),
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(QB.Space.s4))
+
+        // ── 24h 趋势 ──────────────────────────────────────────────
+        QBSectionCard(title = stringResource(R.string.detail_trend_title)) {
+            val stat = state.trendStat
+            if (stat == null) {
+                Text(stringResource(R.string.detail_trend_empty), color = qb.muted, fontSize = QB.Type.caption)
+            } else {
+                Text(
+                    stringResource(
+                        R.string.detail_trend_stat,
+                        stat.first.toString(),
+                        String.format(Locale.US, "%.1f", stat.second),
+                        String.format(Locale.US, "%.1f", stat.third),
+                    ),
+                    color = qb.muted,
+                    fontSize = QB.Type.caption,
+                )
+            }
+        }
+        Spacer(Modifier.height(QB.Space.s4))
+
+        // ── 刷新历史 ──────────────────────────────────────────────
+        QBSectionCard(title = stringResource(R.string.detail_history_title)) {
+            if (state.history.isEmpty()) {
+                Text(stringResource(R.string.detail_history_empty), color = qb.muted, fontSize = QB.Type.caption)
+            } else {
+                state.history.forEach { h ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = QB.Space.s1)) {
+                        Text(QuotaFormat.clock(h.time), color = qb.muted, fontSize = QB.Type.caption, modifier = Modifier.width(44.dp))
+                        Text(h.source, color = qb.caption, fontSize = QB.Type.caption, modifier = Modifier.width(52.dp))
+                        Text(
+                            if (h.ok) "✓" else "✗",
+                            color = if (h.ok) qb.success else qb.err,
+                            fontSize = QB.Type.caption,
+                            modifier = Modifier.width(20.dp),
+                        )
+                        Text(
+                            h.message.ifBlank { if (h.ok) "成功" else "失败" },
+                            color = qb.caption,
+                            fontSize = QB.Type.caption,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(36.dp))
+    }
+
+    // ── 对话框 ────────────────────────────────────────────────────
+    if (showRename) {
+        QBInputDialog(
+            title = stringResource(R.string.action_edit),
+            initial = inst.name,
+            onDismiss = { showRename = false },
+        ) { newName ->
+            MonitorRepository.setName(ctx, inst.id, newName.trim().ifBlank { inst.name })
+            showRename = false
+            render()
+        }
+    }
+    if (showThreshold) {
+        QBInputDialog(
+            title = thresholdLine(primary?.type, low),
+            initial = low.toString(),
+            numeric = true,
+            onDismiss = { showThreshold = false },
+        ) { v ->
+            v.trim().toIntOrNull()?.let { MonitorRepository.setLowThreshold(ctx, inst.id, it) }
+            showThreshold = false
+            render()
+        }
+    }
+    if (showDelete) {
+        QBConfirmDialog(
+            title = stringResource(R.string.action_delete),
+            body = stringResource(R.string.detail_delete_confirm, inst.name),
+            onDismiss = { showDelete = false },
+        ) {
+            MonitorRepository.deleteMonitor(ctx, inst.id)
+            showDelete = false
+            onClose()
+        }
+    }
+}
+
+private fun primaryRemainingPct(primary: com.glmquota.widget.data.MonitorMetric?): Double? =
+    primary?.takeIf { it.type != MetricType.AMOUNT }?.remainingPercent
+
+private fun thresholdLine(type: MetricType?, low: Int): String = when (type) {
+    MetricType.AMOUNT -> "余额预警线：" + QuotaFormat.moneyYuan(low.toDouble()) + "（低于此值黄色提醒）"
+    else -> "低量阈值：$low%（低于此值黄色提醒）"
+}
+
+private fun metricTone(qb: com.glmquota.widget.ui.QBColors, m: com.glmquota.widget.data.MonitorMetric, low: Int): Color? =
+    when {
+        m.type == MetricType.AMOUNT && m.currentValue < 0 -> qb.err
+        m.type == MetricType.AMOUNT && m.currentValue < low -> qb.warn
+        m.remainingPercent != null && m.remainingPercent < low -> qb.warn
+        else -> null
+    }
+
+// ── Hero：金额型 ────────────────────────────────────────────────────────────
+
+@Composable
+private fun AmountHero(state: DetailState, cur: Double, low: Int, reduced: Boolean) {
+    val qb = LocalQBColors.current
+    QBSectionCard(title = stringResource(R.string.home_cap_balance)) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            if (cur < 0) {
+                Text("−", color = qb.ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(2.dp))
+            }
+            Text(
+                QuotaFormat.moneyUnit("CNY", abs(cur)),
+                style = QB.Type.numeric(QB.Type.title),
+                color = qb.ink,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        Spacer(Modifier.height(QB.Space.s2))
+        val maxBal = state.maxBalance
+        if (maxBal != null && maxBal > 0) {
+            val frac = (cur / maxBal).coerceIn(0.0, 1.0)
+            QBSlimBar(
+                fraction = frac.toFloat(),
+                height = 8.dp,
+                fill = when {
+                    cur < 0 -> qb.err
+                    cur < low -> qb.warn
+                    else -> qb.btn
+                },
+                reduced = reduced,
+            )
+            Spacer(Modifier.height(QB.Space.s2))
+            Text(
+                "峰值 " + QuotaFormat.moneyYuan(maxBal) + " · 预警线 " + QuotaFormat.moneyYuan(low.toDouble()),
+                color = qb.caption,
+                fontSize = QB.Type.caption,
+            )
+        } else {
+            Text(
+                "预警线 " + QuotaFormat.moneyYuan(low.toDouble()),
+                color = qb.caption,
+                fontSize = QB.Type.caption,
+            )
+        }
+        val spark = state.burn?.spark?.map { it.value.toFloat() } ?: emptyList()
+        if (spark.size >= 2) {
+            Spacer(Modifier.height(QB.Space.s3))
+            QBSparkline(points = spark, stroke = if (cur < low) qb.warn else qb.btn, fill = true)
+            Spacer(Modifier.height(QB.Space.s2))
+            state.burn?.todaySpend?.let {
+                QBMetricRow(label = stringResource(R.string.home_burn_today, QuotaFormat.moneyYuan(it)), value = "")
+            }
+            state.burn?.avgDailySpend?.let {
+                QBMetricRow(label = stringResource(R.string.home_burn_avg, QuotaFormat.moneyYuan(it)), value = "")
+            }
+            state.burn?.daysLeft(cur, low.toDouble())?.let {
+                QBMetricRow(
+                    label = stringResource(R.string.home_burn_left, TrendMath.daysLabel(it)),
+                    value = "",
+                    valueTone = if (it <= 7.0) qb.warn else qb.success,
+                )
+            }
+        }
+    }
+}
+
+// ── Hero：百分比型 ──────────────────────────────────────────────────────────
+
+@Composable
+private fun PercentHero(
+    primary: com.glmquota.widget.data.MonitorMetric?,
+    second: com.glmquota.widget.data.MonitorMetric?,
+    low: Int,
+    label: String?,
+    reduced: Boolean,
+) {
+    val qb = LocalQBColors.current
+    QBSectionCard(title = stringResource(R.string.home_cap_quota)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            QBGauge(
+                percent = primaryRemainingPct(primary)?.toFloat(),
+                label = label?.ifBlank { null } ?: "剩余",
+                size = 84.dp,
+                stroke = 8.dp,
+                ring = if (primaryRemainingPct(primary)?.let { it < low } == true) qb.warn else null,
+                reduced = reduced,
+            )
+            Spacer(Modifier.width(QB.Space.s4))
+            Column(Modifier.weight(1f)) {
+                QBSlimBar(
+                    fraction = ((primaryRemainingPct(primary) ?: 0.0) / 100.0).toFloat(),
+                    height = 8.dp,
+                    fill = if (primaryRemainingPct(primary)?.let { it < low } == true) qb.warn else qb.btn,
+                    reduced = reduced,
+                )
+                Spacer(Modifier.height(QB.Space.s2))
+                Text(
+                    primary?.let {
+                        (it.remainingPercent?.roundToInt()?.toString() ?: "—") + "%" +
+                            " · 剩余 " + QuotaFormat.number(it.currentValue.toLong()) +
+                            " / " + QuotaFormat.number(it.totalValue.toLong())
+                    } ?: stringResource(R.string.home_note_wait),
+                    color = qb.muted,
+                    fontSize = QB.Type.caption,
+                )
+                second?.let {
+                    Spacer(Modifier.height(QB.Space.s2))
+                    QBSlimBar(
+                        fraction = ((it.remainingPercent ?: 0.0) / 100.0).toFloat(),
+                        height = 6.dp,
+                        fill = qb.stroke,
+                        reduced = reduced,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        it.label.ifBlank { it.id.removeSuffix("_main") } + " · " +
+                            (it.remainingPercent?.roundToInt()?.toString() ?: "—") + "%",
+                        color = qb.caption,
+                        fontSize = QB.Type.caption,
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ── 通用小件 ────────────────────────────────────────────────────────────────
+
+@Composable
+private fun ActionPill(text: String, bg: Color, fg: Color, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(QB.Radius.button))
+            .background(bg)
+            .clickable(enabled = enabled) { onClick() }
+            .padding(vertical = QB.Space.s2),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = if (enabled) fg else fg.copy(alpha = 0.45f), fontSize = QB.Type.caption, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun QBInputDialog(
+    title: String,
+    initial: String,
+    numeric: Boolean = false,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    val qb = LocalQBColors.current
+    var value by remember { mutableStateOf(initial) }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape(QB.Radius.card))
+                .background(qb.surface)
+                .padding(QB.Space.s4),
+        ) {
+            Text(title, color = qb.ink, fontSize = QB.Type.section, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(QB.Space.s3))
+            BasicTextField(
+                value = value,
+                onValueChange = { if (!numeric || it.isEmpty() || it.matches(Regex("-?\\d*"))) value = it },
+                singleLine = true,
+                textStyle = TextStyle(color = qb.ink, fontSize = QB.Type.body),
+                cursorBrush = SolidColor(qb.btn),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(QB.Radius.input))
+                    .background(qb.inputBg)
+                    .padding(horizontal = QB.Space.s3, vertical = QB.Space.s3),
+            )
+            Spacer(Modifier.height(QB.Space.s3))
+            Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(QB.Space.s2)) {
+                Box(Modifier.weight(1f)) {
+                    QBSecondaryButtonPill(stringResource(R.string.action_cancel)) { onDismiss() }
+                }
+                Box(Modifier.weight(1f)) {
+                    QBPrimaryButton(stringResource(R.string.action_verify_and_save)) { onConfirm(value) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QBSecondaryButtonPill(text: String, onClick: () -> Unit) {
+    val qb = LocalQBColors.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(QB.Radius.button))
+            .background(qb.tile)
+            .clickable { onClick() }
+            .padding(vertical = QB.Space.s3),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = qb.ink, fontSize = QB.Type.section, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun QBConfirmDialog(title: String, body: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    val qb = LocalQBColors.current
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape(QB.Radius.card))
+                .background(qb.surface)
+                .padding(QB.Space.s4),
+        ) {
+            Text(title, color = qb.ink, fontSize = QB.Type.section, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(QB.Space.s2))
+            Text(body, color = qb.muted, fontSize = QB.Type.caption, lineHeight = 17.sp)
+            Spacer(Modifier.height(QB.Space.s3))
+            Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(QB.Space.s2)) {
+                Box(Modifier.weight(1f)) {
+                    QBSecondaryButtonPill(stringResource(R.string.action_cancel)) { onDismiss() }
+                }
+                Box(Modifier.weight(1f)) {
+                    QBDangerButton(stringResource(R.string.action_confirm)) { onConfirm() }
+                }
+            }
+        }
     }
 }

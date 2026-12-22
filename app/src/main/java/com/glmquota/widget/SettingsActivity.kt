@@ -39,6 +39,7 @@ import com.glmquota.widget.data.RefreshEngine
 import com.glmquota.widget.ui.QB
 import com.glmquota.widget.ui.LocalQBColors
 import com.glmquota.widget.ui.QBTheme
+import com.glmquota.widget.ui.QBMotion
 import com.glmquota.widget.ui.components.QBPrimaryButton
 import com.glmquota.widget.ui.components.QBSectionCard
 import com.glmquota.widget.ui.components.QBSegmented
@@ -87,6 +88,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
     }
     var refreshing by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var smoothMotion by remember { mutableStateOf(!QBMotion.reduced(ctx)) }
 
     val versionName = remember {
         try {
@@ -175,6 +177,34 @@ private fun SettingsScreen(onBack: () -> Unit) {
             Text(stringResource(R.string.appearance_hint), color = qb.caption, fontSize = QB.Type.caption)
         }
         Spacer(Modifier.height(QB.Space.s4))
+
+        // ── 动效 ───────────────────────────────────────────────────
+        QBSectionCard(title = stringResource(R.string.settings_section_motion)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(QB.Radius.input))
+                    .clickable {
+                        val next = !smoothMotion
+                        smoothMotion = next
+                        QBMotion.setReduced(ctx, !next)
+                    }
+                    .padding(vertical = QB.Space.s1),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.settings_motion_label), color = qb.ink, fontSize = QB.Type.body)
+                    Spacer(Modifier.height(2.dp))
+                    Text(stringResource(R.string.settings_motion_hint), color = qb.caption, fontSize = QB.Type.caption)
+                }
+                Text(
+                    if (smoothMotion) stringResource(R.string.settings_motion_on)
+                    else stringResource(R.string.settings_motion_off),
+                    color = if (smoothMotion) qb.btn else qb.muted,
+                    fontSize = QB.Type.caption,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
 
         // ── 关于 ───────────────────────────────────────────────────
         QBSectionCard(title = stringResource(R.string.settings_section_about)) {

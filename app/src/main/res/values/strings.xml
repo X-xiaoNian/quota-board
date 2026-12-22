@@ -137,6 +137,16 @@
     <string name="settings_section_appearance">小组件外观</string>
     <string name="app_hero_text">Q</string>
     <string name="detail_title">监控详情</string>
+    <string name="detail_metrics_title">指标明细</string>
+    <string name="detail_trend_title">24h 趋势</string>
+    <string name="detail_trend_empty">暂无趋势数据</string>
+    <string name="detail_trend_stat">24h 共 %1$s 次 · 均值 %2$s%% · 最低 %3$s%%</string>
+    <string name="detail_delete_confirm">删除「%1$s」将同时清除其快照、趋势与刷新记录，且不可恢复。</string>
+    <string name="settings_section_motion">动效</string>
+    <string name="settings_motion_label">流畅动效</string>
+    <string name="settings_motion_hint">页面切换与进度动画；系统「移除动画」开启时自动减弱。</string>
+    <string name="settings_motion_on">已开启</string>
+    <string name="settings_motion_off">已关闭</string>
     <string name="source_glm">智谱 GLM</string>
     <string name="source_deepseek">DeepSeek</string>
     <!-- v17 首页重设计（暖灰画布 · 主监控 hero · 轻量列表） -->

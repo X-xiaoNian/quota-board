@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 打开新页：新页自右侧轻微滑入并淡入（共享 X 轴，240ms） -->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:interpolator="@android:anim/decelerate_interpolator">
+    <translate
+        android:fromXDelta="24%p"
+        android:toXDelta="0"
+        android:duration="240" />
+    <alpha
+        android:fromAlpha="0.4"
+        android:toAlpha="1.0"
+        android:duration="240" />
+</set>

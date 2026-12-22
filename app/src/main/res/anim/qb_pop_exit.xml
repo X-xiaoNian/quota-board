@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 关闭页：当前页向右滑出并淡出（共享 X 轴，200ms） -->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:interpolator="@android:anim/accelerate_interpolator">
+    <translate
+        android:fromXDelta="0"
+        android:toXDelta="24%p"
+        android:duration="200" />
+    <alpha
+        android:fromAlpha="1.0"
+        android:toAlpha="0.4"
+        android:duration="200" />
+</set>
