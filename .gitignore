@@ -29,5 +29,8 @@ keystore.properties
 # Temp smoke-test workspace
 .tmp-smoke/
 
+# Runtime scratch (kotlin-compiler locks, extracted native libs)
+.tmp/
+
 # Ad-hoc APK builds dropped in the repo root (versioned artifacts go to dist/)
 /quota-board-*.apk

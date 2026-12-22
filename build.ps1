@@ -1,21 +1,34 @@
-# quota-board 一键构建脚本（固化本机工具链环境变量）
-# 用法：.\build.ps1                    # 默认 assembleRelease
-#       .\build.ps1 assembleDebug
-#       .\build.ps1 lintDebug
+# quota-board one-shot build script (machine toolchain pinned). ASCII only:
+# PowerShell 5.1 may read this file in the ANSI/GBK code page, so any non-ASCII
+# byte in comments can corrupt parsing (seen as skipped env assignments).
+# Usage: .\build.ps1                # default assembleRelease
+#        .\build.ps1 assembleDebug
+#        .\build.ps1 lintDebug
 param(
     [string]$Task = "assembleRelease"
 )
 $ErrorActionPreference = 'Stop'
 
-# AGP 的 JdkImageTransform 需要 jlink；JBR 无 jlink，用本地下载的 JDK 17（.tmp-jdk，见 .gitignore）
+# AGP JdkImageTransform needs jlink; JBR has none. Pin JDK17 directly, never probe,
+# never fall back silently (a bad probe once selected JBR and broke the build).
 $env:JAVA_HOME = Join-Path $PSScriptRoot '.tmp-jdk\jdk-17.0.21.1+2'
-if (-not (Test-Path (Join-Path $env:JAVA_HOME 'bin\jlink.exe'))) { $env:JAVA_HOME = 'D:\IntelliJ IDEA 2025.1.1.1\jbr' }
+Write-Output ("[build] JAVA_HOME=" + $env:JAVA_HOME)
 $env:ANDROID_HOME = 'D:\rea\tools\android-sdk'
 $env:ANDROID_SDK_ROOT = 'D:\rea\tools\android-sdk'
-# Gradle / Android 可写缓存收进仓库内（已 gitignore），适配沙箱与换机
+# Keep Gradle / Android writable caches inside the repo (gitignored).
 $env:GRADLE_USER_HOME = Join-Path $PSScriptRoot '.gradle-home'
 $env:ANDROID_USER_HOME = Join-Path $PSScriptRoot '.android-user'
+# Redirect all temp writes (KSP/kotlin-compiler .alive markers) into the repo:
+# the sandbox denies writes to the user-profile temp dir.
+$repoTmp = Join-Path $PSScriptRoot '.tmp'
+New-Item -ItemType Directory -Force -Path $repoTmp | Out-Null
+$env:TMP = $repoTmp
+$env:TEMP = $repoTmp
+$env:TMPDIR = $repoTmp
 
 Set-Location $PSScriptRoot
-& 'D:\rea\tools\gradle-8.10.2\bin\gradle.bat' --no-daemon $Task
+# Double pin: also pass the build JVM explicitly (forward slashes) so the daemon
+# cannot resolve to the jlink-less JBR.
+$jdkArg = '-Dorg.gradle.java.home=' + ($env:JAVA_HOME -replace '\\', '/')
+& 'D:\rea\tools\gradle-8.10.2\bin\gradle.bat' --no-daemon $jdkArg $Task
 exit $LASTEXITCODE
