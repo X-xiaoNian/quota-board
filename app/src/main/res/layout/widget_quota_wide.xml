@@ -72,6 +72,15 @@
                 android:layout_weight="1"
                 android:max="100"
                 android:progressDrawable="@drawable/wide_progress" />
+
+            <ImageView
+                android:id="@+id/wide_spark"
+                android:layout_width="0dp"
+                android:layout_height="12dp"
+                android:layout_weight="1"
+                android:contentDescription="@null"
+                android:scaleType="fitCenter"
+                android:visibility="gone" />
         </LinearLayout>
 
         <LinearLayout

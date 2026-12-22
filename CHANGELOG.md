@@ -2,7 +2,8 @@
 
 记录 quota-board 的全部版本迭代。新条目追加在最上方；当前版本号见 `app/build.gradle.kts` 的 `versionCode` / `versionName`。发布新版本时同步更新本文件。
 
-- 1.25（2026-12-22）· versionCode 27 ← 当前
+- 1.26（2026-12-22）· versionCode 28 ← 当前
+- 1.25（2026-12-22）· versionCode 27
 - 1.24（2026-12-22）· versionCode 26
 - 1.23（2026-12-22）· versionCode 25
 - 1.22（2026-12-22）· versionCode 24
@@ -19,6 +20,15 @@
 - v1–v8 内部迭代（2026-12-19）
 
 ---
+
+## 1.26（2026-12-22）
+
+### 小组件余额型版式第二批（M5 · R7）
+
+- 2×1 余额型迷你趋势：第一行进度条位置改画近 7 天余额折线（accent 色，样本不足 2 点自动隐藏），百分比型保持进度条不变。
+- 2×2 单实例余额型专用卡：不再复用圆环仪表盘，改为大金额（26sp，阈值状态色）+ 7 天面积图 + 四格指标带（预警线 / 距预警 / 今日消耗 / 可用天数）；多实例仍走 1.25 的四格网格版式。
+- 重构：`sparkBitmap` 通用位图（折线 + 可选半透明填充 + `spanEnd` 控制右端），`trendAreaBitmap` / wide sparkline 共用；`balanceBurn` / `balanceOf` helper 收敛燃尽数据获取，`burnLineOf` 改调，消除三处重复取样。
+- 新增布局 `widget_balance_dash.xml`。
 
 ## 1.25（2026-12-22）
 

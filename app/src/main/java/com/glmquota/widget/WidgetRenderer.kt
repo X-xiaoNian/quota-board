@@ -217,16 +217,29 @@ object WidgetRenderer {
         threshold: Int,
         now: Long,
     ): String? {
-        val primary = MonitorRepository.snapshot(context, inst?.id ?: return null)
-            ?.metrics()?.firstOrNull() ?: return null
-        if (primary.type != MetricType.AMOUNT) return null
-        val samples = MonitorRepository.trendOf(context, inst.id, now - TrendMath.DAY_MS * 7)
-            .mapNotNull { e -> e.value?.let { TrendMath.Sample(e.time, it) } }
-        val burn = TrendMath.burn(samples, now)
-        val left = burn.daysLeft(primary.currentValue, threshold.toDouble())
+        val balance = balanceOf(context, inst) ?: return null
+        val burn = balanceBurn(context, inst, now) ?: return null
+        val left = burn.daysLeft(balance, threshold.toDouble())
         val today = burn.todaySpend?.let { "今日 −${QuotaFormat.moneyYuan(it)}" }
         return listOfNotNull(today, left?.let { TrendMath.daysLabel(it) })
             .joinToString(" · ").ifEmpty { null }
+    }
+
+    /** 余额型主指标当前值；非余额型 / 无快照 → null。 */
+    private fun balanceOf(context: Context, inst: MonitorInstanceEntity?): Double? {
+        val primary = MonitorRepository.snapshot(context, inst?.id ?: return null)
+            ?.metrics()?.firstOrNull() ?: return null
+        if (primary.type != MetricType.AMOUNT) return null
+        return primary.currentValue
+    }
+
+    /** 余额型 7 天燃尽数学（Burn 内含 spark 序列）；样本 < 2 或非余额型 → null。 */
+    private fun balanceBurn(context: Context, inst: MonitorInstanceEntity?, now: Long): TrendMath.Burn? {
+        if (balanceOf(context, inst) == null) return null
+        val samples = MonitorRepository.trendOf(context, inst!!.id, now - TrendMath.DAY_MS * 7)
+            .mapNotNull { e -> e.value?.let { TrendMath.Sample(e.time, it) } }
+        if (samples.size < 2) return null
+        return TrendMath.burn(samples, now)
     }
 
     // ------------------------------------------------------------------
@@ -371,10 +384,14 @@ object WidgetRenderer {
         refreshing: Boolean = false,
         notice: String? = null,
     ): RemoteViews {
-        // M5/R6：多实例（>1）切四格版式，每格一个实例，点击直达详情；单实例保持轮播卡
+        // M5/R6：多实例（>1）切四格版式，每格一个实例，点击直达详情
         val all = boundMonitors(context, appWidgetId)
         if (all.size > 1) return buildDashboardGrid(context, appWidgetId, all, refreshing, notice)
         val s = single(context, appWidgetId, refreshing, notice)
+        // M5/R7：单实例余额型切专用卡（大金额 + 面积图 + 四格指标带）
+        if (s.primary?.isBalance == true) {
+            return buildBalanceDash(context, appWidgetId, s)
+        }
         val pal = WidgetStyle.palette(context)
         val rv = RemoteViews(context.packageName, R.layout.widget_quota_dashboard)
         WidgetStyle.applyBackground(rv, context, R.id.dash_root)
@@ -487,9 +504,22 @@ object WidgetRenderer {
             R.id.tv_wide_weekly,
             s.burnLine ?: w?.let { "${it.short} ${it.compact}" } ?: ""
         )
-        // 余额型没有百分比语义：进度条隐藏（§5.1），腾出的位置由燃尽行占用
-        rv.setViewVisibility(R.id.wide_bar_hourly, if (p?.pct != null) View.VISIBLE else View.GONE)
+        // 余额型没有百分比语义：进度条隐藏（§5.1），第一行改画 7 天迷你 sparkline
+        val balancePrimary = p != null && p.isBalance
+        rv.setViewVisibility(
+            R.id.wide_bar_hourly,
+            if (!balancePrimary && p?.pct != null) View.VISIBLE else View.GONE
+        )
         rv.setViewVisibility(R.id.wide_bar_weekly, if (w?.pct != null) View.VISIBLE else View.GONE)
+        val wideSparkBmp =
+            if (balancePrimary) sparkBitmap(context, balanceBurn(context, s.inst, now)?.spark ?: emptyList(), 120, 12, withFill = false)
+            else null
+        if (wideSparkBmp != null) {
+            rv.setImageViewBitmap(R.id.wide_spark, wideSparkBmp)
+            rv.setViewVisibility(R.id.wide_spark, View.VISIBLE)
+        } else {
+            rv.setViewVisibility(R.id.wide_spark, View.GONE)
+        }
 
         val low = vmLow(context, p, s.threshold)
         var st = when {
@@ -763,6 +793,78 @@ object WidgetRenderer {
     }
 
     // ------------------------------------------------------------------
+    // M5/R7：2×2 单实例余额型专用卡
+    // ------------------------------------------------------------------
+
+    /** 大金额 + 7 天面积图 + 四格指标带（预警线 / 距预警 / 今日 / 可用）。 */
+    private fun buildBalanceDash(context: Context, appWidgetId: Int, s: Single): RemoteViews {
+        val pal = WidgetStyle.palette(context)
+        val rv = RemoteViews(context.packageName, R.layout.widget_balance_dash)
+        WidgetStyle.applyBackground(rv, context, R.id.bd_root)
+        rv.setTextColor(R.id.tv_bd_name, pal.text)
+        rv.setTextColor(R.id.tv_bd_period, pal.muted)
+        val now = System.currentTimeMillis()
+        val p = s.primary
+        val threshold = s.threshold
+
+        rv.setOnClickPendingIntent(R.id.bd_root, mainPendingIntent(context, appWidgetId, s.inst))
+        rv.setOnClickPendingIntent(R.id.tv_bd_period, refreshPendingIntent(context, appWidgetId))
+        applyNavPendingIntents(rv, context, appWidgetId)
+        rv.setTextViewText(R.id.tv_bd_name, s.inst?.name ?: s.platformName)
+
+        val burn = balanceBurn(context, s.inst, now)
+        if (p != null) {
+            rv.setTextViewText(R.id.tv_bd_amount, QuotaFormat.moneyCompact(p.amountValue))
+            rv.setTextColor(R.id.tv_bd_amount, vmColor(context, p, threshold))
+        } else {
+            rv.setTextViewText(R.id.tv_bd_amount, "—")
+            rv.setTextColor(R.id.tv_bd_amount, pal.muted)
+        }
+        val sparkBmp = burn?.let {
+            sparkBitmap(context, it.spark, 240, 34, withFill = true, spanEnd = now)
+        }
+        if (sparkBmp != null) {
+            rv.setImageViewBitmap(R.id.iv_bd_spark, sparkBmp)
+            rv.setViewVisibility(R.id.iv_bd_spark, View.VISIBLE)
+        } else {
+            rv.setViewVisibility(R.id.iv_bd_spark, View.GONE)
+        }
+
+        val balance = p?.amountValue
+        rv.setTextViewText(R.id.tv_bd_warn_v, QuotaFormat.moneyYuan(threshold.toDouble()))
+        rv.setTextViewText(
+            R.id.tv_bd_gap_v,
+            balance?.let { QuotaFormat.moneyYuan((it - threshold).coerceAtLeast(0.0)) } ?: "—"
+        )
+        rv.setTextViewText(
+            R.id.tv_bd_today_v,
+            burn?.todaySpend?.let { "−" + QuotaFormat.moneyYuan(it) } ?: "—"
+        )
+        rv.setTextViewText(
+            R.id.tv_bd_days_v,
+            if (balance != null && burn != null) {
+                burn.daysLeft(balance, threshold.toDouble())?.let { TrendMath.daysLabel(it) } ?: "—"
+            } else "—"
+        )
+
+        val low = vmLow(context, p, threshold)
+        val st = when {
+            s.refreshing -> "刷新中…"
+            s.notice != null -> s.notice
+            p != null && s.err.isNotEmpty() -> "缓存"
+            p != null -> "${QuotaFormat.clock(s.fetchedAt)} 更新"
+            s.inst == null -> "未配置"
+            else -> ""
+        }
+        rv.setTextViewText(
+            R.id.tv_bd_status,
+            withIndicator(context, appWidgetId, s.inst, if (low) "⚠ 低余量 · $st" else st, includeName = false)
+        )
+        rv.setTextColor(R.id.tv_bd_status, if (low) pal.warn else pal.foot)
+        return rv
+    }
+
+    // ------------------------------------------------------------------
     // 位图工具（沿用旧实现）
     // ------------------------------------------------------------------
 
@@ -814,22 +916,29 @@ object WidgetRenderer {
         return bmp
     }
 
-    /** M5/R6：余额型 7 天面积图（折线 + 底部半透明填充）；样本 < 2 返回 null。 */
-    private fun trendAreaBitmap(context: Context, inst: MonitorInstanceEntity?): Bitmap? {
-        if (inst == null) return null
-        val now = System.currentTimeMillis()
-        val samples = MonitorRepository.trendOf(context, inst.id, now - TrendMath.DAY_MS * 7)
-            .mapNotNull { e -> e.value?.let { TrendMath.Sample(e.time, it) } }
+    /**
+     * 通用 sparkline 位图：accent 折线 + 可选底部半透明填充。
+     * spanEnd 为 null 时曲线铺满全宽；样本 < 2 → null。
+     */
+    private fun sparkBitmap(
+        context: Context,
+        samples: List<TrendMath.Sample>,
+        wDp: Int,
+        hDp: Int,
+        withFill: Boolean,
+        fillAlpha: Int = 46,
+        spanEnd: Long? = null,
+    ): Bitmap? {
         if (samples.size < 2) return null
         val d = context.resources.displayMetrics.density
-        val w = (320 * d).toInt().coerceAtLeast(96)
-        val h = (44 * d).toInt().coerceAtLeast(32)
+        val w = (wDp * d).toInt().coerceAtLeast(96)
+        val h = (hDp * d).toInt().coerceAtLeast(24)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val pal = WidgetStyle.palette(context)
         val vMax = samples.maxOf { it.value }.coerceAtLeast(0.0) + 1e-9
         val t0 = samples.first().time
-        val span = (now - t0).coerceAtLeast(1L)
+        val span = ((spanEnd ?: samples.last().time) - t0).coerceAtLeast(1L)
         val pad = 2f
         val path = Path()
         samples.forEachIndexed { i, s ->
@@ -844,17 +953,26 @@ object WidgetRenderer {
             color = pal.accent
         }
         canvas.drawPath(path, linePaint)
-        val fill = Path(path)
-        fill.lineTo(w - pad, h.toFloat())
-        fill.lineTo(pad, h.toFloat())
-        fill.close()
-        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = pal.accent
-            alpha = 46
+        if (withFill) {
+            val fill = Path(path)
+            fill.lineTo(w - pad, h.toFloat())
+            fill.lineTo(pad, h.toFloat())
+            fill.close()
+            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = pal.accent
+                alpha = fillAlpha
+            }
+            canvas.drawPath(fill, fillPaint)
         }
-        canvas.drawPath(fill, fillPaint)
         return bmp
+    }
+
+    /** M5/R6：余额型 7 天面积图（折线 + 底部半透明填充）；样本 < 2 返回 null。 */
+    private fun trendAreaBitmap(context: Context, inst: MonitorInstanceEntity?): Bitmap? {
+        val now = System.currentTimeMillis()
+        val burn = balanceBurn(context, inst, now) ?: return null
+        return sparkBitmap(context, burn.spark, 320, 44, withFill = true, spanEnd = now)
     }
 
     private fun configPendingIntent(context: Context, appWidgetId: Int): PendingIntent {
