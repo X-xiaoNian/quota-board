@@ -119,8 +119,25 @@ object SourceRegistry {
         supportsCustomHost = false,
     )
 
+    val MOONSHOT = SourceSpec(
+        id = "moonshot",
+        displayName = "Moonshot (Kimi)",
+        brandMark = R.drawable.ic_source_moonshot,
+        brandColor = 0xFF141414,
+        brandSoftLight = 0xFFEDEDF0,
+        brandSoftDark = 0xFF26262B,
+        capabilities = setOf(Capability.BALANCE),
+        metricSummary = "可用余额（CNY） · 代金券",
+        keyHint = "粘贴 sk- 开头的 API Key",
+        keyPattern = Regex("^sk-[A-Za-z0-9]{20,}$"),
+        keyDocsUrl = "https://platform.moonshot.cn/console/api-keys",
+        keyDocsLabel = "platform.moonshot.cn → API Keys",
+        defaultHost = "api.moonshot.cn",
+        supportsCustomHost = false,
+    )
+
     /** 来源顺序 = 添加监控向导里的选择顺序。 */
-    val all: List<SourceSpec> = listOf(GLM, DEEPSEEK, OPENROUTER, SILICONFLOW)
+    val all: List<SourceSpec> = listOf(GLM, DEEPSEEK, OPENROUTER, SILICONFLOW, MOONSHOT)
 
     fun byId(id: String): SourceSpec? = all.firstOrNull { it.id == id }
 }

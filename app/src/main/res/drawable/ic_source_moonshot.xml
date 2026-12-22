@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Moonshot 品牌矢量标：新月（白色 evenOdd 剪出，落在近黑品牌圆底上） -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M12,3.6a8.4,8.4 0 1,0 0,16.8a8.4,8.4 0 1,0 0,-16.8Z M14,5.8a6.2,6.2 0 1,0 0,12.4a6.2,6.2 0 1,0 0,-12.4Z" />
+</vector>

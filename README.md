@@ -1,11 +1,11 @@
 # 余量看板（quota-board）
 
-vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理页。把智谱 GLM Coding Plan、DeepSeek 开放平台、OpenRouter、硅基流动的额度 / 余额余量放到桌面实时查看，支持多来源、多实例监控，已预留更多用量来源接入。
+vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理页。把智谱 GLM Coding Plan、DeepSeek 开放平台、OpenRouter、硅基流动、Moonshot (Kimi) 的额度 / 余额余量放到桌面实时查看，支持多来源、多实例监控，已预留更多用量来源接入。
 
 | | |
 |---|---|
 | 包名 | `com.glmquota.widget` |
-| 当前版本 | 1.22（versionCode 24） |
+| 当前版本 | 1.23（versionCode 25） |
 | 技术栈 | Kotlin · Room · WorkManager · KSP，minSdk 26 / targetSdk 35 |
 | 构建 | JDK 17（需 jlink）· Gradle 8.10.2 · AGP 8.x |
 | 版本历史 | [CHANGELOG.md](CHANGELOG.md) · 设计规范 [docs/DESIGN.md](docs/DESIGN.md) |
@@ -35,6 +35,7 @@ vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理
 | DeepSeek 开放平台 | `GET https://api.deepseek.com/user/balance`（Bearer） | 账户余额（unit 8）+ 赠送余额（unit 9），金额以「分」存储；无官方百分比，用可配置参考线（默认 ¥100）当总量换算余量 | `api.deepseek.com` |
 | OpenRouter | `GET https://openrouter.ai/api/v1/auth/key`（Bearer） | 单 Key 额度（USD）：`limit` 明确时显示剩余额度 + 真实百分比（优先 `limit_remaining`）；`limit` 为空只报已用量、不伪造百分比 | `openrouter.ai` |
 | 硅基流动 | `GET https://api.siliconflow.cn/v1/user/info`（Bearer） | 账户余额（`totalBalance` 优先、回退 `balance`）+ 赠送余额（CNY）；无官方百分比，用预警线换算余量 | `api.siliconflow.cn` |
+| Moonshot (Kimi) | `GET https://api.moonshot.cn/v1/users/me/balance`（Bearer） | 可用余额（`available_balance`，缺省回退 `total_balance`）+ 代金券（CNY）；余额字段字符串 / 数字双兼容 | `api.moonshot.cn` |
 
 解析器按社区响应样例做了容错（camelCase / snake_case 都认）；原始 JSON 解析失败会存入 `last_error`。接入新来源（1.22 起）：`adapter/SourceSpecs.kt` 的 `SourceRegistry` 追加一份 `SourceSpec` → 实现 `MonitorAdapter`（HTTP + 纯函数解析）→ 配 `ic_source_*` 品牌矢量标与解析 fixture 单测，UI 零改动。
 
@@ -174,5 +175,5 @@ pwsh -ExecutionPolicy Bypass -File .\build.ps1
 | M1 DS 一等公民 | 三步添加引导、余额主卡 v2、燃尽分析、小组件余额型一等公民 | 1.16–1.17 | ✅（余额型真值回归待真 Key） |
 | M3 预警与通知 | 阈值跨越 / 燃尽 / 停用通知，冷却与免打扰 | 1.16–1.18 | ✅ |
 | M2 设计系统 v2 + 动效 | token 合并、组件库、品牌标、动效规范、应用内页面迁 Compose | 1.19–1.20 | 🔶 1.19 地基完成（token / 品牌标 / 组件库 / 设置页 Compose），收口待做 |
-| M4 更多来源 | `SourceSpec` 数据化注册，OpenRouter / 硅基流动等 | 1.21 | 待做 |
+| M4 更多来源 | `SourceSpec` 数据化注册，OpenRouter / 硅基流动 / Moonshot 等 | 1.22–1.23 | 🔶 注册表与四来源落地，真 Key 端点验证待做 |
 | M5 打磨与发布 | 小组件 v2 全规格、导出导入、性能与 vivo 实测 | 2.0 | 待做 |

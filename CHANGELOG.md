@@ -2,7 +2,8 @@
 
 记录 quota-board 的全部版本迭代。新条目追加在最上方；当前版本号见 `app/build.gradle.kts` 的 `versionCode` / `versionName`。发布新版本时同步更新本文件。
 
-- 1.22（2026-12-22）· versionCode 24 ← 当前
+- 1.23（2026-12-22）· versionCode 25 ← 当前
+- 1.22（2026-12-22）· versionCode 24
 - 1.21（2026-12-22）· versionCode 23
 - 1.20（2026-12-22）· versionCode 22
 - 1.19（2026-12-22）· versionCode 21
@@ -16,6 +17,14 @@
 - v1–v8 内部迭代（2026-12-19）
 
 ---
+
+## 1.23（2026-12-22）
+
+### 新来源接入：Moonshot (Kimi)（M4 §4.4 ③ · R4）
+
+- 新增 `adapter/MoonshotAdapter.kt`：`GET /api.moonshot.cn/v1/users/me/balance`（Bearer），余额字段字符串 / 数字双兼容；`available_balance` → 主指标「可用余额」（CNY），`voucher_balance` → 次指标「代金券余额」（可缺省），`available` 缺省回退 `total_balance`；OpenAI 风格 `error` 对象 → AUTH，业务码非 0 按消息分 AUTH / API。
+- `SourceRegistry` 追加 Moonshot `SourceSpec`（近黑品牌色 `#141414`，深色底靠白色新月标反白）+ 品牌矢量标 `ic_source_moonshot`（新月 evenOdd）+ 解析 fixture 单测 6 例；`MonitorAdapterRegistry` 注册，添加向导 / 徽标 / 品牌色全走注册表零改动。
+- Z.ai（§4.4 ⑤）确认已随 GLM `SourceSpec.hostHint` 覆盖（1.22），无需独立来源；端点真 Key 验证仍为穿插挂账。
 
 ## 1.22（2026-12-22）
 

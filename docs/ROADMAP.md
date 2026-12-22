@@ -254,7 +254,7 @@ sealed class AdapterError {
 | 6 | Anthropic（Admin Key） | `GET /v1/organizations/usage_report/costs` | 工作区日成本 | Admin Key | 用量型 | 同上 |
 | — | 火山方舟 / 阿里百炼 | 无公开余额接口 | — | — | — | 观察，不排期 |
 
-> 进度：①② 已接入（1.22，R3）——OpenRouter 与硅基流动 Adapter + SourceSpec + 品牌矢量标落地；端点行为基于公开文档推断并以 fixture 单测锁回归，真 Key 全字段验证仍是穿插项。③⑤（Moonshot / Z.ai hostHint）下一批候选。
+> 进度：①②（1.22，R3）与 ③（1.23，R4）已接入——Adapter + SourceSpec + 品牌矢量标 + fixture 单测落地；端点行为基于公开文档推断并以 fixture 单测锁回归，真 Key 全字段验证仍是穿插项。⑤ 已随 GLM SourceSpec 的 hostHint 覆盖（1.22，无需独立来源）。下一批候选：⑤⑥ Admin-Key 用量型（需第三种指标版式）。
 
 用量型（USAGE）来源需要第三种版式：日成本柱状 / 月累计，复用 §3.4 的 `daily_rollup` 表结构（字段换为 `cost`）。
 
@@ -274,7 +274,7 @@ sealed class AdapterError {
 |---|---|---|
 | 颜色 | `ui_*`（冷调蓝紫）+ `hb_*`（暖灰 + 柔绿）两套并存 | 合并为 `QB.Color.*`：背景 / 表面 / 墨色 / 次要 / 分隔线；品牌主色取 v1.15 柔绿（`hb_green_*`），`ui_brand` 蓝仅保留给 GLM 品牌标 |
 | 状态色 | 散落在各 Activity / Renderer | 六态语义色 `state.ok / low / warn / debt / fail / running`，各含 fg / bg-soft / ring，深浅色各一，与品牌色解耦 |
-| 品牌色 | 无 | 每来源一色，仅用于徽标与选中描边：GLM `#4266F5`、DeepSeek `#4D6BFE`、OpenRouter `#6467F2`、硅基流动 `#1B6EF3`、Moonshot `#000000`（深色模式下反白） |
+| 品牌色 | 无 | 每来源一色，仅用于徽标与选中描边：GLM `#4266F5`、DeepSeek `#4D6BFE`、OpenRouter `#6E56CF`、硅基流动 `#1E6FFF`、Moonshot `#141414`（近黑，深色底靠白色月标反白）——以 DESIGN.md §2.3 为准 |
 | 字体 | Display 32 / 标题 22 / 区块 16 / 正文 14 / 说明 12 | 保留，新增 **Numeric**：大数字 44–52sp（手机）等宽数字；详情页金额 26sp → 与首页 hero 统一 |
 | 圆角 / 间距 | `radius_*`、`space_1..6` | 保留；组件内禁止裸 dp |
 | 动效 | DESIGN.md 动效表 | 迁入 `QB.Motion`（§6），含时长与曲线常量 |
