@@ -179,6 +179,15 @@
             android:textSize="16sp" />
     </LinearLayout>
 
+    <!-- M5/R6：余额型 7 天面积图；百分比型保持 GONE -->
+    <ImageView
+        android:id="@+id/iv_med_area"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:layout_marginTop="3dp"
+        android:scaleType="fitXY"
+        android:visibility="gone" />
+
     <LinearLayout
         android:id="@+id/line_med"
         android:layout_width="match_parent"

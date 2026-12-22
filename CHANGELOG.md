@@ -2,7 +2,8 @@
 
 记录 quota-board 的全部版本迭代。新条目追加在最上方；当前版本号见 `app/build.gradle.kts` 的 `versionCode` / `versionName`。发布新版本时同步更新本文件。
 
-- 1.24（2026-12-22）· versionCode 26 ← 当前
+- 1.25（2026-12-22）· versionCode 27 ← 当前
+- 1.24（2026-12-22）· versionCode 26
 - 1.23（2026-12-22）· versionCode 25
 - 1.22（2026-12-22）· versionCode 24
 - 1.21（2026-12-22）· versionCode 23
@@ -18,6 +19,16 @@
 - v1–v8 内部迭代（2026-12-19）
 
 ---
+
+## 1.25（2026-12-22）
+
+### 小组件余额型版式升级 + 点击直达详情（M5 第一批 · R6）
+
+- 1×1（Small）余额型大金额版式：隐藏圆环，余额金额放大至 24sp 居中展示（百分比型保持圆环不变）；低余量时金额转状态色。
+- 2×2（Dashboard）多实例四格版式：绑定 ≥ 2 个实例时不再轮播复用单实例卡，改为 2×2 网格——每格一个实例（名称 / 数值 / 状态行，数值按实例阈值六态着色），点击任意格直达该实例详情；不足 4 格时余格显示「空位 · 点击添加实例」；单实例保持原轮播卡。
+- 4×2（Medium）余额型 7 天面积图：余额实例自动在状态行上方绘制近 7 天余额曲线（折线 + 6% 半透明填充，accent 色），样本不足 2 点自动隐藏；百分比型保持隐藏。
+- 全部六种规格卡片主点击直达实例详情页（携带 `EXTRA_MONITOR_ID`，RequestCode 4000+id 与配置页区分）；无绑定实例时保持跳转配置页。刷新按钮 / 翻页区行为不变。
+- 新增布局 `widget_dashboard_grid.xml`（四格网格）与 `WidgetRenderer.buildDashboardGrid` / `trendAreaBitmap` / `detailPendingIntent` / `mainPendingIntent`。
 
 ## 1.24（2026-12-22）
 

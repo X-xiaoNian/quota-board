@@ -11,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.os.SystemClock
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import com.glmquota.widget.adapter.MonitorAdapterRegistry
@@ -247,7 +248,7 @@ object WidgetRenderer {
         rv.setTextColor(R.id.tv_weekly, pal.muted)
         rv.setTextColor(R.id.tv_error, pal.error)
 
-        rv.setOnClickPendingIntent(R.id.widget_root, configPendingIntent(context, appWidgetId))
+        rv.setOnClickPendingIntent(R.id.widget_root, mainPendingIntent(context, appWidgetId, s.inst))
         rv.setOnClickPendingIntent(R.id.btn_refresh, refreshPendingIntent(context, appWidgetId))
         applyNavPendingIntents(rv, context, appWidgetId)
 
@@ -327,13 +328,21 @@ object WidgetRenderer {
         WidgetStyle.applyBackground(rv, context, R.id.widget_small_root)
         rv.setTextColor(R.id.tv_small_percent, pal.text)
         rv.setTextColor(R.id.tv_small_label, pal.muted)
-        val pct = s.primary?.pct
-
-        val density = context.resources.displayMetrics.density
-        val px = (128 * density).toInt().coerceIn(128, 384)
-        rv.setImageViewBitmap(R.id.small_ring, ringBitmap(context, pct, px, s.threshold))
+        val p = s.primary
+        if (p == null || !p.isBalance) {
+            // 百分比型 / 无数据：圆环版式
+            val density = context.resources.displayMetrics.density
+            val px = (128 * density).toInt().coerceIn(128, 384)
+            rv.setImageViewBitmap(R.id.small_ring, ringBitmap(context, p?.pct, px, s.threshold))
+            rv.setTextViewText(R.id.tv_small_percent, p?.compact ?: "—%")
+            rv.setTextViewTextSize(R.id.tv_small_percent, TypedValue.COMPLEX_UNIT_SP, 20f)
+        } else {
+            // M5/R6：1×1 余额型大金额版式——隐藏圆环，金额放大，label 承载实例名
+            rv.setViewVisibility(R.id.small_ring, View.GONE)
+            rv.setTextViewText(R.id.tv_small_percent, QuotaFormat.moneyCompact(p.amountValue))
+            rv.setTextViewTextSize(R.id.tv_small_percent, TypedValue.COMPLEX_UNIT_SP, 24f)
+        }
         rv.setTextColor(R.id.tv_small_percent, vmColor(context, s.primary, s.threshold))
-        rv.setTextViewText(R.id.tv_small_percent, s.primary?.compact ?: "—%")
         var label = when {
             s.refreshing -> "刷新中…"
             s.notice != null -> s.notice
@@ -347,7 +356,7 @@ object WidgetRenderer {
             label += "\n${s.inst?.name ?: ""}\n${pageIndex(context, appWidgetId) + 1}/${pageCount(context, appWidgetId)}"
             rv.setTextViewText(R.id.tv_small_label, label)
         }
-        rv.setOnClickPendingIntent(R.id.widget_small_root, configPendingIntent(context, appWidgetId))
+        rv.setOnClickPendingIntent(R.id.widget_small_root, mainPendingIntent(context, appWidgetId, s.inst))
         applyNavPendingIntents(rv, context, appWidgetId)
         return rv
     }
@@ -362,6 +371,9 @@ object WidgetRenderer {
         refreshing: Boolean = false,
         notice: String? = null,
     ): RemoteViews {
+        // M5/R6：多实例（>1）切四格版式，每格一个实例，点击直达详情；单实例保持轮播卡
+        val all = boundMonitors(context, appWidgetId)
+        if (all.size > 1) return buildDashboardGrid(context, appWidgetId, all, refreshing, notice)
         val s = single(context, appWidgetId, refreshing, notice)
         val pal = WidgetStyle.palette(context)
         val rv = RemoteViews(context.packageName, R.layout.widget_quota_dashboard)
@@ -377,7 +389,7 @@ object WidgetRenderer {
         val density = context.resources.displayMetrics.density
         val ringPx = (86 * density).toInt().coerceIn(86, 520)
 
-        rv.setOnClickPendingIntent(R.id.dash_root, configPendingIntent(context, appWidgetId))
+        rv.setOnClickPendingIntent(R.id.dash_root, mainPendingIntent(context, appWidgetId, s.inst))
         rv.setOnClickPendingIntent(R.id.tv_dash_period, refreshPendingIntent(context, appWidgetId))
         applyNavPendingIntents(rv, context, appWidgetId)
         rv.setImageViewBitmap(R.id.dash_ring, ringBitmap(context, h?.pct, ringPx, s.threshold))
@@ -444,7 +456,7 @@ object WidgetRenderer {
         rv.setTextColor(R.id.tv_wide_status, pal.muted)
         val now = System.currentTimeMillis()
 
-        rv.setOnClickPendingIntent(R.id.wide_root, configPendingIntent(context, appWidgetId))
+        rv.setOnClickPendingIntent(R.id.wide_root, mainPendingIntent(context, appWidgetId, s.inst))
         rv.setOnClickPendingIntent(R.id.btn_wide_refresh, refreshPendingIntent(context, appWidgetId))
         applyNavPendingIntents(rv, context, appWidgetId)
 
@@ -527,7 +539,7 @@ object WidgetRenderer {
         rv.setInt(R.id.line_med, "setBackgroundColor", pal.line)
         val now = System.currentTimeMillis()
 
-        rv.setOnClickPendingIntent(R.id.med_root, configPendingIntent(context, appWidgetId))
+        rv.setOnClickPendingIntent(R.id.med_root, mainPendingIntent(context, appWidgetId, s.inst))
         rv.setOnClickPendingIntent(R.id.btn_med_refresh, refreshPendingIntent(context, appWidgetId))
         rv.setOnClickPendingIntent(R.id.btn_med_refresh2, refreshPendingIntent(context, appWidgetId))
         applyNavPendingIntents(rv, context, appWidgetId)
@@ -553,6 +565,14 @@ object WidgetRenderer {
             R.id.tv_med_weekly_inline,
             s.burnLine ?: w?.let { "${it.short} ${it.compact}" } ?: "次窗口 —"
         )
+        // M5/R6：余额型 7 天面积图；百分比型隐藏
+        val areaBmp = if (h?.isBalance == true) trendAreaBitmap(context, s.inst) else null
+        if (areaBmp != null) {
+            rv.setImageViewBitmap(R.id.iv_med_area, areaBmp)
+            rv.setViewVisibility(R.id.iv_med_area, View.VISIBLE)
+        } else {
+            rv.setViewVisibility(R.id.iv_med_area, View.GONE)
+        }
         rv.setTextViewText(
             R.id.tv_med_updated,
             withIndicator(
@@ -605,7 +625,7 @@ object WidgetRenderer {
         rv.setInt(R.id.line_lg, "setBackgroundColor", pal.line)
         val now = System.currentTimeMillis()
 
-        rv.setOnClickPendingIntent(R.id.lg_root, configPendingIntent(context, appWidgetId))
+        rv.setOnClickPendingIntent(R.id.lg_root, mainPendingIntent(context, appWidgetId, s.inst))
         rv.setOnClickPendingIntent(R.id.btn_lg_refresh, refreshPendingIntent(context, appWidgetId))
         applyNavPendingIntents(rv, context, appWidgetId)
         rv.setTextViewText(R.id.tv_lg_title, s.inst?.name ?: s.platformName)
@@ -684,6 +704,65 @@ object WidgetRenderer {
     }
 
     // ------------------------------------------------------------------
+    // M5/R6：2×2 四格多实例版式
+    // ------------------------------------------------------------------
+
+    /** 每格一个实例（名称 / 数值 / 状态行），点击直达该实例详情；不足 4 个时余格为「空位」。 */
+    private fun buildDashboardGrid(
+        context: Context,
+        appWidgetId: Int,
+        insts: List<MonitorInstanceEntity>,
+        refreshing: Boolean,
+        notice: String?,
+    ): RemoteViews {
+        val pal = WidgetStyle.palette(context)
+        val rv = RemoteViews(context.packageName, R.layout.widget_dashboard_grid)
+        WidgetStyle.applyBackground(rv, context, R.id.dg_root)
+        val cells = intArrayOf(R.id.dg_cell1, R.id.dg_cell2, R.id.dg_cell3, R.id.dg_cell4)
+        val names = intArrayOf(R.id.dg_name1, R.id.dg_name2, R.id.dg_name3, R.id.dg_name4)
+        val values = intArrayOf(R.id.dg_value1, R.id.dg_value2, R.id.dg_value3, R.id.dg_value4)
+        val statuses = intArrayOf(R.id.dg_status1, R.id.dg_status2, R.id.dg_status3, R.id.dg_status4)
+        val now = System.currentTimeMillis()
+        for (i in 0..3) {
+            val inst = insts.getOrNull(i)
+            if (inst == null) {
+                rv.setTextViewText(names[i], "空位")
+                rv.setTextViewText(values[i], "＋")
+                rv.setTextColor(values[i], pal.muted)
+                rv.setTextViewText(statuses[i], "点击添加实例")
+                rv.setTextColor(statuses[i], pal.muted)
+                rv.setOnClickPendingIntent(cells[i], configPendingIntent(context, appWidgetId))
+                continue
+            }
+            val threshold = inst.lowThreshold
+            val snap = MonitorRepository.snapshot(context, inst.id)
+            val status = MonitorRepository.status(context, inst.id)
+            val vm = metricVM(snap?.metrics()?.firstOrNull(), now)
+            rv.setTextViewText(names[i], inst.name.ifBlank { "实例" })
+            if (vm != null) {
+                rv.setTextViewText(values[i], vm.compact)
+                rv.setTextColor(values[i], vmColor(context, vm, threshold))
+            } else {
+                rv.setTextViewText(values[i], "—")
+                rv.setTextColor(values[i], pal.muted)
+            }
+            val low = vmLow(context, vm, threshold)
+            var st = when {
+                refreshing || status?.phase == MonitorStatusEntity.PHASE_RUNNING -> "刷新中…"
+                notice != null -> notice
+                vm != null && !status?.lastError.isNullOrEmpty() -> "缓存"
+                vm != null -> "● ${QuotaFormat.clock(snap?.fetchedAt ?: 0L)}"
+                else -> "等待刷新"
+            }
+            if (low) st = "⚠ 低余量 · $st"
+            rv.setTextViewText(statuses[i], st)
+            rv.setTextColor(statuses[i], if (low) pal.warn else pal.foot)
+            rv.setOnClickPendingIntent(cells[i], detailPendingIntent(context, appWidgetId, inst.id))
+        }
+        return rv
+    }
+
+    // ------------------------------------------------------------------
     // 位图工具（沿用旧实现）
     // ------------------------------------------------------------------
 
@@ -735,6 +814,49 @@ object WidgetRenderer {
         return bmp
     }
 
+    /** M5/R6：余额型 7 天面积图（折线 + 底部半透明填充）；样本 < 2 返回 null。 */
+    private fun trendAreaBitmap(context: Context, inst: MonitorInstanceEntity?): Bitmap? {
+        if (inst == null) return null
+        val now = System.currentTimeMillis()
+        val samples = MonitorRepository.trendOf(context, inst.id, now - TrendMath.DAY_MS * 7)
+            .mapNotNull { e -> e.value?.let { TrendMath.Sample(e.time, it) } }
+        if (samples.size < 2) return null
+        val d = context.resources.displayMetrics.density
+        val w = (320 * d).toInt().coerceAtLeast(96)
+        val h = (44 * d).toInt().coerceAtLeast(32)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val pal = WidgetStyle.palette(context)
+        val vMax = samples.maxOf { it.value }.coerceAtLeast(0.0) + 1e-9
+        val t0 = samples.first().time
+        val span = (now - t0).coerceAtLeast(1L)
+        val pad = 2f
+        val path = Path()
+        samples.forEachIndexed { i, s ->
+            val x = pad + (w - 2 * pad) * ((s.time - t0).toFloat() / span)
+            val y = pad + (h - 2 * pad) * (1f - (s.value / vMax).toFloat())
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2f * d
+            strokeJoin = Paint.Join.ROUND
+            color = pal.accent
+        }
+        canvas.drawPath(path, linePaint)
+        val fill = Path(path)
+        fill.lineTo(w - pad, h.toFloat())
+        fill.lineTo(pad, h.toFloat())
+        fill.close()
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = pal.accent
+            alpha = 46
+        }
+        canvas.drawPath(fill, fillPaint)
+        return bmp
+    }
+
     private fun configPendingIntent(context: Context, appWidgetId: Int): PendingIntent {
         val intent = Intent(context, QuotaConfigActivity::class.java).apply {
             action = "com.glmquota.widget.action.CONFIGURE"
@@ -746,6 +868,23 @@ object WidgetRenderer {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
     }
+
+    /** M5：点击直达实例详情（RequestCode 4000+id，与配置页 PendingIntent 区分）。 */
+    private fun detailPendingIntent(context: Context, appWidgetId: Int, monitorId: String): PendingIntent {
+        val intent = Intent(context, MonitorDetailActivity::class.java).apply {
+            putExtra(MonitorDetailActivity.EXTRA_MONITOR_ID, monitorId)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        return PendingIntent.getActivity(
+            context, 4000 + appWidgetId, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    /** 主点击选择：有绑定实例 → 详情页；无实例 → 配置页。 */
+    private fun mainPendingIntent(context: Context, appWidgetId: Int, inst: MonitorInstanceEntity?): PendingIntent =
+        if (inst != null) detailPendingIntent(context, appWidgetId, inst.id)
+        else configPendingIntent(context, appWidgetId)
 
     private fun refreshPendingIntent(context: Context, appWidgetId: Int): PendingIntent {
         val intent = Intent(context, QuotaWidgetProvider::class.java).apply {
