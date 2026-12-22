@@ -81,6 +81,7 @@
     <color name="hb_mint_on_ink">#22301C</color>
     <color name="hb_ring_track">#2A2F25</color>
     <color name="hb_hero_deco">#1B2416</color>
+    <color name="hb_hero_deco_balance">#223046</color>
     <color name="hb_window_bg">#20261C</color>
     <color name="hb_window_track">#2A2F25</color>
     <color name="hb_window_text">#B4BFA9</color>

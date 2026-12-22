@@ -90,6 +90,7 @@
     <color name="hb_mint_on_ink">#E9F3DE</color>
     <color name="hb_ring_track">#EDF1E8</color>
     <color name="hb_hero_deco">#F0F7E8</color>
+    <color name="hb_hero_deco_balance">#E9EFF8</color>
     <color name="hb_window_bg">#F6F8F3</color>
     <color name="hb_window_track">#E5EAE0</color>
     <color name="hb_window_text">#596451</color>

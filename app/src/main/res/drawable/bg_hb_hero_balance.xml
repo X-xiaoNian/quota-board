@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape>
+            <solid android:color="@color/hb_surface" />
+            <stroke android:width="1dp" android:color="@color/hb_stroke" />
+            <corners android:radius="25dp" />
+        </shape>
+    </item>
+    <!-- 右上角淡蓝装饰圆：与额度型 hero 的淡绿装饰对称（DeepSeek 品牌蓝系） -->
+    <item
+        android:gravity="top|end"
+        android:width="155dp"
+        android:height="155dp"
+        android:top="-82dp"
+        android:end="-70dp">
+        <shape android:shape="oval">
+            <solid android:color="@color/hb_hero_deco_balance" />
+        </shape>
+    </item>
+</layer-list>

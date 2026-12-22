@@ -472,7 +472,7 @@
                 android:id="@+id/hero_balance"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:background="@drawable/bg_hb_list"
+                android:background="@drawable/bg_hb_hero_balance"
                 android:orientation="vertical"
                 android:padding="20dp"
                 android:visibility="gone">
