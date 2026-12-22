@@ -122,4 +122,8 @@
     <color name="hb_alert_text">#9B8268</color>
     <color name="hb_alert_icon_bg">#FFEAD2</color>
     <color name="hb_alert_icon_ink">#B36B2C</color>
+
+    <!-- ── 来源品牌色（QB.Brand，M2 §2.1；矢量徽标 ic_source_* 的圆底色） ── -->
+    <color name="qb_brand_glm">#4266F5</color>
+    <color name="qb_brand_ds">#4D6BFE</color>
 </resources>

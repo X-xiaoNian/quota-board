@@ -2,7 +2,8 @@
 
 记录 quota-board 的全部版本迭代。新条目追加在最上方；当前版本号见 `app/build.gradle.kts` 的 `versionCode` / `versionName`。发布新版本时同步更新本文件。
 
-- 1.18（2026-12-22）· versionCode 20 ← 当前
+- 1.19（2026-12-22）· versionCode 21 ← 当前
+- 1.18（2026-12-22）· versionCode 20
 - 1.17（2026-12-22）· versionCode 19
 - 1.16（2026-12-22）· versionCode 18
 - 1.15（2026-12-21）· versionCode 17
@@ -12,6 +13,17 @@
 - v1–v8 内部迭代（2026-12-19）
 
 ---
+
+## 1.19（2026-12-22）
+
+### 设计系统 v2 地基（M2 §2 · R1）
+
+- QB token 层成立：`ui/QB.kt` 集中间距 / 圆角 / 字阶（与 dimens.xml 镜像），QBColors 扩六态语气（ok / low / warn / debt / fail / running，`stateTone` 返回 fg + soft + ring）。
+- 来源品牌色正典：`QB.Brand`（GLM #4266F5 / DeepSeek #4D6BFE + 主题软底），新增矢量标 `ic_source_glm`（四角星光）/ `ic_source_deepseek`（鲸鱼剪影），colors.xml 增 `qb_brand_glm` / `qb_brand_ds`。
+- 组件库首批 10 件（`ui/components/QBComponents.kt`）：SectionCard / StatTile / MetricRow / StatusChip / BrandBadge / Sparkline / Primary·Secondary·Danger 按钮 / Segmented 分段。
+- 设置页全量迁 Compose：外观分段 + 关于卡读真实版本号；「全部刷新」结果改为卡内内联通知（4.5s 自动清除），本页 Toast 清零；删除 `activity_settings.xml`。
+- 添加页平台卡接入品牌徽标（24dp），私有 Card / PrimaryButton 委托共享组件库。
+- `docs/DESIGN.md` 重写为唯一真源：token 表逐值对齐代码、六态语义映射、组件与页面迁移台账、小组件独立调色板说明。
 
 ## 1.18（2026-12-22）
 

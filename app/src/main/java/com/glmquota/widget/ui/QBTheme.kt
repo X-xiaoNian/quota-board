@@ -34,6 +34,12 @@ data class QBColors(
     val warnSoft: Color,
     val err: Color,
     val errSoft: Color,
+    // 六态补全（QB.kt stateTone）：debt=深红、fail=灰红、runSoft=实时软底
+    val debt: Color,
+    val debtSoft: Color,
+    val fail: Color,
+    val failSoft: Color,
+    val runSoft: Color,
 )
 
 private val LightQB = QBColors(
@@ -55,6 +61,11 @@ private val LightQB = QBColors(
     warnSoft = Color(0xFFFBF1E2),
     err = Color(0xFFC2503F),
     errSoft = Color(0xFFFAE9E5),
+    debt = Color(0xFF9E3223),
+    debtSoft = Color(0xFFF7E4E0),
+    fail = Color(0xFFA08580),
+    failSoft = Color(0xFFF2EAE8),
+    runSoft = Color(0xFFE4EFD8),
 )
 
 private val DarkQB = QBColors(
@@ -76,6 +87,11 @@ private val DarkQB = QBColors(
     warnSoft = Color(0xFF2E2517),
     err = Color(0xFFF09482),
     errSoft = Color(0xFF33231F),
+    debt = Color(0xFFF0715C),
+    debtSoft = Color(0xFF2B1D19),
+    fail = Color(0xFFC4A9A3),
+    failSoft = Color(0xFF2E2624),
+    runSoft = Color(0xFF232B16),
 )
 
 val LocalQBColors = staticCompositionLocalOf { LightQB }

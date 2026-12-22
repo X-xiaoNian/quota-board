@@ -1,119 +1,241 @@
 package com.glmquota.widget
 
-import android.app.Activity
-import android.os.Build
+import android.content.Context
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.View
-import android.view.WindowInsets
-import android.widget.TextView
-import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.glmquota.widget.data.RefreshEngine
+import com.glmquota.widget.ui.QB
+import com.glmquota.widget.ui.LocalQBColors
+import com.glmquota.widget.ui.QBTheme
+import com.glmquota.widget.ui.components.QBPrimaryButton
+import com.glmquota.widget.ui.components.QBSectionCard
+import com.glmquota.widget.ui.components.QBSegmented
 
 /**
- * 全局设置（v12）：监控入口（全部刷新）+ 小组件外观（主题/透明度）。
- * 单实例的 Key / Host / 阈值管理已移至首页与监控详情页，本页不再承担连接配置。
+ * 全局设置（M2 §2.5 · Compose 首迁）：
+ * 监控入口（全部刷新，结果走卡内内联通知，替代 Toast）+ 小组件外观（主题/透明度分段）+ 关于。
+ * 单实例的 Key / Host / 阈值管理在首页与监控详情页，本页不承担连接配置。
  */
-class SettingsActivity : Activity() {
-
-    private lateinit var btnThemeAuto: TextView
-    private lateinit var btnThemeLight: TextView
-    private lateinit var btnThemeDark: TextView
-    private lateinit var btnOpacity80: TextView
-    private lateinit var btnOpacity94: TextView
-    private lateinit var btnOpacity100: TextView
-    private val main = Handler(Looper.getMainLooper())
-    private var refreshing = false
+class SettingsActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_settings)
-        applyInsets()
-
-        findViewById<View>(R.id.btn_settings_back).setOnClickListener { finish() }
-        findViewById<View>(R.id.btn_settings_refresh_all).setOnClickListener { refreshAll() }
-
-        btnThemeAuto = findViewById(R.id.btn_theme_auto)
-        btnThemeLight = findViewById(R.id.btn_theme_light)
-        btnThemeDark = findViewById(R.id.btn_theme_dark)
-        btnOpacity80 = findViewById(R.id.btn_opacity_80)
-        btnOpacity94 = findViewById(R.id.btn_opacity_94)
-        btnOpacity100 = findViewById(R.id.btn_opacity_100)
-
-        btnThemeAuto.setOnClickListener { setWidgetTheme(WidgetStyle.THEME_AUTO) }
-        btnThemeLight.setOnClickListener { setWidgetTheme(WidgetStyle.THEME_LIGHT) }
-        btnThemeDark.setOnClickListener { setWidgetTheme(WidgetStyle.THEME_DARK) }
-        btnOpacity80.setOnClickListener { setWidgetOpacity(WidgetStyle.OPACITY_CLEAR) }
-        btnOpacity94.setOnClickListener { setWidgetOpacity(WidgetStyle.OPACITY_STANDARD) }
-        btnOpacity100.setOnClickListener { setWidgetOpacity(WidgetStyle.OPACITY_SOLID) }
-
-        renderAppearance()
-    }
-
-    private fun refreshAll() {
-        if (refreshing) return
-        refreshing = true
-        Toast.makeText(this, "正在刷新全部监控…", Toast.LENGTH_SHORT).show()
-        Thread {
-            val outcome = RefreshEngine.manualRefreshAll(this)
-            main.post {
-                refreshing = false
-                Toast.makeText(applicationContext, outcome.message, Toast.LENGTH_SHORT).show()
+        enableEdgeToEdge()
+        setContent {
+            QBTheme {
+                SettingsScreen(onBack = { finish() })
             }
-        }.start()
+        }
     }
+}
 
-    // ── 小组件外观（v7 保留）──────────────────────────────────────────
-    private fun setWidgetTheme(value: Int) {
-        if (WidgetStyle.theme(this) == value) return
-        WidgetStyle.setTheme(this, value)
-        renderAppearance()
-        WidgetUpdater.updateAll(this)
-    }
+@Composable
+private fun SettingsScreen(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val qb = LocalQBColors.current
+    val main = remember { Handler(Looper.getMainLooper()) }
 
-    private fun setWidgetOpacity(value: Int) {
-        if (WidgetStyle.opacity(this) == value) return
-        WidgetStyle.setOpacity(this, value)
-        renderAppearance()
-        WidgetUpdater.updateAll(this)
-    }
-
-    private fun renderAppearance() {
-        val theme = WidgetStyle.theme(this)
-        val opacity = WidgetStyle.opacity(this)
-        val choices = listOf(
-            btnThemeAuto to (theme == WidgetStyle.THEME_AUTO),
-            btnThemeLight to (theme == WidgetStyle.THEME_LIGHT),
-            btnThemeDark to (theme == WidgetStyle.THEME_DARK),
-            btnOpacity80 to (opacity == WidgetStyle.OPACITY_CLEAR),
-            btnOpacity94 to (opacity == WidgetStyle.OPACITY_STANDARD),
-            btnOpacity100 to (opacity == WidgetStyle.OPACITY_SOLID),
+    val themeIdx = remember {
+        mutableStateOf(
+            when (WidgetStyle.theme(ctx)) {
+                WidgetStyle.THEME_LIGHT -> 1
+                WidgetStyle.THEME_DARK -> 2
+                else -> 0
+            },
         )
-        for ((v, selected) in choices) {
-            v.setBackgroundResource(if (selected) R.drawable.bg_hb_chip_sel else R.drawable.bg_hb_more)
-            v.setTextColor(getColor(if (selected) R.color.hb_green_deep else R.color.hb_chip_off_text))
+    }
+    val opacityIdx = remember {
+        mutableStateOf(
+            when (WidgetStyle.opacity(ctx)) {
+                WidgetStyle.OPACITY_STANDARD -> 1
+                WidgetStyle.OPACITY_SOLID -> 2
+                else -> 0
+            },
+        )
+    }
+    var refreshing by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<String?>(null) }
+
+    val versionName = remember {
+        try {
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
+        } catch (_: Throwable) {
+            ""
         }
     }
 
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+    val themeOptions = listOf(
+        stringResource(R.string.appearance_theme_auto),
+        stringResource(R.string.appearance_theme_light),
+        stringResource(R.string.appearance_theme_dark),
+    )
+    val opacityOptions = listOf(
+        stringResource(R.string.appearance_opacity_80),
+        stringResource(R.string.appearance_opacity_94),
+        stringResource(R.string.appearance_opacity_100),
+    )
 
-    private fun applyInsets() {
-        if (Build.VERSION.SDK_INT >= 35) {
-            val root = findViewById<View>(R.id.settings_root)
-            root.setOnApplyWindowInsetsListener { v, insets ->
-                val bars = insets.getInsets(WindowInsets.Type.systemBars())
-                v.setPadding(
-                    dp(20) + bars.left,
-                    dp(18) + bars.top,
-                    dp(20) + bars.right,
-                    dp(36) + bars.bottom,
-                )
-                WindowInsets.CONSUMED
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(qb.bg)
+            .systemBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = QB.Space.s5),
+    ) {
+        Spacer(Modifier.height(QB.Space.s3 + QB.Space.s2))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(QB.Radius.small))
+                    .background(qb.tile)
+                    .clickable { onBack() }
+                    .padding(horizontal = QB.Space.s3, vertical = QB.Space.s2),
+            ) { Text(stringResource(R.string.settings_back), color = qb.muted, fontSize = QB.Type.body) }
+            Spacer(Modifier.width(QB.Space.s3 + QB.Space.s1))
+            Text(
+                stringResource(R.string.settings_title),
+                color = qb.ink,
+                fontSize = QB.Type.title,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(stringResource(R.string.settings_subtitle_v12), color = qb.caption, fontSize = QB.Type.caption)
+        Spacer(Modifier.height(QB.Space.s4))
+
+        // ── 监控管理 ────────────────────────────────────────────────
+        QBSectionCard(title = stringResource(R.string.settings_section_entry)) {
+            Text(stringResource(R.string.settings_entry_hint), color = qb.muted, fontSize = QB.Type.caption)
+            Spacer(Modifier.height(QB.Space.s3))
+            QBPrimaryButton(
+                if (refreshing) stringResource(R.string.settings_refreshing)
+                else stringResource(R.string.action_refresh_all),
+                enabled = !refreshing,
+            ) { refreshAll(ctx, main, refreshingKeeper = { refreshing = it }, noticeSetter = { notice = it }) }
+            notice?.let {
+                Spacer(Modifier.height(QB.Space.s2))
+                Text(it, color = qb.ink, fontSize = QB.Type.caption)
             }
         }
-        else {
-            findViewById<View>(R.id.settings_root).setPadding(dp(20), dp(18), dp(20), dp(36))
+        Spacer(Modifier.height(QB.Space.s4))
+
+        // ── 小组件外观 ─────────────────────────────────────────────
+        QBSectionCard(title = stringResource(R.string.settings_section_appearance)) {
+            Text(stringResource(R.string.appearance_theme), color = qb.muted, fontSize = QB.Type.caption)
+            Spacer(Modifier.height(QB.Space.s2))
+            QBSegmented(themeOptions, themeIdx.value) { i ->
+                if (i != themeIdx.value) {
+                    themeIdx.value = i
+                    setWidgetTheme(ctx, i) { themeIdx.value = it }
+                }
+            }
+            Spacer(Modifier.height(QB.Space.s4))
+            Text(stringResource(R.string.appearance_opacity), color = qb.muted, fontSize = QB.Type.caption)
+            Spacer(Modifier.height(QB.Space.s2))
+            QBSegmented(opacityOptions, opacityIdx.value) { i ->
+                if (i != opacityIdx.value) {
+                    opacityIdx.value = i
+                    setWidgetOpacity(ctx, i) { opacityIdx.value = it }
+                }
+            }
+            Spacer(Modifier.height(QB.Space.s3))
+            Text(stringResource(R.string.appearance_hint), color = qb.caption, fontSize = QB.Type.caption)
         }
+        Spacer(Modifier.height(QB.Space.s4))
+
+        // ── 关于 ───────────────────────────────────────────────────
+        QBSectionCard(title = stringResource(R.string.settings_section_about)) {
+            Text(
+                ctx.getString(R.string.settings_about_desc, versionName),
+                color = qb.ink,
+                fontSize = QB.Type.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(QB.Space.s1))
+            Text(stringResource(R.string.settings_about_hint), color = qb.muted, fontSize = QB.Type.caption)
+            Spacer(Modifier.height(QB.Space.s1))
+            Text(stringResource(R.string.settings_future_hint), color = qb.caption, fontSize = QB.Type.caption)
+        }
+        Spacer(Modifier.height(36.dp))
     }
+}
+
+// ── 动作（沿用原 View 版语义）──────────────────────────────────────────────
+
+/** 全部刷新：防重入，开始/结果都写入卡内内联通知，4.5s 后自动清除。 */
+private fun refreshAll(
+    ctx: Context,
+    main: Handler,
+    refreshingKeeper: (Boolean) -> Unit,
+    noticeSetter: (String?) -> Unit,
+) {
+    refreshingKeeper(true)
+    noticeSetter(ctx.getString(R.string.settings_refreshing))
+    Thread {
+        val outcome = RefreshEngine.manualRefreshAll(ctx)
+        main.post {
+            refreshingKeeper(false)
+            noticeSetter(outcome.message)
+            main.postDelayed({ noticeSetter(null) }, 4500L)
+        }
+    }.start()
+}
+
+/** 小组件主题：写偏好 + 重建渲染 + 全部小组件更新；失败回滚分段选中位。 */
+private fun setWidgetTheme(ctx: Context, index: Int, rollback: (Int) -> Unit) {
+    val value = when (index) {
+        1 -> WidgetStyle.THEME_LIGHT
+        2 -> WidgetStyle.THEME_DARK
+        else -> WidgetStyle.THEME_AUTO
+    }
+    if (WidgetStyle.theme(ctx) == value) return
+    WidgetStyle.setTheme(ctx, value)
+    WidgetUpdater.updateAll(ctx)
+    rollback(index)
+}
+
+/** 小组件背景不透明度：同主题逻辑。 */
+private fun setWidgetOpacity(ctx: Context, index: Int, rollback: (Int) -> Unit) {
+    val value = when (index) {
+        1 -> WidgetStyle.OPACITY_STANDARD
+        2 -> WidgetStyle.OPACITY_SOLID
+        else -> WidgetStyle.OPACITY_CLEAR
+    }
+    if (WidgetStyle.opacity(ctx) == value) return
+    WidgetStyle.setOpacity(ctx, value)
+    WidgetUpdater.updateAll(ctx)
+    rollback(index)
 }

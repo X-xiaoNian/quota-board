@@ -98,7 +98,8 @@
     <string name="settings_source_active">已接入</string>
     <string name="settings_source_more">＋ 更多用量来源 · 后续接入</string>
     <string name="settings_section_about">关于</string>
-    <string name="settings_about_desc">余量看板 · 1.0</string>
+    <string name="settings_about_desc">余量看板 · %1$s</string>
+    <string name="settings_refreshing">正在刷新全部监控…</string>
     <string name="settings_about_hint">所有配置仅保存在本机，不会上传。</string>
     <string name="settings_future_hint">用量来源采用可扩展结构，后续版本可继续接入其他用量。</string>
     <!-- v12 多监控总览 -->

@@ -5,7 +5,7 @@ vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理
 | | |
 |---|---|
 | 包名 | `com.glmquota.widget` |
-| 当前版本 | 1.18（versionCode 20） |
+| 当前版本 | 1.19（versionCode 21） |
 | 技术栈 | Kotlin · Room · WorkManager · KSP，minSdk 26 / targetSdk 35 |
 | 构建 | JDK 17（需 jlink）· Gradle 8.10.2 · AGP 8.x |
 | 版本历史 | [CHANGELOG.md](CHANGELOG.md) · 设计规范 [docs/DESIGN.md](docs/DESIGN.md) |
@@ -171,6 +171,6 @@ pwsh -ExecutionPolicy Bypass -File .\build.ps1
 | M0 止血与基线 | 单位 / 文案 / 状态冲突修正，CI 与解析器单测 | 1.15 | ✅ |
 | M1 DS 一等公民 | 三步添加引导、余额主卡 v2、燃尽分析、小组件余额型一等公民 | 1.16–1.17 | ✅（余额型真值回归待真 Key） |
 | M3 预警与通知 | 阈值跨越 / 燃尽 / 停用通知，冷却与免打扰 | 1.16–1.18 | ✅ |
-| M2 设计系统 v2 + 动效 | token 合并、组件库、品牌标、动效规范、应用内页面迁 Compose | 1.19–1.20 | 待做 |
+| M2 设计系统 v2 + 动效 | token 合并、组件库、品牌标、动效规范、应用内页面迁 Compose | 1.19–1.20 | 🔶 1.19 地基完成（token / 品牌标 / 组件库 / 设置页 Compose），收口待做 |
 | M4 更多来源 | `SourceSpec` 数据化注册，OpenRouter / 硅基流动等 | 1.21 | 待做 |
 | M5 打磨与发布 | 小组件 v2 全规格、导出导入、性能与 vivo 实测 | 2.0 | 待做 |

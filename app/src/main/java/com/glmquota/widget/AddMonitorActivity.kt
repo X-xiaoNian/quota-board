@@ -58,6 +58,9 @@ import com.glmquota.widget.data.MonitorSnapshotEntity
 import com.glmquota.widget.data.MonitorTrendEntity
 import com.glmquota.widget.data.RefreshEngine
 import com.glmquota.widget.ui.LocalQBColors
+import com.glmquota.widget.ui.components.QBBrandBadge
+import com.glmquota.widget.ui.components.QBPrimaryButton
+import com.glmquota.widget.ui.components.QBSectionCard
 import com.glmquota.widget.ui.QBTheme
 import kotlin.math.floor
 
@@ -236,6 +239,8 @@ private fun PlatformCard(spec: SourceSpec, selected: Boolean, onSelect: () -> Un
                 color = if (selected) qb.success else qb.muted,
                 fontSize = 16.sp,
             )
+            Spacer(Modifier.width(8.dp))
+            QBBrandBadge(spec.id, size = 24.dp)
             Spacer(Modifier.width(8.dp))
             Text(spec.title, color = qb.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
@@ -630,33 +635,10 @@ private fun saveAndFinish(ctx: Context, st: WizardState, onDone: () -> Unit) {
 
 @Composable
 private fun Card(content: @Composable () -> Unit) {
-    val qb = LocalQBColors.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(qb.surface)
-            .padding(16.dp),
-    ) { content() }
+    QBSectionCard { content() }
 }
 
 @Composable
 private fun PrimaryButton(text: String, enabled: Boolean, onClick: () -> Unit) {
-    val qb = LocalQBColors.current
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (enabled) qb.btn else qb.tile)
-            .clickable(enabled = enabled) { onClick() },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text,
-            color = if (enabled) qb.btnInk else qb.muted,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Bold,
-        )
-    }
+    QBPrimaryButton(text, enabled = enabled, height = 52.dp) { onClick() }
 }
