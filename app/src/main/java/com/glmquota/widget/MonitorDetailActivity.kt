@@ -8,6 +8,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -105,6 +106,7 @@ private data class DetailState(
     val burn: TrendMath.Burn? = null,
     val maxBalance: Double? = null,
     val trendStat: Triple<Int, Double, Double>? = null, // 24h：条数 / 均值 / 最低
+    val trendSeries: List<Float> = emptyList(), // 24h pct 序列，供走势图
     val history: List<com.glmquota.widget.data.MonitorHistoryEntity> = emptyList(),
 )
 
@@ -145,6 +147,7 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
         val trendStat = if (daySamples.isNotEmpty()) {
             Triple(daySamples.size, daySamples.average(), daySamples.min().toDouble())
         } else null
+        val trendSeries = daySamples.map { it.toFloat() }
         state = DetailState(
             exists = true,
             instance = inst,
@@ -153,6 +156,7 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
             burn = burn,
             maxBalance = maxBalance,
             trendStat = trendStat,
+            trendSeries = trendSeries,
             history = MonitorRepository.historyOf(ctx, id, 20),
         )
     }
@@ -329,9 +333,23 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
         // ── 24h 趋势 ──────────────────────────────────────────────
         QBSectionCard(title = stringResource(R.string.detail_trend_title)) {
             val stat = state.trendStat
-            if (stat == null) {
+            val series = state.trendSeries
+            if (stat == null || series.size < 2) {
                 Text(stringResource(R.string.detail_trend_empty), color = qb.muted, fontSize = QB.Type.caption)
             } else {
+                QBSparkline(
+                    points = series,
+                    stroke = qb.btn,
+                    fill = true,
+                    modifier = Modifier.height(56.dp),
+                )
+                Spacer(Modifier.height(QB.Space.s2))
+                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    QBTrendChip(String.format(Locale.US, "低 %.0f%%", stat.third), qb.warn)
+                    QBTrendChip(String.format(Locale.US, "均 %.1f%%", stat.second), qb.ink)
+                    QBTrendChip(String.format(Locale.US, "现 %.0f%%", series.last()), qb.btn)
+                }
+                Spacer(Modifier.height(QB.Space.s2))
                 Text(
                     stringResource(
                         R.string.detail_trend_stat,
@@ -535,20 +553,33 @@ private fun PercentHero(
                     fontSize = QB.Type.caption,
                 )
                 second?.let {
-                    Spacer(Modifier.height(QB.Space.s2))
-                    QBSlimBar(
-                        fraction = ((it.remainingPercent ?: 0.0) / 100.0).toFloat(),
-                        height = 6.dp,
-                        fill = qb.stroke,
-                        reduced = reduced,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        it.label.ifBlank { it.id.removeSuffix("_main") } + " · " +
-                            (it.remainingPercent?.roundToInt()?.toString() ?: "—") + "%",
-                        color = qb.caption,
-                        fontSize = QB.Type.caption,
-                    )
+                    Spacer(Modifier.height(QB.Space.s3))
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                it.label.ifBlank { it.id.removeSuffix("_main") },
+                                color = qb.ink,
+                                fontSize = QB.Type.caption,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                (it.remainingPercent?.roundToInt()?.toString() ?: "—") + "%",
+                                color = if ((it.remainingPercent ?: 100.0) < low) qb.warn else qb.ink,
+                                fontSize = QB.Type.caption,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        Spacer(Modifier.height(QB.Space.s1))
+                        QBSlimBar(
+                            fraction = ((it.remainingPercent ?: 0.0) / 100.0).toFloat(),
+                            height = 7.dp,
+                            fill = if ((it.remainingPercent ?: 100.0) < low) qb.warn else qb.btn,
+                            reduced = reduced,
+                        )
+                    }
                 }
             }
         }
@@ -568,6 +599,18 @@ private fun ActionPill(text: String, bg: Color, fg: Color, modifier: Modifier = 
         contentAlignment = Alignment.Center,
     ) {
         Text(text, color = if (enabled) fg else fg.copy(alpha = 0.45f), fontSize = QB.Type.caption, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun QBTrendChip(text: String, color: Color) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(QB.Radius.small))
+            .background(color.copy(alpha = 0.12f))
+            .padding(horizontal = QB.Space.s2, vertical = QB.Space.s1),
+    ) {
+        Text(text, color = color, fontSize = QB.Type.caption, fontWeight = FontWeight.SemiBold)
     }
 }
 

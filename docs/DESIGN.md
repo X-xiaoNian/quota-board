@@ -87,21 +87,22 @@
 | 页面 | 实现 | 状态 |
 |---|---|---|
 | 设置 SettingsActivity | **Compose 全量**（1.19）：QBSectionCard ×3 + QBSegmented ×2 + QBPrimaryButton；刷新结果走卡内内联通知（4.5s 自动清除），Toast 清零；activity_settings.xml 已删 | ✅ |
-| 添加 AddMonitorActivity | Compose（1.16 起），1.19 接入 QBBrandBadge + 私有组件委托共享库；token 全面核对归 1.20 | 🔶 |
-| 首页 QuotaConfigActivity（View） | 迁 Compose + 共享元素归 **1.20** | ⏳ |
-| 详情 MonitorDetailActivity（View） | 迁 Compose + 六态启用归 **1.20** | ⏳ |
-| 绑定 WidgetConfigActivity（View） | 迁移归 **1.20** 收口 | ⏳ |
+| 添加 AddMonitorActivity | Compose（1.16 起），1.19 接入 QBBrandBadge + 私有组件委托共享库；token 核对已随 1.20 完成 | ✅ |
+| 首页 QuotaConfigActivity（View） | 迁 Compose（**1.20** 落地，主页 + 管理合一；1.21 起 Hero 按监控类型二选一） | ✅ |
+| 详情 MonitorDetailActivity（View） | 迁 Compose + 六态启用（**1.20**）；1.21 余量副窗口重排 + 24h 趋势图（QBSparkline + 语气 chip） | ✅ |
+| 绑定 WidgetConfigActivity（View） | 迁 Compose（**1.20** 收口） | ✅ |
 
-## 5. 动效规范（QB.Motion · 1.20 目标，未实现）
+## 5. 动效规范（ui/QBMotion.kt · 1.20 已实现）
 
 | 场景 | 时长 | 效果 |
 |---|---|---|
-| 页面进入 | 250–350ms | fade + 8–16dp 上移 |
-| 卡片入场 | 300–400ms | fade + stagger 40–60ms |
-| 数字变化 | 400–650ms | 计数动画（tnum 不抖动） |
+| 页面切换 | 240/200ms | 共享 X 轴（qb_enter/exit/qb_pop_enter/qb_pop_exit：新页右滑入 24%，旧页轻移淡出） |
+| 快速反馈 | 150ms | FAST 档（chip / 开关等小状态） |
+| 进度条 / 迷你趋势线 | 500ms | BAR 档数值动画 |
+| 数字变化 | 600ms | NUMBER 档计数（tnum 不抖动） |
+| 圆环 | 650ms | GAUGE 档扫过动画 |
 | 刷新反馈 | 2.2s 自动回 | 刷新中… → ✓ 已更新 / ⚠ 更新失败 |
-| 主卡 → 详情 | — | 共享元素（品牌徽标 + 主数字） |
-| 减少动效 | — | 跟随系统，全站动效降级为直切 |
+| 减少动效 | — | 设置开关 + 系统动画时长=0 均生效；qbAnimated* 瞬时落位（snap） |
 
 ## 6. 小组件（6 种规格，视觉独立层）
 
@@ -133,4 +134,4 @@
 - [x] 品牌矢量标落地（ic_source_glm / ic_source_deepseek），设置页零 XML（activity_settings.xml 已删）。
 - [x] 组件库首批 10 件入库，设置页为首个全量消费者；添加页徽标 + 组件委托。
 - [x] Toast 清零（设置页内联通知）；本文与代码一致（token 表逐值核对）。
-- [ ] 首页 / 详情 / 绑定迁 Compose、QB.Motion 动效、六态 UI 全面启用 → 1.20。
+- [x] 首页 / 详情 / 绑定迁 Compose、QB.Motion 动效、六态 UI 全面启用（1.20 落地；1.21 补 Hero 去重 / 详情余量重排 / 24h 趋势图）。

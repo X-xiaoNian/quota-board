@@ -260,15 +260,20 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
                 SwitchChips(rows = rows, selectedId = selectedId ?: "", onPick = { pick(it) })
                 Spacer(Modifier.height(QB.Space.s3))
             }
-            selRow?.let {
-                HeroQuotaCard(row = it, reduced = reduced, onRefresh = { refreshOne(it.instance.id) })
+            selRow?.let { row ->
+                // 余额型只出余额 Hero，百分比型只出配额 Hero，不再两张叠着渲染。
+                val isAmount = row.snapshot?.primary()?.type == MetricType.AMOUNT
+                if (isAmount) {
+                    HeroBalanceCard(
+                        row = row,
+                        burn = burnState,
+                        reduced = reduced,
+                        onRefresh = { refreshOne(row.instance.id) },
+                    )
+                } else {
+                    HeroQuotaCard(row = row, reduced = reduced, onRefresh = { refreshOne(row.instance.id) })
+                }
                 Spacer(Modifier.height(QB.Space.s3))
-                HeroBalanceCard(
-                    row = it,
-                    burn = burnState,
-                    reduced = reduced,
-                    onRefresh = { refreshOne(it.instance.id) },
-                )
             }
             Spacer(Modifier.height(QB.Space.s4))
             SectionTitle(stringResource(R.string.home_section_main), rows.size)

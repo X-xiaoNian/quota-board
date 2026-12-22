@@ -2,7 +2,8 @@
 
 记录 quota-board 的全部版本迭代。新条目追加在最上方；当前版本号见 `app/build.gradle.kts` 的 `versionCode` / `versionName`。发布新版本时同步更新本文件。
 
-- 1.20（2026-12-22）· versionCode 22 ← 当前
+- 1.21（2026-12-22）· versionCode 23 ← 当前
+- 1.20（2026-12-22）· versionCode 22
 - 1.19（2026-12-22）· versionCode 21
 - 1.18（2026-12-22）· versionCode 20
 - 1.17（2026-12-22）· versionCode 19
@@ -15,12 +16,21 @@
 
 ---
 
+## 1.21（2026-12-22）
+
+### 真机反馈修正（Hero 去重 · 详情余量 · 趋势图）
+
+- 首页 Hero 按监控类型二选一：余额型（DeepSeek）只渲染余额 Hero，不再在其上方叠一张空的「AVAILABLE QUOTA」配额卡（此前 pct 为空、圆环隐藏、窗口区为空，只剩 kicker，意义不明）。
+- 详情页余量重排：副窗口（每周窗口）从“灰色隐形进度条 + 小字”改为独立标签行（窗口名 + 百分比右对齐、低于预警线转警示色）+ 7dp 彩色进度条（正常 qb.btn / 低于预警线 qb.warn）。
+- 详情页 24h 趋势升级为图表：QBSparkline 面积折线（56dp、品牌色渐变填充）+ 低 / 均 / 现三枚语气 chip（warn / ink / btn 软底胶囊），原统计文案保留在图下。
+- 文档纠偏：1.20 文案中不存在的 `HomeActivity` / `QBActivity` 已更正——主屏类实为 `QuotaConfigActivity`（主页 + 管理合一）；DESIGN.md 迁移台账与动效规范表同步对齐实况。
+
 ## 1.20（2026-12-22）
 
 ### 全站 Compose 收官 + 动效系统（M2 §2 · R2）
 
-- 首页全量迁 Compose：`HomeActivity` 成为唯一 Compose 首屏入口（`QuotaBoardScreen` 列表 + 全局状态条 + 空状态），`QBActivity` 退役为兼容壳（仅跳转），旧 View 版首页删除。
-- 配置三页迁 Compose：`QuotaConfigActivity`（监控列表管理：启停 / 预警线 / 上移下移 / 删除，全部内联确认对话框，Toast 清零）、`MonitorDetailActivity`（实例头 + 主指标 Hero（金额条 / 百分比圆环）+ 指标明细 + 24h 趋势 + 刷新历史；重命名 / 预警线 / 删除用 Compose 对话框）、`WidgetConfigActivity`（小组件绑定：勾选监控 + 自动轮换开关 + 分列提示，沿用 launcher RESULT_OK 协议）。
+- 首页全量迁 Compose：`QuotaConfigActivity`（即应用首屏 / Launcher，主页 + 管理合一）承载 `QuotaBoardScreen` 列表 + 全局状态条 + 空状态，旧 View 版首页删除。
+- 配置两页迁 Compose：`MonitorDetailActivity`（实例头 + 主指标 Hero（金额条 / 百分比圆环）+ 指标明细 + 24h 趋势 + 刷新历史；重命名 / 预警线 / 删除用 Compose 对话框）、`WidgetConfigActivity`（小组件绑定：勾选监控 + 自动轮换开关 + 分列提示，沿用 launcher RESULT_OK 协议）。
 - 动效系统 `ui/QBMotion.kt`：FAST(150)/NORMAL(240)/NUMBER(600)/BAR(500)/GAUGE(650) 五档时长，`qbAnimatedFloat/Int` 在减少动效时瞬时落位（snap）；页面切换走 `qb_enter / qb_exit / qb_pop_enter / qb_pop_exit` 共享 X 轴动画（新页右滑入 24%、旧页轻移淡出）；系统「动画时长缩放=0」自动视为减少动效。
 - 设置页新增「动效」卡：流畅动效开关（`QBMotion.setReduced`），`rememberReducedMotion` 贯穿进度条 / 圆环 / 迷你趋势线等全部自绘组件。
 - 清库：删除 8 个 View 版死布局（activity_quota_config / activity_widget_config / activity_monitor_detail / activity_monitor_home / monitor_card_item / item_home_other / item_quota_window / widget_pick_item），工程仅保留小组件 RemoteViews 所需的 6 个 widget_quota_* 布局。
