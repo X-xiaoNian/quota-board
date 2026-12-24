@@ -135,6 +135,17 @@
     <string name="settings_motion_hint">页面切换与进度动画；系统「移除动画」开启时自动减弱。</string>
     <string name="settings_motion_on">已开启</string>
     <string name="settings_motion_off">已关闭</string>
+    <string name="settings_section_data">数据</string>
+    <string name="settings_data_hint">导出 / 导入只含实例配置（来源、名称、Host、预警线），永不包含 API Key；导入后需重新填写 Key。</string>
+    <string name="settings_data_export">导出配置</string>
+    <string name="settings_data_import">导入配置</string>
+    <string name="settings_data_clear">清空历史</string>
+    <string name="settings_data_clear_confirm">再点一次确认清空</string>
+    <string name="settings_data_clear_done">已清空全部刷新历史与趋势样本</string>
+    <string name="settings_data_export_ok">已导出 %1$d 条配置（不含 API Key）</string>
+    <string name="settings_data_export_fail">导出失败：无法写入所选文件</string>
+    <string name="settings_data_import_ok">已导入 %1$d 条，跳过 %2$d 条（重复或未知来源）；请为导入的实例填写 API Key</string>
+    <string name="settings_data_import_bad">导入失败：%1$s</string>
     <string name="source_glm">智谱 GLM</string>
     <string name="source_deepseek">DeepSeek</string>
     <!-- v17 首页重设计（暖灰画布 · 主监控 hero · 轻量列表） -->

@@ -458,4 +458,39 @@ object MonitorRepository {
     fun trimTrend(context: Context) {
         MonitorDatabase.dao(context).trimTrend(System.currentTimeMillis() - 30L * 24L * 60L * 60L * 1000L)
     }
+
+    // ── 配置备份（1.31 · 数据管理）─────────────────────────────────────
+
+    /** 导出配置：只写白名单字段，永不包含 API Key。 */
+    fun exportConfig(context: Context): String {
+        val drafts = monitors(context).map {
+            ConfigBackup.Draft(it.sourceId, it.name, it.host, it.lowThreshold, it.enabled)
+        }
+        return ConfigBackup.encode(drafts, System.currentTimeMillis())
+    }
+
+    /**
+     * 导入配置：逐条重建实例（Key 留空，等用户补填）。
+     * 未知来源 / 同来源同名已存在 → 跳过，不重复造实例。
+     */
+    fun importConfig(context: Context, drafts: List<ConfigBackup.Draft>): ConfigBackup.ImportOutcome {
+        val dao = MonitorDatabase.dao(context)
+        var added = 0
+        var skipped = 0
+        for (d in drafts) {
+            if (MonitorAdapterRegistry.byId(d.sourceId) == null) { skipped++; continue }
+            if (d.name.isNotEmpty() && dao.countBySourceName(d.sourceId, d.name) > 0) { skipped++; continue }
+            val e = createMonitor(context, d.sourceId, d.name, "", d.host, d.lowThreshold)
+            if (!d.enabled) setEnabled(context, e.id, false)
+            added++
+        }
+        return ConfigBackup.ImportOutcome(added, skipped)
+    }
+
+    /** 清空全部历史与趋势（实例、快照、绑定不动）。 */
+    fun clearHistory(context: Context) {
+        val dao = MonitorDatabase.dao(context)
+        dao.clearHistory()
+        dao.clearTrend()
+    }
 }

@@ -1,14 +1,18 @@
 package com.glmquota.widget
 
 import android.content.Context
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -35,14 +39,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.glmquota.widget.data.ConfigBackup
+import com.glmquota.widget.data.MonitorRepository
 import com.glmquota.widget.data.RefreshEngine
 import com.glmquota.widget.ui.QB
 import com.glmquota.widget.ui.LocalQBColors
 import com.glmquota.widget.ui.QBTheme
 import com.glmquota.widget.ui.QBMotion
+import com.glmquota.widget.ui.components.QBDangerButton
 import com.glmquota.widget.ui.components.QBPrimaryButton
 import com.glmquota.widget.ui.components.QBSectionCard
 import com.glmquota.widget.ui.components.QBSegmented
+import com.glmquota.widget.ui.components.QBSecondaryButton
 
 /**
  * 全局设置（M2 §2.5 · Compose 首迁）：
@@ -89,6 +97,8 @@ private fun SettingsScreen(onBack: () -> Unit) {
     var refreshing by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var smoothMotion by remember { mutableStateOf(!QBMotion.reduced(ctx)) }
+    var dataNotice by remember { mutableStateOf<String?>(null) }
+    var clearArmed by remember { mutableStateOf(false) }
 
     val versionName = remember {
         try {
@@ -96,6 +106,46 @@ private fun SettingsScreen(onBack: () -> Unit) {
         } catch (_: Throwable) {
             ""
         }
+    }
+
+    // 数据管理（1.31）：SAF 文件选择器 —— 导出写 JSON，导入读 JSON（永不含 API Key）。
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        Thread {
+            val msg = try {
+                val json = MonitorRepository.exportConfig(ctx)
+                val count = MonitorRepository.monitors(ctx).size
+                val out = ctx.contentResolver.openOutputStream(uri)
+                    ?: throw IllegalStateException("无法写入所选文件")
+                out.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                ctx.getString(R.string.settings_data_export_ok, count)
+            } catch (t: Throwable) {
+                ctx.getString(R.string.settings_data_export_fail)
+            }
+            main.post { dataNotice = msg }
+        }.start()
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        Thread {
+            val msg = try {
+                val text = ctx.contentResolver.openInputStream(uri)
+                    ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    ?: throw IllegalArgumentException("无法读取所选文件")
+                val outcome = MonitorRepository.importConfig(ctx, ConfigBackup.decode(text))
+                ctx.getString(R.string.settings_data_import_ok, outcome.added, outcome.skipped)
+            } catch (e: IllegalArgumentException) {
+                ctx.getString(R.string.settings_data_import_bad, e.message ?: "")
+            } catch (t: Throwable) {
+                ctx.getString(R.string.settings_data_import_bad, t.message ?: "")
+            }
+            main.post { dataNotice = msg }
+        }.start()
     }
 
     val themeOptions = listOf(
@@ -205,6 +255,44 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 )
             }
         }
+
+        // ── 数据 ───────────────────────────────────────────────────
+        QBSectionCard(title = stringResource(R.string.settings_section_data)) {
+            Text(stringResource(R.string.settings_data_hint), color = qb.muted, fontSize = QB.Type.caption)
+            Spacer(Modifier.height(QB.Space.s3))
+            Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                QBSecondaryButton(
+                    stringResource(R.string.settings_data_export),
+                    modifier = Modifier.weight(1f),
+                    height = 44.dp,
+                ) { exportLauncher.launch("quota-board-config.json") }
+                QBSecondaryButton(
+                    stringResource(R.string.settings_data_import),
+                    modifier = Modifier.weight(1f),
+                    height = 44.dp,
+                ) { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }
+            }
+            Spacer(Modifier.height(QB.Space.s2))
+            QBDangerButton(
+                if (clearArmed) stringResource(R.string.settings_data_clear_confirm)
+                else stringResource(R.string.settings_data_clear),
+                height = 44.dp,
+            ) {
+                if (!clearArmed) {
+                    clearArmed = true
+                    main.postDelayed({ clearArmed = false }, 3000L)
+                } else {
+                    clearArmed = false
+                    MonitorRepository.clearHistory(ctx)
+                    dataNotice = ctx.getString(R.string.settings_data_clear_done)
+                }
+            }
+            dataNotice?.let {
+                Spacer(Modifier.height(QB.Space.s2))
+                Text(it, color = qb.ink, fontSize = QB.Type.caption)
+            }
+        }
+        Spacer(Modifier.height(QB.Space.s4))
 
         // ── 关于 ───────────────────────────────────────────────────
         QBSectionCard(title = stringResource(R.string.settings_section_about)) {

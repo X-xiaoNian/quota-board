@@ -2,7 +2,8 @@
 
 记录 quota-board 的全部版本迭代。新条目追加在最上方；当前版本号见 `app/build.gradle.kts` 的 `versionCode` / `versionName`。发布新版本时同步更新本文件。
 
-- 1.30（2026-12-24）· versionCode 32 ← 当前
+- 1.31（2026-12-24）· versionCode 33 ← 当前
+- 1.30（2026-12-24）· versionCode 32
 - 1.29（2026-12-24）· versionCode 31
 - 1.28（2026-12-24）· versionCode 30
 - 1.27（2026-12-24）· versionCode 29
@@ -24,6 +25,15 @@
 - v1–v8 内部迭代（2026-12-19）
 
 ---
+
+## 1.31（2026-12-24）
+
+### 数据管理：配置导出 / 导入（永不含 Key）+ 清空历史（M5 · R12）
+
+- 新增 `data/ConfigBackup.kt`：配置备份纯逻辑（schema `quota-board/config` · version 1）。导出字段白名单 = sourceId / name / host / lowThreshold / enabled，**永不包含 API Key**；decode 对 schema / 版本 / 结构逐项校验，非法输入抛 `IllegalArgumentException`（文案可直接展示）。
+- `MonitorRepository` 新增 `exportConfig` / `importConfig` / `clearHistory`；导入逐条重建实例（Key 留空，待用户补填），未知来源与同来源同名重复条目跳过；`MonitorDao` 新增 `clearHistory` / `clearTrend`。
+- 设置页新增「数据」分组：导出配置（SAF CreateDocument → `quota-board-config.json`）、导入配置（SAF OpenDocument → `ConfigBackup.decode` → `importConfig`）、清空历史（二次点击确认，3s 内有效）。
+- 新增 `ConfigBackupTest` 8 例：往返一致 / 导出不含 Key 字段 / schema 不符 / 版本过新 / 非法 JSON / 缺省字段默认 / 空 sourceId 跳过 / 阈值 clamp。
 
 ## 1.30（2026-12-24）
 

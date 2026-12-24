@@ -479,6 +479,8 @@ CI（GitHub Actions）：`actions/checkout` → JDK 17 + Android SDK → `./grad
 | R8 | 1.27 | M5 第三批：§7 双模式——主指标 AMOUNT 走计费模式（金额 / 今日消耗 / 约 N 天 / 预警线，禁 %、圆环、进度条、倒计时），窗口型走余量模式；新增 `widget_billing_detail/small/wide/large` + buildBilling* 4 个 + sparkBitmap thresholdY；删除 4×2 中尺寸 | `testDebugUnitTest` 全绿 —— ✅ 已达成（1.27 已发） |
 | R9 | 1.28 | 按用户反馈只保留 4×2 大尺寸（余量 / 计费两种模式）；删除 2×1 / 1×1 / 2×2 / 4×1 四规格（provider / layout / info / 预览 / 字符串），onReceive 广播与 advanceAutoCarousel 并入 QuotaWidgetLargeProvider；修复 4×2 余额卡片空白（buildBillingLarge 对 ImageView 调 setTextColor） | build 成功 + `testDebugUnitTest` 全绿 —— ✅ 已达成（1.28 已发） |
 | R10 | 1.29 | 修复 4×2 余额（计费）大卡仍空白：lint `RemoteViewLayout` 指出 `widget_billing_large.xml` 用了 RemoteViews 不允许的 `<View>` 分隔线 → 实例化抛异常、只剩系统 loading 占位；换 `LinearLayout` 分隔线（同 widget_quota_large） | lintDebug 0 error + build 成功 + `testDebugUnitTest` 全绿 —— ✅ 已达成（1.29 已发） |
+| R11 | 1.30 | M5 视觉：Fluid Glass 规范（v1.28+）落地——QBFluid 色板 / 液位映射 / 语义色 / 字阶 / 动效参数；QBFluidLevel · QBFluidBar · QBFluidRing 接入首页 Hero 与详情页 | `testDebugUnitTest` 全绿；余额型无 % / 圆环 / 进度条 / 倒计时 —— ✅ 已达成（1.30 已发） |
+| R12 | 1.31 | M5 数据管理：ConfigBackup 导出 / 导入（schema quota-board/config · 永不含 Key）+ 设置页「数据」分组 + 清空历史 | `testDebugUnitTest` 全绿；导出 JSON 无 Key 字段 —— ✅ 已达成（1.31 已发） |
 | 穿插 | — | 余额型真值回归（真 Key 全字段验证 + 燃尽手算核对，R3 前完成，为解析器重写锁回归基线）；GLM 真实 schema 全字段验证；vivo 后台冻结抽测 | `last_error` 为空，fixture 与真值一致 |
 
 顺序理由：M2 先于 M4（铁律「扩来源排在视觉体系之后」，否则每个新来源复制半成品体验）；真值回归提前到 R3 前（解析器要进新契约重写，先锁行为基线再迁移）。

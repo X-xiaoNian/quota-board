@@ -84,6 +84,10 @@ interface MonitorDao {
     )
     fun trimHistory(id: String, keep: Int)
 
+    /** 数据管理 · 清空全部刷新历史。 */
+    @Query("DELETE FROM monitor_history")
+    fun clearHistory()
+
     // ── trend ──────────────────────────────────────────────────────────
     @Insert
     fun insertTrend(e: MonitorTrendEntity)
@@ -96,6 +100,10 @@ interface MonitorDao {
 
     @Query("DELETE FROM monitor_trend WHERE time < :cutoff")
     fun trimTrend(cutoff: Long)
+
+    /** 数据管理 · 清空全部趋势样本。 */
+    @Query("DELETE FROM monitor_trend")
+    fun clearTrend()
 
     // ── widget bindings ────────────────────────────────────────────────
     @Upsert
