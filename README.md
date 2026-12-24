@@ -1,11 +1,11 @@
 # 余量看板（quota-board）
 
-vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理页。把智谱 GLM Coding Plan、DeepSeek 开放平台、OpenRouter、硅基流动、Moonshot (Kimi) 的额度 / 余额余量放到桌面实时查看，支持多来源、多实例监控，已预留更多用量来源接入。
+vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理页。把智谱 GLM Coding Plan、DeepSeek 开放平台、OpenRouter、硅基流动、Moonshot (Kimi)、OpenCode Go、Command Code 的额度 / 余额余量放到桌面实时查看，支持多来源、多实例监控，已预留更多用量来源接入。
 
 | | |
 |---|---|
 | 包名 | `com.glmquota.widget` |
-| 当前版本 | 1.34（versionCode 36） |
+| 当前版本 | 1.35（versionCode 37） |
 | 技术栈 | Kotlin · Room · WorkManager · KSP，minSdk 26 / targetSdk 35 |
 | 构建 | JDK 17（需 jlink）· Gradle 8.10.2 · AGP 8.x |
 | 版本历史 | [CHANGELOG.md](CHANGELOG.md) · 设计规范 [docs/DESIGN.md](docs/DESIGN.md) |
@@ -31,6 +31,7 @@ vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理
 - **添加监控入口（1.32 修复）**：首页「监控总览」列表末尾与设置页「监控管理」分组都提供「+ 添加监控」（1.20 Compose 改写时旧版 `btn_home_add` 丢失，只剩空态入口）。
 - **可视化洞察（1.33）**：详情页「数据洞察」卡——近 30 天消耗热力日历、今日异常消耗提醒（≥ 7 日中位数 2.5 倍）、余额型 7 日预测线 + 预计触线时间；首页「近 24 小时消耗榜」按余额差 Top 5。
 - **余量型按周额度（1.34）**：余量型热力日历（含异常消耗 / 预测线）改用周窗口剩余百分比日差（不用 5 小时窗口 pct）；首页「消耗榜」纳入余量型「本周周额度已用 %」Top 5（余额型仍按 24h 余额差）。
+- **新来源（1.35）**：OpenCode Go（5 小时 / 每周 / 月度窗口 + Console 预算余额）与 Command Code（5 小时 / 每周窗口 + 积分余额）接入；两者 UI 零改动。
 
 ## 支持的用量来源
 
@@ -41,6 +42,8 @@ vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理
 | OpenRouter | `GET https://openrouter.ai/api/v1/auth/key`（Bearer） | 单 Key 额度（USD）：`limit` 明确时显示剩余额度 + 真实百分比（优先 `limit_remaining`）；`limit` 为空只报已用量、不伪造百分比 | `openrouter.ai` |
 | 硅基流动 | `GET https://api.siliconflow.cn/v1/user/info`（Bearer） | 账户余额（`totalBalance` 优先、回退 `balance`）+ 赠送余额（CNY）；无官方百分比，用预警线换算余量 | `api.siliconflow.cn` |
 | Moonshot (Kimi) | `GET https://api.moonshot.cn/v1/users/me/balance`（Bearer） | 可用余额（`available_balance`，缺省回退 `total_balance`）+ 代金券（CNY）；余额字段字符串 / 数字双兼容 | `api.moonshot.cn` |
+| OpenCode Go | `GET https://opencode.ai/zen/go/v1/usage`（Bearer + `x-opencode-org-id`） | 5 小时 / 每周 / 月度窗口余量（`percent` 为已用，显示 `100 − percent`）；Console 预算 `GET https://opencode.ai/console/api/policies/current-budgets` 汇总 USD 余额 | `opencode.ai` |
+| Command Code | `GET https://api.commandcode.ai/v1/billing/credits`（Bearer，orgId 来自 `/v1/whoami`） | `windowLimits.fiveHour` / `weekly` 窗口余量 `(cap − used) / cap` + `credits` 三项合计积分余额（USD） | `api.commandcode.ai` |
 
 解析器按社区响应样例做了容错（camelCase / snake_case 都认）；原始 JSON 解析失败会存入 `last_error`。接入新来源（1.22 起）：`adapter/SourceSpecs.kt` 的 `SourceRegistry` 追加一份 `SourceSpec` → 实现 `MonitorAdapter`（HTTP + 纯函数解析）→ 配 `ic_source_*` 品牌矢量标与解析 fixture 单测，UI 零改动。
 

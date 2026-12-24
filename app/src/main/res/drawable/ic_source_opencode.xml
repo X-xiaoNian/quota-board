@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- OpenCode Go brand mark: terminal window with a prompt chevron -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M4.5,5h15a1.5,1.5 0 0,1 1.5,1.5v11a1.5,1.5 0 0,1 -1.5,1.5h-15a1.5,1.5 0 0,1 -1.5,-1.5v-11a1.5,1.5 0 0,1 1.5,-1.5z" />
+    <path
+        android:strokeColor="#0C0C0C"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000"
+        android:pathData="M6.8,9.4 L10.2,12 L6.8,14.6" />
+    <path
+        android:strokeColor="#0C0C0C"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M12.2,14.8 L16.4,14.8" />
+</vector>

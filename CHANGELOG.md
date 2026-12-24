@@ -2,7 +2,8 @@
 
 记录 quota-board 的全部版本迭代。新条目追加在最上方；当前版本号见 `app/build.gradle.kts` 的 `versionCode` / `versionName`。发布新版本时同步更新本文件。
 
-- 1.34（2026-12-24）· versionCode 36 ← 当前
+- 1.35（2026-12-24）· versionCode 37 ← 当前
+- 1.34（2026-12-24）· versionCode 36
 - 1.33（2026-12-24）· versionCode 35
 - 1.32（2026-12-24）· versionCode 34
 - 1.31（2026-12-24）· versionCode 33
@@ -28,6 +29,15 @@
 - v1–v8 内部迭代（2026-12-19）
 
 ---
+
+## 1.35（2026-12-24）
+
+### 新来源：OpenCode Go · Command Code（余量型 + 余额型）
+
+- 新增 `OpenCodeGoAdapter`：OpenCode Go 套餐 `GET https://opencode.ai/zen/go/v1/usage`（Bearer，`x-opencode-org-id` 取自 `/console/api/v2/me` 的 workspace.id）→ `rolling` / `weekly` / `monthly` 三窗口余量（`percent` 为已用，显示 `100 − percent`；`rate-limited` 为 100% 已用）；Console 预算 `GET https://opencode.ai/console/api/policies/current-budgets` → `budget_balance`（USD，Σ(limitDollars − spentDollars)）。401 报 AUTH，403 报未开通套餐 AUTH。
+- 新增 `CommandCodeAdapter`：`GET https://api.commandcode.ai/v1/whoami?limits=1` → orgId；`/v1/billing/credits?orgId=…` → `windowLimits.fiveHour` / `weekly` 窗口余量 `(cap − used) / cap` + `credits.{monthlyCredits,purchasedCredits,freeCredits}` 合计 `credits_balance`（USD）；`/v1/billing/subscriptions?orgId=…` → `currentPeriodEnd` 作重置时间。
+- `SourceRegistry` 追加 `OPENCODE`（id `opencode`，名 "OpenCode Go"）与 `COMMANDCODE`（id `commandcode`，名 "Command Code"），capabilities = WINDOW_QUOTA + BALANCE；新增 `ic_source_opencode` / `ic_source_commandcode` 品牌矢量标；`MonitorAdapterRegistry.all` 追加两适配器（UI 零改动）。
+- 新增 `OpenCodeGoAdapterTest` 5 例、`CommandCodeAdapterTest` 4 例（三窗口 / budgets 汇总 / 空数组 / 坏 JSON / 能力断言）。
 
 ## 1.34（2026-12-24）
 

@@ -136,8 +136,42 @@ object SourceRegistry {
         supportsCustomHost = false,
     )
 
+    val OPENCODE = SourceSpec(
+        id = "opencode",
+        displayName = "OpenCode Go",
+        brandMark = R.drawable.ic_source_opencode,
+        brandColor = 0xFF0C0C0C,
+        brandSoftLight = 0xFFF0F0F0,
+        brandSoftDark = 0xFF2A2A2A,
+        capabilities = setOf(Capability.WINDOW_QUOTA, Capability.BALANCE),
+        metricSummary = "5 小时窗口 · 每周窗口 · 月度窗口 · 预算余额",
+        keyHint = "粘贴 OpenCode 个人 API Key（oc_sk_ 开头）",
+        keyPattern = Regex("^oc_(sk|at)_[A-Za-z0-9_-]{16,}$"),
+        keyDocsUrl = "https://opencode.ai/docs/console/go/",
+        keyDocsLabel = "opencode.ai → Console → API Keys",
+        defaultHost = "opencode.ai",
+        supportsCustomHost = false,
+    )
+
+    val COMMANDCODE = SourceSpec(
+        id = "commandcode",
+        displayName = "Command Code",
+        brandMark = R.drawable.ic_source_commandcode,
+        brandColor = 0xFF3B3765,
+        brandSoftLight = 0xFFEDEBF7,
+        brandSoftDark = 0xFF262440,
+        capabilities = setOf(Capability.WINDOW_QUOTA, Capability.BALANCE),
+        metricSummary = "5 小时窗口 · 每周窗口 · 积分余额",
+        keyHint = "粘贴 Command Code API Key（user_ 开头）",
+        keyPattern = Regex("^user_[A-Za-z0-9_-]{10,}$"),
+        keyDocsUrl = "https://commandcode.ai/studio",
+        keyDocsLabel = "commandcode.ai → Studio → API Keys",
+        defaultHost = "api.commandcode.ai",
+        supportsCustomHost = false,
+    )
+
     /** 来源顺序 = 添加监控向导里的选择顺序。 */
-    val all: List<SourceSpec> = listOf(GLM, DEEPSEEK, OPENROUTER, SILICONFLOW, MOONSHOT)
+    val all: List<SourceSpec> = listOf(GLM, DEEPSEEK, OPENROUTER, SILICONFLOW, MOONSHOT, OPENCODE, COMMANDCODE)
 
     fun byId(id: String): SourceSpec? = all.firstOrNull { it.id == id }
 }
