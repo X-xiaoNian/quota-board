@@ -71,6 +71,7 @@ import com.glmquota.widget.ui.components.QBMetricRow
 import com.glmquota.widget.ui.components.QBPrimaryButton
 import com.glmquota.widget.ui.components.QBSecondaryButton
 import com.glmquota.widget.ui.components.QBSparkline
+import com.glmquota.widget.ui.components.QBSectionCard
 import com.glmquota.widget.ui.components.QBStatusChip
 import com.glmquota.widget.ui.qbAnimatedFloat
 import com.glmquota.widget.ui.rememberReducedMotion
@@ -155,6 +156,7 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
     var rows by remember { mutableStateOf<List<MonitorRepository.HomeRow>>(emptyList()) }
     var selectedId by remember { mutableStateOf<String?>(null) }
     var burnState by remember { mutableStateOf<TrendMath.Burn?>(null) }
+    var burnRank by remember { mutableStateOf<List<BurnRank>>(emptyList()) }
     var refreshingAll by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     val syncingText = stringResource(R.string.home_sync_running)
@@ -169,6 +171,19 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
         return TrendMath.burn(samples, System.currentTimeMillis())
     }
 
+    fun computeBurnRank(list: List<MonitorRepository.HomeRow>): List<BurnRank> {
+        val now = System.currentTimeMillis()
+        val since = now - TrendMath.DAY_MS
+        return list.mapNotNull { row ->
+            val primary = row.snapshot?.primary() ?: return@mapNotNull null
+            if (primary.type != MetricType.AMOUNT) return@mapNotNull null
+            val samples = MonitorRepository.trendOf(ctx, row.instance.id, now - TrendMath.DAY_MS * 7)
+                .map { TrendMath.Sample(it.time, it.value ?: 0.0) }
+            val spent = TrendMath.spentSince(samples, since)
+            if (spent <= 0.0) null else BurnRank(row.instance.id, row.instance.name, spent)
+        }.sortedByDescending { it.amount }.take(5)
+    }
+
     fun load() {
         val loaded = MonitorRepository.homeRows(ctx)
         rows = loaded
@@ -178,6 +193,7 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
             ?: loaded.firstOrNull()
         if (sel != null && sel.instance.id != selectedId) selectedId = sel.instance.id
         burnState = computeBurn(loaded.firstOrNull { it.instance.id == selectedId } ?: sel)
+        burnRank = computeBurnRank(loaded)
     }
 
     fun pick(id: String) {
@@ -240,6 +256,10 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
         if (rows.isNotEmpty()) {
             Spacer(Modifier.height(QB.Space.s2))
             SummaryStrip(total = rows.size, attention = attention)
+        }
+        if (burnRank.isNotEmpty()) {
+            Spacer(Modifier.height(QB.Space.s2))
+            BurnRankCard(items = burnRank, onOpen = { openDetail(ctx, it) })
         }
         notice?.let {
             Spacer(Modifier.height(QB.Space.s2))
@@ -953,5 +973,63 @@ private fun needsAttention(row: MonitorRepository.HomeRow): Boolean {
         primary.currentValue < row.instance.lowThreshold
     } else {
         primary.remainingPercent != null && primary.remainingPercent < row.instance.lowThreshold
+    }
+}
+
+// ── 近 24 小时消耗榜（v1.33）────────────────────────────────────────────────
+
+private data class BurnRank(val id: String, val name: String, val amount: Double)
+
+@Composable
+private fun BurnRankCard(items: List<BurnRank>, onOpen: (String) -> Unit) {
+    val qb = LocalQBColors.current
+    val max = items.maxOf { it.amount }.takeIf { it > 0.0 } ?: 1.0
+    QBSectionCard(title = stringResource(R.string.home_burn_rank_title)) {
+        Text(stringResource(R.string.home_burn_rank_note), color = qb.muted, fontSize = QB.Type.caption)
+        Spacer(Modifier.height(QB.Space.s2))
+        items.forEachIndexed { i, it ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(QB.Radius.small))
+                    .clickable { onOpen(it.id) }
+                    .padding(vertical = QB.Space.s1),
+            ) {
+                Text(
+                    "${i + 1}",
+                    color = if (i == 0) qb.warn else qb.caption,
+                    fontSize = QB.Type.caption,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.width(18.dp),
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(it.name, color = qb.ink, fontSize = QB.Type.body, maxLines = 1)
+                    Spacer(Modifier.height(3.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(qb.tile),
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth((it.amount / max).toFloat())
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(qb.btn),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(QB.Space.s3))
+                Text(
+                    QuotaFormat.moneyYuan(it.amount),
+                    color = qb.ink,
+                    fontSize = QB.Type.body,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
     }
 }

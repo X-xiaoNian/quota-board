@@ -59,6 +59,8 @@ import com.glmquota.widget.ui.components.QBDangerButton
 import com.glmquota.widget.ui.components.QBFluidBar
 import com.glmquota.widget.ui.components.QBFluidLevel
 import com.glmquota.widget.ui.components.QBFluidRing
+import com.glmquota.widget.ui.components.QBForecastSpark
+import com.glmquota.widget.ui.components.QBHeatCalendar
 import com.glmquota.widget.ui.components.QBMetricRow
 import com.glmquota.widget.ui.components.QBPrimaryButton
 import com.glmquota.widget.ui.components.QBSectionCard
@@ -109,6 +111,9 @@ private data class DetailState(
     val maxBalance: Double? = null,
     val trendStat: Triple<Int, Double, Double>? = null, // 24h：条数 / 均值 / 最低
     val trendSeries: List<Float> = emptyList(), // 24h pct 序列，供走势图
+    val heat: List<TrendMath.HeatDay> = emptyList(), // v1.33 近 30 天热力日历
+    val spike: TrendMath.Spike? = null, // v1.33 异常消耗提醒
+    val forecast: TrendMath.Forecast? = null, // v1.33 线性回归预测线
     val history: List<com.glmquota.widget.data.MonitorHistoryEntity> = emptyList(),
 )
 
@@ -150,6 +155,16 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
             Triple(daySamples.size, daySamples.average(), daySamples.min().toDouble())
         } else null
         val trendSeries = daySamples.map { it.toFloat() }
+        val heatSamples = MonitorRepository.trendOf(ctx, id, now - TrendMath.DAY_MS * 30)
+            .map {
+                TrendMath.Sample(
+                    it.time,
+                    if (primary?.type == MetricType.AMOUNT) (it.value ?: 0.0) else (it.pct?.toDouble() ?: 0.0),
+                )
+            }
+        val heat = TrendMath.heat(heatSamples, now, 30)
+        val spike = TrendMath.spike(heatSamples, now)
+        val forecast = TrendMath.forecast(heatSamples, now, inst.lowThreshold.toDouble())
         state = DetailState(
             exists = true,
             instance = inst,
@@ -159,6 +174,9 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
             maxBalance = maxBalance,
             trendStat = trendStat,
             trendSeries = trendSeries,
+            heat = heat,
+            spike = spike,
+            forecast = forecast,
             history = MonitorRepository.historyOf(ctx, id, 20),
         )
     }
@@ -366,6 +384,10 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
         }
         Spacer(Modifier.height(QB.Space.s4))
 
+        // ── 数据洞察（v1.33）──────────────────────────────────────
+        InsightSection(state = state, isAmount = primary?.type == MetricType.AMOUNT, low = low)
+        Spacer(Modifier.height(QB.Space.s4))
+
         // ── 刷新历史 ──────────────────────────────────────────────
         QBSectionCard(title = stringResource(R.string.detail_history_title)) {
             if (state.history.isEmpty()) {
@@ -447,6 +469,77 @@ private fun metricTone(qb: com.glmquota.widget.ui.QBColors, m: com.glmquota.widg
         m.remainingPercent != null && m.remainingPercent < low -> qb.warn
         else -> null
     }
+
+// ── 数据洞察（v1.33）：异常消耗 / 热力日历 / 预测线 ──────────────────────────
+
+@Composable
+private fun InsightSection(state: DetailState, isAmount: Boolean, low: Int) {
+    val qb = LocalQBColors.current
+    val fmt: (Double) -> String =
+        if (isAmount) { v -> QuotaFormat.moneyYuan(v) } else { v -> String.format(Locale.US, "%.1f%%", v) }
+    QBSectionCard(title = stringResource(R.string.detail_insight_title)) {
+        val sp = state.spike
+        if (sp != null) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(QB.Radius.input))
+                    .background(qb.warnSoft)
+                    .padding(horizontal = QB.Space.s3, vertical = QB.Space.s2),
+            ) {
+                Text(
+                    stringResource(
+                        R.string.detail_spike_banner,
+                        fmt(sp.todaySpend),
+                        fmt(sp.baseline),
+                        String.format(Locale.US, "%.1f", sp.ratio),
+                    ),
+                    color = qb.warn,
+                    fontSize = QB.Type.caption,
+                )
+            }
+            Spacer(Modifier.height(QB.Space.s3))
+        }
+        val top = state.heat.maxByOrNull { it.spend }?.spend ?: 0.0
+        val total = state.heat.sumOf { it.spend }
+        if (total > 0.0) {
+            Text(
+                stringResource(R.string.detail_heat_summary, fmt(total), fmt(top)),
+                color = qb.muted,
+                fontSize = QB.Type.caption,
+            )
+            Spacer(Modifier.height(QB.Space.s2))
+        }
+        QBHeatCalendar(days = state.heat, fmt = fmt)
+        val f = state.forecast
+        if (f != null) {
+            Spacer(Modifier.height(QB.Space.s3))
+            if (f.daysToThreshold <= 0.0) {
+                Text(stringResource(R.string.detail_forecast_reached), color = qb.warn, fontSize = QB.Type.caption)
+            } else {
+                if (isAmount) {
+                    val spark = state.burn?.spark?.map { it.value.toFloat() } ?: emptyList()
+                    if (spark.size >= 2) {
+                        QBForecastSpark(points = spark, threshold = low.toFloat())
+                        Spacer(Modifier.height(QB.Space.s1))
+                    }
+                }
+                Text(
+                    stringResource(
+                        R.string.detail_forecast_line,
+                        TrendMath.daysLabel(f.daysToThreshold),
+                        QuotaFormat.dateTime(f.atTime),
+                    ),
+                    color = qb.ink,
+                    fontSize = QB.Type.caption,
+                )
+            }
+        } else if (total > 0.0) {
+            Spacer(Modifier.height(QB.Space.s2))
+            Text(stringResource(R.string.detail_forecast_none), color = qb.muted, fontSize = QB.Type.caption)
+        }
+    }
+}
 
 // ── Hero：金额型 ────────────────────────────────────────────────────────────
 

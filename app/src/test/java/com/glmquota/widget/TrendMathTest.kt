@@ -110,4 +110,83 @@ class TrendMathTest {
         assertEquals("约 2 个月", TrendMath.daysLabel(65.0))
         assertEquals("一年以上", TrendMath.daysLabel(400.0))
     }
+
+    // ── v1.33 可视化洞察 ─────────────────────────────────────────────
+
+    @Test
+    fun `v133_热力日历按自然日汇总`() {
+        val samples = listOf(
+            Sample(now - 2 * d, 100.0),
+            Sample(now - d, 90.0),
+            Sample(now - 2 * h, 80.0),
+        )
+        val h = TrendMath.heat(samples, now, 30, zone)
+        assertEquals(30, h.size)
+        assertEquals(10.0, h.last().spend, 1e-9)
+        assertEquals(10.0, h[h.size - 2].spend, 1e-9)
+        for (i in 1 until h.size) assertTrue(h[i].day > h[i - 1].day)
+        assertTrue(h.last().weekday in 1..7)
+        assertEquals(0.0, h[0].spend, 1e-9)
+    }
+
+    @Test
+    fun `v133_异常消耗_今日超过七日中位数2_5倍才触发`() {
+        val day0 = now - 12 * 3600_000L
+        val s = ArrayList<Sample>()
+        var v = 1000.0
+        s.add(Sample(day0 - 8 * d, v))
+        for (i in 7 downTo 1) {
+            v -= 10.0
+            s.add(Sample(day0 - i * d, v))
+        }
+        v -= 50.0
+        s.add(Sample(now - h, v))
+        val sp = TrendMath.spike(s, now, zone)!!
+        assertEquals(50.0, sp.todaySpend, 1e-9)
+        assertEquals(10.0, sp.baseline, 1e-9)
+        assertEquals(5.0, sp.ratio, 1e-9)
+    }
+
+    @Test
+    fun `v133_异常消耗_常规消耗不触发`() {
+        val day0 = now - 12 * 3600_000L
+        val s = ArrayList<Sample>()
+        var v = 1000.0
+        s.add(Sample(day0 - 8 * d, v))
+        for (i in 7 downTo 1) {
+            v -= 10.0
+            s.add(Sample(day0 - i * d, v))
+        }
+        v -= 12.0
+        s.add(Sample(now - h, v))
+        assertNull(TrendMath.spike(s, now, zone))
+    }
+
+    @Test
+    fun `v133_预测线_线性下降按斜率外推`() {
+        val s = (0..6).map { i -> Sample(now - (6 - i) * d, 100.0 - i * 10.0) }
+        val f = TrendMath.forecast(s, now, 20.0)!!
+        assertEquals(-10.0, f.slopePerDay, 1e-6)
+        assertEquals(2.0, f.daysToThreshold, 1e-6)
+        assertEquals(now + 2 * d, f.atTime)
+    }
+
+    @Test
+    fun `v133_预测线_无下降趋势或样本不足则null`() {
+        val flat = (0..6).map { i -> Sample(now - (6 - i) * d, 50.0) }
+        assertNull(TrendMath.forecast(flat, now, 20.0))
+        assertNull(TrendMath.forecast(listOf(Sample(now - d, 50.0), Sample(now, 40.0)), now, 20.0))
+    }
+
+    @Test
+    fun `v133_已跌破预警线_预测天数为0`() {
+        val s = (0..6).map { i -> Sample(now - (6 - i) * d, 100.0 - i * 10.0) }
+        assertEquals(0.0, TrendMath.forecast(s, now, 100.0)!!.daysToThreshold, 1e-9)
+    }
+
+    @Test
+    fun `v133_spentSince只累计区间内负差分`() {
+        val s = (0..6).map { i -> Sample(now - (6 - i) * d, 100.0 - i * 10.0) }
+        assertEquals(30.0, TrendMath.spentSince(s, now - 2 * d), 1e-9)
+    }
 }

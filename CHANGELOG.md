@@ -2,7 +2,8 @@
 
 记录 quota-board 的全部版本迭代。新条目追加在最上方；当前版本号见 `app/build.gradle.kts` 的 `versionCode` / `versionName`。发布新版本时同步更新本文件。
 
-- 1.32（2026-12-24）· versionCode 34 ← 当前
+- 1.33（2026-12-24）· versionCode 35 ← 当前
+- 1.32（2026-12-24）· versionCode 34
 - 1.31（2026-12-24）· versionCode 33
 - 1.30（2026-12-24）· versionCode 32
 - 1.29（2026-12-24）· versionCode 31
@@ -26,6 +27,16 @@
 - v1–v8 内部迭代（2026-12-19）
 
 ---
+
+## 1.33（2026-12-24）
+
+### 可视化洞察：消耗热力日历 · 预测线 · 异常消耗提醒 · 烧钱榜（M5 · R14）
+
+- `TrendMath` 新增 `heat`（近 30 自然日热力日历）、`spike`（今日消耗 ≥ 近 7 日中位数 2.5 倍异常提醒）、`forecast`（近 7 日最小二乘斜率外推测触线天数）、`spentSince`（区间消耗）。
+- 新增 `ui/components/QBInsights.kt`：`QBHeatCalendar`（7 列周对齐、点选当天查看消耗 / 充值）、`QBForecastSpark`（历史折线 + 触线虚线）。
+- 详情页新增「数据洞察」卡：异常消耗横幅、30 天热力日历、余额型预测线 + 预计触线时间。
+- 首页新增「近 24 小时消耗榜」：金额型实例按 24h 余额差降序 Top 5（QBSectionCard）。
+- `TrendMathTest` 新增 7 例（热力日历 / 异常消耗 / 预测线 / spentSince）。
 
 ## 1.32（2026-12-24）
 

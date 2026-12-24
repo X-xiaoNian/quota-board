@@ -129,6 +129,110 @@ object TrendMath {
         else -> "一年以上"
     }
 
+    // ── v1.33 可视化洞察：热力日历 / 异常消耗 / 预测线 / 近 24h 消耗 ────────
+
+    /** 热力日历的一天：day = yyyyMMdd，weekday = 1(周一)…7(周日)。 */
+    data class HeatDay(val day: Int, val spend: Double, val topup: Double, val weekday: Int)
+
+    /** 异常消耗：今日消耗 > 近 7 日（不含今日）中位数 × SPIKE_RATIO。 */
+    data class Spike(val todaySpend: Double, val baseline: Double, val ratio: Double)
+
+    /** 线性回归外推：按近 7 日余额趋势预计多少天后跌破预警线（daysToThreshold）。 */
+    data class Forecast(val daysToThreshold: Double, val atTime: Long, val slopePerDay: Double)
+
+    const val SPIKE_RATIO: Double = 2.5
+
+    /** 近 N 个自然日（含今天）的每日消耗 / 充值，老→新；无波动日补 0。 */
+    fun heat(
+        samples: List<Sample>,
+        now: Long,
+        days: Int = 30,
+        zone: TimeZone = TimeZone.getDefault(),
+    ): List<HeatDay> {
+        val sorted = samples.filter { !it.value.isNaN() && !it.value.isInfinite() }.sortedBy { it.time }
+        val c = Calendar.getInstance(zone)
+        c.timeInMillis = startOfDay(now, zone)
+        c.add(Calendar.DAY_OF_MONTH, -(days - 1))
+        val from = c.timeInMillis
+
+        val spend = HashMap<Int, Double>()
+        val topup = HashMap<Int, Double>()
+        for (i in 1 until sorted.size) {
+            val delta = sorted[i].value - sorted[i - 1].value
+            if (abs(delta) < NOISE || sorted[i].time < from) continue
+            val key = dayIndex(sorted[i].time, zone)
+            if (delta < 0) spend[key] = (spend[key] ?: 0.0) - delta
+            else topup[key] = (topup[key] ?: 0.0) + delta
+        }
+
+        val out = ArrayList<HeatDay>(days)
+        val cc = Calendar.getInstance(zone)
+        cc.timeInMillis = from
+        for (i in 0 until days) {
+            val key = cc.get(Calendar.YEAR) * 10000 + (cc.get(Calendar.MONTH) + 1) * 100 + cc.get(Calendar.DAY_OF_MONTH)
+            val weekday = (cc.get(Calendar.DAY_OF_WEEK) + 5) % 7 + 1
+            out.add(HeatDay(key, spend[key] ?: 0.0, topup[key] ?: 0.0, weekday))
+            cc.add(Calendar.DAY_OF_MONTH, 1)
+        }
+        return out
+    }
+
+    /** 异常消耗：今日花费超过近 7 日中位数的 2.5 倍才触发；无样本/无基线 → null。 */
+    fun spike(samples: List<Sample>, now: Long, zone: TimeZone = TimeZone.getDefault()): Spike? {
+        val h = heat(samples, now, 8, zone)
+        if (h.size < 2) return null
+        val today = h.last().spend
+        val baseline = median(h.dropLast(1).map { it.spend })
+        if (today <= 0.0 || baseline <= 0.0) return null
+        val ratio = today / baseline
+        return if (ratio >= SPIKE_RATIO) Spike(today, baseline, ratio) else null
+    }
+
+    /** 近 7 日余额最小二乘直线外推：斜率为负且 ≥4 个点才给预测。 */
+    fun forecast(samples: List<Sample>, now: Long, threshold: Double): Forecast? {
+        val pts = samples
+            .filter { it.time in (now - 7 * DAY_MS)..now && !it.value.isNaN() && !it.value.isInfinite() }
+            .sortedBy { it.time }
+        if (pts.size < 4) return null
+        val xs = pts.map { (it.time - now).toDouble() / DAY_MS }
+        val ys = pts.map { it.value }
+        val n = pts.size.toDouble()
+        val meanX = xs.sum() / n
+        val meanY = ys.sum() / n
+        var sxx = 0.0
+        var sxy = 0.0
+        for (i in ys.indices) {
+            val dx = xs[i] - meanX
+            sxx += dx * dx
+            sxy += dx * (ys[i] - meanY)
+        }
+        if (sxx <= 1e-12) return null
+        val slope = sxy / sxx
+        if (slope >= 0.0) return null
+        val last = ys.last()
+        val days = if (last <= threshold) 0.0 else (last - threshold) / -slope
+        return Forecast(daysToThreshold = days, atTime = now + (days * DAY_MS).toLong(), slopePerDay = slope)
+    }
+
+    /** 从 since 起的累计消耗（只看负差分，忽略噪声）——烧钱榜用。 */
+    fun spentSince(samples: List<Sample>, since: Long): Double {
+        val sorted = samples.filter { !it.value.isNaN() && !it.value.isInfinite() }.sortedBy { it.time }
+        var total = 0.0
+        for (i in 1 until sorted.size) {
+            if (sorted[i].time < since) continue
+            val delta = sorted[i].value - sorted[i - 1].value
+            if (delta < -NOISE) total -= delta
+        }
+        return total
+    }
+
+    private fun median(xs: List<Double>): Double {
+        if (xs.isEmpty()) return 0.0
+        val s = xs.sorted()
+        val m = s.size / 2
+        return if (s.size % 2 == 0) (s[m - 1] + s[m]) / 2.0 else s[m]
+    }
+
     private fun dayIndex(time: Long, zone: TimeZone): Int {
         val c = Calendar.getInstance(zone)
         c.timeInMillis = time
