@@ -2,7 +2,8 @@
 
 记录 quota-board 的全部版本迭代。新条目追加在最上方；当前版本号见 `app/build.gradle.kts` 的 `versionCode` / `versionName`。发布新版本时同步更新本文件。
 
-- 1.26（2026-12-22）· versionCode 28 ← 当前
+- 1.27（2026-12-24）· versionCode 29 ← 当前
+- 1.26（2026-12-22）· versionCode 28
 - 1.25（2026-12-22）· versionCode 27
 - 1.24（2026-12-22）· versionCode 26
 - 1.23（2026-12-22）· versionCode 25
@@ -20,6 +21,17 @@
 - v1–v8 内部迭代（2026-12-19）
 
 ---
+
+## 1.27（2026-12-24）
+
+### 小组件「余量模式 / 计费模式」双版式（M5 · R8）
+
+- 同一规格按主指标类型自动选版式：主指标 `MetricType.AMOUNT`（余额型）→ 计费模式（只谈钱：金额 / 今日消耗 / 约 N 天 / 预警线，不出现 %、圆环、进度条、倒计时）；窗口型百分比 → 余量模式（原版式）。
+- 新增 4 套计费版式（`widget_billing_detail` / `widget_billing_small` / `widget_billing_wide` / `widget_billing_large`），2×2 复用余额专用卡 `widget_balance_dash`；`WidgetRenderer` 增 `buildBillingDetail` / `buildBillingSmall` / `buildBillingWide` / `buildBillingLarge`，按 `primary.isBalance` 自动分发。
+- 2×1 详细 · 计费：大金额 + 今日消耗 + 约 N 天 + 预警线 + 刷新键；1×1 · 计费：大金额 + 约 N 天（无圆环）；4×1 横条 · 计费：金额 + 7 天 spark（含预警阈值虚线）+ 燃尽行；4×2 大尺寸 · 计费：大金额 + 约 N 天 + 7 天面积图 + 四格指标行（今日 / 日均 / 今日充值 / 预警线）。
+- `sparkBitmap` 增 `thresholdY` 参数：余额型 spark 上叠加预警线虚线。
+- **删除 4×2 中尺寸**（`QuotaWidgetMediumProvider` / `widget_quota_medium.xml` / `quota_widget_info_medium.xml` / `widget_preview_medium.png`）——版位与 4×2 大尺寸重叠；小组件数 6 → 5 规格。
+- README / DESIGN §6 同步为「5 种规格 × 两种模式」。
 
 ## 1.26（2026-12-22）
 

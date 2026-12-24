@@ -12,7 +12,7 @@ import android.widget.Toast
 import com.glmquota.widget.data.MonitorRepository
 import com.glmquota.widget.data.RefreshEngine
 
-/** 2×1 详细卡片：5 小时主指标 + 剩余数值 + 重置倒计时 + 周窗口小字 + 刷新按钮。 */
+/** 2×1 详细卡片：余量模式（5 小时主指标 + 剩余数值 + 重置倒计时 + 周窗口小字） / 计费模式（大金额 + 今日 + 约 N 天 + 预警线）。 */
 class QuotaWidgetProvider : AppWidgetProvider() {
 
     override fun onUpdate(
@@ -101,7 +101,6 @@ class QuotaWidgetProvider : AppWidgetProvider() {
                     QuotaWidgetSmallProvider::class.java,
                     QuotaWidgetDashboardProvider::class.java,
                     QuotaWidgetWideProvider::class.java,
-                    QuotaWidgetMediumProvider::class.java,
                     QuotaWidgetLargeProvider::class.java,
                 )
                 for (cls in providers) {

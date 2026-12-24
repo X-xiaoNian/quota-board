@@ -8,7 +8,7 @@
 
 ## 0. 诊断：半成品感的来源（证据清单）
 
-当前版本功能链路已通（多实例、加密、刷新引擎、六规格小组件），但每一层都停在「能用」而没到「完整」。按层列出证据，后续章节逐条对应。
+当前版本功能链路已通（多实例、加密、刷新引擎、五规格小组件），但每一层都停在「能用」而没到「完整」。按层列出证据，后续章节逐条对应。
 
 | 层 | 现状证据 | 用户感受 |
 |---|---|---|
@@ -53,7 +53,7 @@
 ## 2. 信息架构（目标态）
 
 ```
-桌面小组件 (6 规格) ──点击──▶ 详情页（单实例）
+桌面小组件 (5 规格) ──点击──▶ 详情页（单实例）
                                  │
 首页 ◀── 返回 ────────────────────┤
   ├─ 顶栏：状态点 · N 个异常 · 刷新 · 设置
@@ -351,7 +351,7 @@ sealed class AdapterError {
 
 ---
 
-## 7. 小组件 v2 🔶（1.25 落地 1×1 大金额 / 2×2 多实例四格 / 4×2 余额面积图 / 全规格点击直达详情；1.26 落地 2×1 迷你趋势 / 2×2 单实例余额专用卡；「约 N 天」角标、页头摘要行顺延）
+## 7. 小组件 v2 🔶（1.25 落地 1×1 大金额 / 2×2 多实例四格 / 4×2 余额面积图 / 全规格点击直达详情；1.26 落地 2×1 迷你趋势 / 2×2 单实例余额专用卡；1.27 落地「余量模式 / 计费模式」双版式 4 套并删除 4×2 中尺寸；「约 N 天」角标、页头摘要行顺延）
 
 设计约束不变：RemoteViews、无动画、按规格（1×1 / 2×1 / 2×2 / 4×1 / 4×2）与绑定模式（单实例 / 轮播）。改动点：
 
@@ -393,7 +393,7 @@ com.glmquota.widget
 │  ├─ detail/     MonitorDetailActivity + ViewModel
 │  ├─ settings/   SettingsActivity
 │  └─ widgetcfg/  WidgetConfigActivity
-├─ widget/        6 × Provider, WidgetRenderer, WidgetStyle, WidgetUpdater
+├─ widget/        5 × Provider, WidgetRenderer, WidgetStyle, WidgetUpdater
 └─ ui/            QB（token）, components（§5.3）, motion, theme
 ```
 
@@ -476,6 +476,7 @@ CI（GitHub Actions）：`actions/checkout` → JDK 17 + Android SDK → `./grad
 | R5 | 1.24 | M4 收尾：§4.5 旧链路合并（GlmAdapter 内置 HTTP + 解析、删 QuotaApi / QuotaSource / DeepSeekParser / detailText、QuotaStore→WidgetPrefs 零迁移、v9 直升迁移并入 ensureMigrated 头部、组件刷新判断改库状态、DeepSeekParserTest→DeepSeekAdapterTest） | 五来源单链路；`testDebugUnitTest` 全绿；升级零迁移 —— ✅ 已达成（1.24 已发） |
 | R6 | 1.25 | M5 第一批：§7 余额型版式 1×1 大金额 / 2×2 多实例四格（≥2 实例切网格、点击直达详情、余格空位）/ 4×2 余额 7 天面积图（折线 + 填充，样本 <2 隐藏）/ 六规格卡片主点击直达实例详情 | `testDebugUnitTest` 全绿；单实例规格行为不变 —— ✅ 已达成（1.25 已发） |
 | R7 | 1.26 | M5 第二批：§7 2×1 余额迷你趋势（进度条位 7 天折线）、2×2 单实例余额专用卡（大金额 + 面积图 + 四格指标带：预警线 / 距预警 / 今日 / 可用）、`sparkBitmap` / `balanceBurn` 重构收敛三处重复 | `testDebugUnitTest` 全绿；百分比型行为不变 —— ✅ 已达成（1.26 已发；「约 N 天」角标 / 页头摘要行顺延 R8） |
+| R8 | 1.27 | M5 第三批：§7 双模式——主指标 AMOUNT 走计费模式（金额 / 今日消耗 / 约 N 天 / 预警线，禁 %、圆环、进度条、倒计时），窗口型走余量模式；新增 `widget_billing_detail/small/wide/large` + buildBilling* 4 个 + sparkBitmap thresholdY；删除 4×2 中尺寸 | `testDebugUnitTest` 全绿 —— ✅ 已达成（1.27 已发） |
 | 穿插 | — | 余额型真值回归（真 Key 全字段验证 + 燃尽手算核对，R3 前完成，为解析器重写锁回归基线）；GLM 真实 schema 全字段验证；vivo 后台冻结抽测 | `last_error` 为空，fixture 与真值一致 |
 
 顺序理由：M2 先于 M4（铁律「扩来源排在视觉体系之后」，否则每个新来源复制半成品体验）；真值回归提前到 R3 前（解析器要进新契约重写，先锁行为基线再迁移）。

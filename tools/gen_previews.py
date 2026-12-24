@@ -119,39 +119,6 @@ def wide():
     img.save(OUT + r"\widget_preview_wide.png")
 
 
-def medium():
-    # 4x2 v6 设计稿
-    w, h = 960, 294
-    img = Image.new("RGBA", (w, h), BG)
-    d = ImageDraw.Draw(img)
-    glass(d, (1, 1, w - 2, h - 2), 46)
-
-    mark(d, 28, 18, 40)
-    d.text((78, 20), "GLM 余量", font=font(26, bold=True), fill=INK)
-    d.text((210, 24), "/ 5 小时窗口", font=font(18), fill=MUTED)
-    # refresh chip (right)
-    def chip(x, y):
-        d.rounded_rectangle((x, y, x + 52, y + 52), radius=16, fill="#F1F4F9")
-        d.text((x + 16, y + 4), "↻", font=symfont(32), fill=MUTED)
-    chip(w - 72, 14)
-
-    d.text((28, 74), "99%", font=font(68, bold=True), fill=GOOD)
-    d.text((28, 156), "当前剩余", font=font(18), fill=MUTED)
-
-    d.text((230, 76), "剩余额度", font=font(20, bold=True), fill="#596579")
-    rtext(d, w - 100, 76, "1,977 / 2,000", font(20, True), "#354256")
-    d.rounded_rectangle((230, 118, w - 100, 132), radius=7, fill=TRACK)
-    d.rounded_rectangle((230, 118, 230 + int((w - 330) * 0.99), 132), radius=7, fill=BRAND)
-    d.text((230, 142), "约 4 小时 22 分后重置", font=font(16), fill=MUTED)
-    rtext(d, w - 100, 142, "每周 88%", font(16), MUTED)
-    chip(w - 72, 108)
-
-    d.line((24, 196, w - 24, 196), fill=LINE, width=2)
-    d.text((24, 212), "lite · 连接正常", font=font(16), fill="#8993A2")
-    rtext(d, w - 24, 212, "更新于 19:30", font(16), "#8993A2")
-    img.save(OUT + r"\widget_preview_medium.png")
-
-
 def large():
     # 4x3 v6 设计稿
     w, h = 1100, 270
@@ -194,6 +161,5 @@ if __name__ == "__main__":
     small()
     dashboard()
     wide()
-    medium()
     large()
     print("ok")

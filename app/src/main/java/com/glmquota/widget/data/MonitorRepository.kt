@@ -4,9 +4,8 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import com.glmquota.widget.QuotaSnapshot
- import com.glmquota.widget.QuotaWidgetDashboardProvider
+import com.glmquota.widget.QuotaWidgetDashboardProvider
 import com.glmquota.widget.QuotaWidgetLargeProvider
-import com.glmquota.widget.QuotaWidgetMediumProvider
 import com.glmquota.widget.QuotaWidgetProvider
 import com.glmquota.widget.QuotaWidgetSmallProvider
 import com.glmquota.widget.QuotaWidgetWideProvider
@@ -287,7 +286,6 @@ object MonitorRepository {
             QuotaWidgetSmallProvider::class.java,
             QuotaWidgetDashboardProvider::class.java,
             QuotaWidgetWideProvider::class.java,
-            QuotaWidgetMediumProvider::class.java,
             QuotaWidgetLargeProvider::class.java,
         )
         val now = System.currentTimeMillis()
