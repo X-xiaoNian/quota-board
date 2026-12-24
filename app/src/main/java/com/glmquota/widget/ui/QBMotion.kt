@@ -3,9 +3,14 @@ package com.glmquota.widget.ui
 import android.app.Activity
 import android.content.Context
 import android.provider.Settings
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
@@ -35,6 +40,27 @@ object QBMotion {
 
     /** 仪表盘（圆环）。 */
     const val GAUGE = 650
+
+    // ── Fluid Glass 动效时长（v1.30 · §4.2） ───────────────────────────────
+
+    /** 数字与液位联动（沿用 650ms 的同一时长）。 */
+    const val LIQUID = 650
+
+    /** 卡片入场（单卡 320ms，间隔 45ms，底部上浮 12dp + alpha 0→1）。 */
+    const val CARD_ENTER = 320
+    const val CARD_STAGGER = 45
+
+    /** 刷新中循环高光带。 */
+    const val LOADING_CYCLE = 1400
+
+    /** 刷新成功（液面轻回弹 + 顶部高光闪亮 1 次）。 */
+    const val SUCCESS = 900
+
+    /** 刷新失败（横向阻尼微震 ±4dp × 2）。 */
+    const val ERROR_SHAKE = 320
+
+    /** 刷新冷却秒数（按钮描边按剩余比例逆时针收缩）。 */
+    const val COOLDOWN_SECONDS = 60
 
     private const val PREFS = "glm_quota_prefs"
     private const val KEY = "motion_reduce"
@@ -73,6 +99,20 @@ object QBMotion {
         @Suppress("DEPRECATION")
         activity.overridePendingTransition(R.anim.qb_pop_enter, R.anim.qb_pop_exit)
     }
+
+    // ── Fluid Glass 物理曲线（v1.30 · §4.1） ───────────────────────────────
+
+    /** 筛选胶囊滑动、按钮按压回弹：spring(dampingRatio = 0.72, stiffness = 420)。 */
+    fun <T> springSnappy(): SpringSpec<T> = spring(dampingRatio = 0.72f, stiffness = 420f)
+
+    /** 液位高度变化、数字滚动、卡片展开：spring(dampingRatio = 0.80, stiffness = 220)。 */
+    fun <T> springFluid(): SpringSpec<T> = spring(dampingRatio = 0.80f, stiffness = 220f)
+
+    /** 颜色状态切换 / 透明度渐变：tween(280, FastOutSlowInEasing)。 */
+    fun <T> easeStandard(): TweenSpec<T> = tween(280, easing = FastOutSlowInEasing)
+
+    /** 错误胶囊收起 / 旧快照淡出：tween(180, FastOutLinearInEasing)。 */
+    fun <T> easeExit(): TweenSpec<T> = tween(180, easing = FastOutLinearInEasing)
 }
 
 /** 组合内读取减少动效开关（每次进入组合读取一次）。 */

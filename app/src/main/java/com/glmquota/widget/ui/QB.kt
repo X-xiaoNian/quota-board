@@ -2,6 +2,7 @@ package com.glmquota.widget.ui
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -49,6 +50,52 @@ object QB {
         fun numeric(size: TextUnit): TextStyle = TextStyle(
             fontSize = size,
             fontFeatureSettings = "tnum",
+        )
+    }
+
+    /**
+     * Fluid Glass 字阶（v1.30 · §2）：六档，全部启用 tabular-nums（tnum），
+     * 数值滚动时不产生水平抖动。金额符号（¥ / $）建议缩到 70% 字号并基线对齐。
+     */
+    object Typography {
+        val metricHero: TextStyle = TextStyle(
+            fontSize = 32.sp,
+            lineHeight = 36.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.5).sp,
+            fontFeatureSettings = "tnum",
+        )
+        val metricCard: TextStyle = TextStyle(
+            fontSize = 24.sp,
+            lineHeight = 28.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.3).sp,
+            fontFeatureSettings = "tnum",
+        )
+        val metricCompact: TextStyle = TextStyle(
+            fontSize = 18.sp,
+            lineHeight = 22.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.2).sp,
+            fontFeatureSettings = "tnum",
+        )
+        val cardTitle: TextStyle = TextStyle(
+            fontSize = 15.sp,
+            lineHeight = 20.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.sp,
+        )
+        val body: TextStyle = TextStyle(
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.Normal,
+            letterSpacing = 0.sp,
+        )
+        val caption: TextStyle = TextStyle(
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.2.sp,
         )
     }
 

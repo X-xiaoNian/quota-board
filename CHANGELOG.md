@@ -2,7 +2,8 @@
 
 记录 quota-board 的全部版本迭代。新条目追加在最上方；当前版本号见 `app/build.gradle.kts` 的 `versionCode` / `versionName`。发布新版本时同步更新本文件。
 
-- 1.29（2026-12-24）· versionCode 31 ← 当前
+- 1.30（2026-12-24）· versionCode 32 ← 当前
+- 1.29（2026-12-24）· versionCode 31
 - 1.28（2026-12-24）· versionCode 30
 - 1.27（2026-12-24）· versionCode 29
 - 1.26（2026-12-22）· versionCode 28
@@ -23,6 +24,16 @@
 - v1–v8 内部迭代（2026-12-19）
 
 ---
+
+## 1.30（2026-12-24）
+
+### Fluid Glass：余额型液面 + 语义色板 + 动效参数（v1.28+ 规范落地）
+
+- 新增 `ui/QBFluid.kt`：Fluid 色板（light/dark：surfaceCanvas / glassBase / glassStrokeTop·Bottom / glassShadow / textPrimary·Secondary·Muted）、不透明度档位 `alpha`（80/94/100）、语义色 Tone（HEALTHY / CAUTION / ALERT / STALE）、`quotaLevel` / `amountLevel`（safeCeiling = max(threshold×5, balance)）/ `warningLine`、`stateOf` 阈值判定、Wave 参数与 5 档静态液位。
+- 新增 `ui/components/QBFluidViz.kt`：`QBFluidLevel`（液面高度 + 柔和波纹线 + 预警水位线）、`QBFluidBar`（能量条）、`QBFluidRing`（液态圆环）。
+- `ui/QB.kt` 补 `QB.Typography` 字阶（metricHero / metricCard / metricCompact / cardTitle / body / caption，全部 tnum）；`ui/QBMotion.kt` 补 springSnappy / springFluid / easeStandard / easeExit 与 LIQUID / CARD_ENTER / CARD_STAGGER / LOADING_CYCLE / SUCCESS / ERROR_SHAKE / COOLDOWN_SECONDS。
+- 首页 Hero 额度卡（QBFluidRing + QBFluidBar）、Hero 余额卡（QBFluidLevel 液面 + 预警水位线）、详情页 AmountHero / PercentHero 全部接入；余额型不再出现 % / 圆环 / 进度条 / 倒计时。
+- 新增 `QBFluidTest` 单测（液位映射 / 状态 / 不透明度 / Wave 常量）；[docs/DESIGN.md](docs/DESIGN.md) 新增 §9 Fluid Glass。
 
 ## 1.29（2026-12-24）
 

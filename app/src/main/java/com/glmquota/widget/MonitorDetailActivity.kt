@@ -50,16 +50,18 @@ import com.glmquota.widget.data.RefreshEngine
 import com.glmquota.widget.data.TrendMath
 import com.glmquota.widget.ui.LocalQBColors
 import com.glmquota.widget.ui.QB
+import com.glmquota.widget.ui.QBFluid
 import com.glmquota.widget.ui.QBMotion
 import com.glmquota.widget.ui.QBState
 import com.glmquota.widget.ui.QBTheme
 import com.glmquota.widget.ui.components.QBBrandBadge
 import com.glmquota.widget.ui.components.QBDangerButton
-import com.glmquota.widget.ui.components.QBGauge
+import com.glmquota.widget.ui.components.QBFluidBar
+import com.glmquota.widget.ui.components.QBFluidLevel
+import com.glmquota.widget.ui.components.QBFluidRing
 import com.glmquota.widget.ui.components.QBMetricRow
 import com.glmquota.widget.ui.components.QBPrimaryButton
 import com.glmquota.widget.ui.components.QBSectionCard
-import com.glmquota.widget.ui.components.QBSlimBar
 import com.glmquota.widget.ui.components.QBSparkline
 import com.glmquota.widget.ui.rememberReducedMotion
 import java.util.Locale
@@ -466,31 +468,28 @@ private fun AmountHero(state: DetailState, cur: Double, low: Int, reduced: Boole
         }
         Spacer(Modifier.height(QB.Space.s2))
         val maxBal = state.maxBalance
-        if (maxBal != null && maxBal > 0) {
-            val frac = (cur / maxBal).coerceIn(0.0, 1.0)
-            QBSlimBar(
-                fraction = frac.toFloat(),
-                height = 8.dp,
-                fill = when {
-                    cur < 0 -> qb.err
-                    cur < low -> qb.warn
-                    else -> qb.btn
-                },
-                reduced = reduced,
-            )
-            Spacer(Modifier.height(QB.Space.s2))
-            Text(
-                "峰值 " + QuotaFormat.moneyYuan(maxBal) + " · 预警线 " + QuotaFormat.moneyYuan(low.toDouble()),
-                color = qb.caption,
-                fontSize = QB.Type.caption,
-            )
-        } else {
-            Text(
-                "预警线 " + QuotaFormat.moneyYuan(low.toDouble()),
-                color = qb.caption,
-                fontSize = QB.Type.caption,
-            )
-        }
+        Spacer(Modifier.height(QB.Space.s3))
+        QBFluidLevel(
+            level = QBFluid.amountLevel(cur, low.toDouble()),
+            tone = QBFluid.toneFor(
+                daysLeft = state.burn?.daysLeft(cur, low.toDouble()),
+                threshold = low.toFloat(),
+                negative = cur < 0,
+            ),
+            warningLine = QBFluid.warningLine(low.toDouble(), cur),
+            height = 64.dp,
+            reduced = reduced,
+        )
+        Spacer(Modifier.height(QB.Space.s2))
+        Text(
+            if (maxBal != null && maxBal > 0) {
+                "峰值 " + QuotaFormat.moneyYuan(maxBal) + " · 预警线 " + QuotaFormat.moneyYuan(low.toDouble())
+            } else {
+                "预警线 " + QuotaFormat.moneyYuan(low.toDouble())
+            },
+            color = qb.caption,
+            fontSize = QB.Type.caption,
+        )
         val spark = state.burn?.spark?.map { it.value.toFloat() } ?: emptyList()
         if (spark.size >= 2) {
             Spacer(Modifier.height(QB.Space.s3))
@@ -526,20 +525,26 @@ private fun PercentHero(
     val qb = LocalQBColors.current
     QBSectionCard(title = stringResource(R.string.home_cap_quota)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            QBGauge(
+            QBFluidRing(
                 percent = primaryRemainingPct(primary)?.toFloat(),
                 label = label?.ifBlank { null } ?: "剩余",
+                tone = QBFluid.toneFor(
+                    percent = primaryRemainingPct(primary)?.toFloat(),
+                    threshold = low.toFloat(),
+                ),
                 size = 84.dp,
                 stroke = 8.dp,
-                ring = if (primaryRemainingPct(primary)?.let { it < low } == true) qb.warn else null,
                 reduced = reduced,
             )
             Spacer(Modifier.width(QB.Space.s4))
             Column(Modifier.weight(1f)) {
-                QBSlimBar(
+                QBFluidBar(
                     fraction = ((primaryRemainingPct(primary) ?: 0.0) / 100.0).toFloat(),
+                    tone = QBFluid.toneFor(
+                        percent = primaryRemainingPct(primary)?.toFloat(),
+                        threshold = low.toFloat(),
+                    ),
                     height = 8.dp,
-                    fill = if (primaryRemainingPct(primary)?.let { it < low } == true) qb.warn else qb.btn,
                     reduced = reduced,
                 )
                 Spacer(Modifier.height(QB.Space.s2))
@@ -573,10 +578,13 @@ private fun PercentHero(
                             )
                         }
                         Spacer(Modifier.height(QB.Space.s1))
-                        QBSlimBar(
+                        QBFluidBar(
                             fraction = ((it.remainingPercent ?: 0.0) / 100.0).toFloat(),
+                            tone = QBFluid.toneFor(
+                                percent = it.remainingPercent?.toFloat(),
+                                threshold = low.toFloat(),
+                            ),
                             height = 7.dp,
-                            fill = if ((it.remainingPercent ?: 100.0) < low) qb.warn else qb.btn,
                             reduced = reduced,
                         )
                     }

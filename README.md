@@ -5,7 +5,7 @@ vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理
 | | |
 |---|---|
 | 包名 | `com.glmquota.widget` |
-| 当前版本 | 1.29（versionCode 31） |
+| 当前版本 | 1.30（versionCode 32） |
 | 技术栈 | Kotlin · Room · WorkManager · KSP，minSdk 26 / targetSdk 35 |
 | 构建 | JDK 17（需 jlink）· Gradle 8.10.2 · AGP 8.x |
 | 版本历史 | [CHANGELOG.md](CHANGELOG.md) · 设计规范 [docs/DESIGN.md](docs/DESIGN.md) |
@@ -26,6 +26,7 @@ vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理
 - **安全**：API Key 用 AndroidKeyStore 主密钥 AES-256-GCM 加密后存 Room，明文仅驻内存；权限仅自声明 `INTERNET` 与 `POST_NOTIFICATIONS`（预警通知用，Android 13+ 进首页时请求一次）。
 - **外观**：主题三选一（跟随系统 / 浅色 / 深色）、背景不透明度三档（通透 80 / 标准 94 / 不透明）；「跟随系统」档同时参考壁纸明暗，系统 / 壁纸变化即时全量重绘。
 - **动效**：数字滚动与进度条联动（ValueAnimator 650ms）、刷新状态四态反馈（刷新中 / ✓ 已更新 / ⚠ 更新失败）、卡片入场动画、低余量预警（阈值可配，默认 20）。
+- **Fluid Glass（1.30）**：液态玻璃语义色板 + 液位映射。窗口型用液态圆环 / 能量条；余额型只用「液面高度 + 柔和波纹线 + 预警水位线」，不出现 % / 圆环 / 进度条 / 倒计时。详见 [docs/DESIGN.md](docs/DESIGN.md) §9。
 
 ## 支持的用量来源
 

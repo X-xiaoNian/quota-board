@@ -58,15 +58,17 @@ import com.glmquota.widget.data.RefreshEngine
 import com.glmquota.widget.data.TrendMath
 import com.glmquota.widget.ui.LocalQBColors
 import com.glmquota.widget.ui.QB
+import com.glmquota.widget.ui.QBFluid
 import com.glmquota.widget.ui.QBMotion
 import com.glmquota.widget.ui.QBState
 import com.glmquota.widget.ui.QBTheme
 import com.glmquota.widget.ui.components.QBBrandBadge
-import com.glmquota.widget.ui.components.QBGauge
+import com.glmquota.widget.ui.components.QBFluidBar
+import com.glmquota.widget.ui.components.QBFluidLevel
+import com.glmquota.widget.ui.components.QBFluidRing
 import com.glmquota.widget.ui.components.QBInlineNotice
 import com.glmquota.widget.ui.components.QBMetricRow
 import com.glmquota.widget.ui.components.QBPrimaryButton
-import com.glmquota.widget.ui.components.QBSlimBar
 import com.glmquota.widget.ui.components.QBSparkline
 import com.glmquota.widget.ui.components.QBStatusChip
 import com.glmquota.widget.ui.qbAnimatedFloat
@@ -501,9 +503,14 @@ private fun HeroQuotaCard(row: MonitorRepository.HomeRow, reduced: Boolean, onRe
         }
         Spacer(Modifier.height(QB.Space.s3))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            QBGauge(
+            QBFluidRing(
                 percent = pct?.toFloat(),
                 label = stringResource(R.string.home_gauge_caption),
+                tone = QBFluid.toneFor(
+                    percent = pct?.toFloat(),
+                    threshold = low.toFloat(),
+                    failed = state == HeroState.FAIL,
+                ),
                 size = 118.dp,
                 stroke = 9.dp,
                 reduced = reduced,
@@ -549,9 +556,12 @@ private fun HeroQuotaCard(row: MonitorRepository.HomeRow, reduced: Boolean, onRe
                         Text(QuotaFormat.resetText(m.resetAt), color = qb.caption, fontSize = QB.Type.caption)
                     }
                     Spacer(Modifier.height(4.dp))
-                    QBSlimBar(
+                    QBFluidBar(
                         fraction = ((m.remainingPercent ?: 0.0) / 100.0).toFloat(),
-                        fill = if (m.remainingPercent != null && m.remainingPercent < low) qb.warn else qb.btn,
+                        tone = QBFluid.toneFor(
+                            percent = m.remainingPercent?.toFloat(),
+                            threshold = low.toFloat(),
+                        ),
                         reduced = reduced,
                     )
                     Spacer(Modifier.height(2.dp))
@@ -656,6 +666,22 @@ private fun HeroBalanceCard(
             color = qb.caption,
             fontSize = QB.Type.caption,
         )
+        if (cur != null && low > 0) {
+            // 余额型：不出现 % / 圆环 / 进度条 / 倒计时 —— 只用液面高度 + 预警水位线
+            Spacer(Modifier.height(QB.Space.s3))
+            QBFluidLevel(
+                level = QBFluid.amountLevel(cur, low.toDouble()),
+                tone = QBFluid.toneFor(
+                    daysLeft = leftDays,
+                    threshold = low.toFloat(),
+                    negative = cur < 0,
+                    failed = state == HeroState.FAIL,
+                ),
+                height = 56.dp,
+                reduced = reduced,
+                warningLine = QBFluid.warningLine(low.toDouble(), cur),
+            )
+        }
         granted?.let {
             Spacer(Modifier.height(QB.Space.s1))
             QBMetricRow(

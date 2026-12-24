@@ -138,3 +138,60 @@
 - [x] 组件库首批 10 件入库，设置页为首个全量消费者；添加页徽标 + 组件委托。
 - [x] Toast 清零（设置页内联通知）；本文与代码一致（token 表逐值核对）。
 - [x] 首页 / 详情 / 绑定迁 Compose、QB.Motion 动效、六态 UI 全面启用（1.20 落地；1.21 补 Hero 去重 / 详情余量重排 / 24h 趋势图）。
+
+## 9. Fluid Glass 视觉与动效（v1.30，`ui/QBFluid.kt` + `ui/components/QBFluidViz.kt`）
+
+> 定位 **Kinetic Fluid Glass（动能液态玻璃）**：通透但不飘、灵动但不吵。
+> 核心原则：**余额型（AMOUNT）保持克制** —— 不出现 %、圆环、进度条、倒计时，统一用「液面高度 + 柔和波纹线」；
+> **窗口型（QUOTA）** 可用液态圆环（QBFluidRing）与能量条（QBFluidBar）。
+
+### 9.1 色板（`QBFluid.light` / `QBFluid.dark`）
+
+| Token | Light | Dark | 用途 |
+|---|---|---|---|
+| surfaceCanvas | #F3F6FA | #0B0F14 | 页面底层画布 |
+| glassBase | #FFFFFF | #121821 | 卡片底色（叠用户不透明度档位） |
+| glassStrokeTop | #FFFFFF @85% | #FFFFFF @22% | 顶部 1dp 高光描边（渐变起点） |
+| glassStrokeBottom | #D7E2EE @60% | #FFFFFF @4% | 底部描边（渐变终点） |
+| glassShadow | #0F2942 @8% | #000000 @45% | 柔和弥散阴影 |
+| textPrimary | #0E1726 | #EEF3F8 | 主金额 / 主百分比 / 标题 |
+| textSecondary | #526075 | #94A3B8 | 日均消耗 / 燃尽说明 |
+| textMuted | #7C8B9E | #64748B | 更新时间 / 冷却倒计时 |
+
+不透明度档位（沿用设置页）：通透 80 → 0.80f，标准 94 → 0.94f（默认），不透明 100 → 1.00f；`QBFluid.alpha(percent)`。
+
+### 9.2 语义色（`QBFluid.Tone(start, end, glow)`）
+
+| 状态 | 渐变起点 | 渐变终点 | 辉光 | 触发 |
+|---|---|---|---|---|
+| HEALTHY | #22D3EE | #10B981 | #22D3EE @28% | 额度 > 40% 或 燃尽 > 7 天 |
+| CAUTION | #FBBF24 | #F59E0B | #F59E0B @26% | 额度 21–40% 或 燃尽 4–7 天 |
+| ALERT | #FB7185 | #EF4444 | #F43F5E @36% | 额度 ≤ 阈值（默认 20%）/ 转负 / 燃尽 ≤ 3 天 |
+| STALE | #94A3B8 | #64748B | 无 | 刷新失败保留上次快照 |
+
+`QBFluid.stateOf(percent, daysLeft, threshold = 20f, negative, failed)` → `QBFluid.toneFor(...)`；多信号取最坏。
+
+### 9.3 液位映射（`QBFluid`）
+
+- 窗口型 `quotaLevel(pct)`：`clamp(pct / 100, 0, 1)`；0 → 0（空液位，只留 2dp 底座描边）；`0 < level < 0.08` → 抬到 0.08；其余真实比例。
+- 余额型 `amountLevel(balance, threshold)`：`safeCeiling = max(threshold × 5, balance)`；`balance <= 0` → 0；否则 `clamp(balance / safeCeiling, 0.08, 1)`；`warningLine = threshold / safeCeiling` 为 1dp 虚线「预警水位线」。
+- 波纹（`QBFluid.Wave`）：正常 振幅 2.5dp / 波长 1.25× 卡宽 / 周期 4200ms；刷新 4.5dp / 1800ms（叠加 Shimmer）。小组件静态 5 档 0/20/45/75/100（`STATIC_LEVELS`，不在后台推进帧）。
+- 组件：`QBFluidLevel`（液面）、`QBFluidBar`（能量条）、`QBFluidRing`（液态圆环）。
+  接入：首页 Hero 额度卡（圆环 + 窗口能量条）、Hero 余额卡（液面 + 预警水位线）、详情页 AmountHero / PercentHero。
+
+### 9.4 字阶（`QB.Typography`，全部 tnum）
+
+| Token | 字号/行高 | 字重 | 字距 | 位置 |
+|---|---|---|---|---|
+| metricHero | 32/36 sp | Bold 700 | -0.5sp | 详情页主余额 / 2×2 大金额 |
+| metricCard | 24/28 sp | SemiBold 600 | -0.3sp | 首页总览 / 2×1 · 4×1 主指标 |
+| metricCompact | 18/22 sp | SemiBold 600 | -0.2sp | 1×1 主数值 |
+| cardTitle | 15/20 sp | Medium 500 | 0 | 实例名称 / 平台标题 |
+| body | 13/18 sp | Normal 400 | 0 | 燃尽说明 / 状态文案 |
+| caption | 11/14 sp | Medium 500 | +0.2sp | 更新时间 / 标签 / 冷却倒计时 |
+
+### 9.5 动效（`QBMotion`）
+
+- 曲线：`springSnappy()` = spring(0.72, 420)；`springFluid()` = spring(0.80, 220)；`easeStandard()` = tween(280, FastOutSlowInEasing)；`easeExit()` = tween(180, FastOutLinearInEasing)。
+- 时长：LIQUID 650（数字与液位联动）/ CARD_ENTER 320 + CARD_STAGGER 45 / LOADING_CYCLE 1400 / SUCCESS 900 / ERROR_SHAKE 320 / COOLDOWN_SECONDS 60。
+- 无障碍：`rememberReducedMotion()` 开启时跳过波纹相位与入场位移，只留状态色与数值直切（0ms）。
