@@ -5,7 +5,7 @@ vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理
 | | |
 |---|---|
 | 包名 | `com.glmquota.widget` |
-| 当前版本 | 1.31（versionCode 33） |
+| 当前版本 | 1.32（versionCode 34） |
 | 技术栈 | Kotlin · Room · WorkManager · KSP，minSdk 26 / targetSdk 35 |
 | 构建 | JDK 17（需 jlink）· Gradle 8.10.2 · AGP 8.x |
 | 版本历史 | [CHANGELOG.md](CHANGELOG.md) · 设计规范 [docs/DESIGN.md](docs/DESIGN.md) |
@@ -28,6 +28,7 @@ vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理
 - **动效**：数字滚动与进度条联动（ValueAnimator 650ms）、刷新状态四态反馈（刷新中 / ✓ 已更新 / ⚠ 更新失败）、卡片入场动画、低余量预警（阈值可配，默认 20）。
 - **Fluid Glass（1.30）**：液态玻璃语义色板 + 液位映射。窗口型用液态圆环 / 能量条；余额型只用「液面高度 + 柔和波纹线 + 预警水位线」，不出现 % / 圆环 / 进度条 / 倒计时。详见 [docs/DESIGN.md](docs/DESIGN.md) §9。
 - **数据管理（1.31）**：设置页「数据」分组可导出 / 导入实例配置（JSON，schema `quota-board/config`，永不含 API Key —— 导入后需重填 Key），并可一键清空刷新历史与趋势。
+- **添加监控入口（1.32 修复）**：首页「监控总览」列表末尾与设置页「监控管理」分组都提供「+ 添加监控」（1.20 Compose 改写时旧版 `btn_home_add` 丢失，只剩空态入口）。
 
 ## 支持的用量来源
 

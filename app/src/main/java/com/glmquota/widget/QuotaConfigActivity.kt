@@ -69,6 +69,7 @@ import com.glmquota.widget.ui.components.QBFluidRing
 import com.glmquota.widget.ui.components.QBInlineNotice
 import com.glmquota.widget.ui.components.QBMetricRow
 import com.glmquota.widget.ui.components.QBPrimaryButton
+import com.glmquota.widget.ui.components.QBSecondaryButton
 import com.glmquota.widget.ui.components.QBSparkline
 import com.glmquota.widget.ui.components.QBStatusChip
 import com.glmquota.widget.ui.qbAnimatedFloat
@@ -284,6 +285,11 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
                 InstanceRow(row = row) { openDetail(ctx, row.instance.id) }
                 Spacer(Modifier.height(QB.Space.s2))
             }
+            Spacer(Modifier.height(QB.Space.s2))
+            QBSecondaryButton(
+                text = stringResource(R.string.action_add_monitor),
+                height = 44.dp,
+            ) { ctx.startActivity(Intent(ctx, AddMonitorActivity::class.java)) }
         }
         Spacer(Modifier.height(36.dp))
     }

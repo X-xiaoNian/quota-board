@@ -1,6 +1,7 @@
 package com.glmquota.widget
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -197,6 +198,10 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 else stringResource(R.string.action_refresh_all),
                 enabled = !refreshing,
             ) { refreshAll(ctx, main, refreshingKeeper = { refreshing = it }, noticeSetter = { notice = it }) }
+            Spacer(Modifier.height(QB.Space.s2))
+            QBSecondaryButton(stringResource(R.string.action_add_monitor)) {
+                ctx.startActivity(Intent(ctx, AddMonitorActivity::class.java))
+            }
             notice?.let {
                 Spacer(Modifier.height(QB.Space.s2))
                 Text(it, color = qb.ink, fontSize = QB.Type.caption)
