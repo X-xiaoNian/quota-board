@@ -4,11 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import com.glmquota.widget.QuotaSnapshot
-import com.glmquota.widget.QuotaWidgetDashboardProvider
 import com.glmquota.widget.QuotaWidgetLargeProvider
-import com.glmquota.widget.QuotaWidgetProvider
-import com.glmquota.widget.QuotaWidgetSmallProvider
-import com.glmquota.widget.QuotaWidgetWideProvider
 import com.glmquota.widget.adapter.MonitorAdapterRegistry
 import java.util.UUID
 
@@ -282,10 +278,6 @@ object MonitorRepository {
         if (defaultMonitorId == null) return
         val mgr = AppWidgetManager.getInstance(context)
         val providers = listOf(
-            QuotaWidgetProvider::class.java,
-            QuotaWidgetSmallProvider::class.java,
-            QuotaWidgetDashboardProvider::class.java,
-            QuotaWidgetWideProvider::class.java,
             QuotaWidgetLargeProvider::class.java,
         )
         val now = System.currentTimeMillis()

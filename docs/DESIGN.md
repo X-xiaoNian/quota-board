@@ -107,22 +107,20 @@
 | 刷新反馈 | 2.2s 自动回 | 刷新中… → ✓ 已更新 / ⚠ 更新失败 |
 | 减少动效 | — | 设置开关 + 系统动画时长=0 均生效；qbAnimated* 瞬时落位（snap） |
 
-## 6. 小组件（5 种规格 × 两种模式，视觉独立层）
+## 6. 小组件（仅 4×2 大尺寸，两种模式，视觉独立层）
 
-> v1.27 起：主指标 `MetricType.AMOUNT`（余额型）→ **计费模式**（只谈钱：金额 / 今日消耗 / 约 N 天 / 预警线，不出现 %、圆环、进度条、倒计时）；
-> 其余（窗口型百分比）→ **余量模式**。5 种规格各有 `widget_*`（余量）与 `widget_billing_*`（计费）两套 layout，按主指标自动选。4×2 中尺寸已删除。
+> v1.28 起只保留 4×2 大尺寸一个规格（2×1 详细 / 1×1 圆环 / 2×2 / 4×1 横条及其计费版式已按用户反馈删除）。
+> 同一规格按主指标类型自动选版式：`MetricType.AMOUNT`（余额型）→ **计费模式**（只谈钱：金额 / 今日消耗 / 约 N 天 / 预警线，不出现 %、圆环、进度条、倒计时）；
+> 其余（窗口型百分比）→ **余量模式**。两套 layout：`widget_quota_large` / `widget_billing_large`，按主指标自动选。
 
 | 规格 | provider | 余量 layout / 计费 layout | 内容（余量 → 计费） |
 |---|---|---|---|
-| 2×1 详细 | QuotaWidgetProvider | widget_quota_detail / widget_billing_detail | 大字剩余%、剩余/总量、重置倒计时、周窗口小字 → 大金额 + 今日 −¥ · 约 N 天 + 预警线 + ⟳ |
-| 1×1 圆环 | QuotaWidgetSmallProvider | widget_quota_small / widget_billing_small | 圆环 + 中央 % → 大金额 + 约 N 天（无圆环） |
-| 2×2 | QuotaWidgetDashboardProvider | widget_quota_dashboard / widget_balance_dash | 品牌标 + 大 % 圆环 + 窗口摘要 → 余额专用卡（大金额 + 7 天面积 + 四格指标带） |
-| 4×1 横条 | QuotaWidgetWideProvider | widget_quota_wide / widget_billing_wide | % + 进度条 + 倒计时 → 金额 + 7 天 spark（含阈值线）+ 燃尽行 |
-| 4×2 大尺寸 | QuotaWidgetLargeProvider | widget_quota_large / widget_billing_large | 圆环 + 双窗口完整指标 → 大金额 + 约 N 天 + 7 天面积 + 指标行 |
+| 4×2 大尺寸 | QuotaWidgetLargeProvider | widget_quota_large / widget_billing_large | 圆环 + 双窗口完整指标 → 大金额 + 约 N 天 + 7 天面积 + 指标行（今日 / 日均 / 今日充值 / 预警线） |
 
-- 小组件走 RemoteViews + `widget_*` res 调色板 + `WidgetStyle.palette(context)`（主题 AUTO/LIGHT/DARK × 不透明度 80/94/100），**不经 QBColors**；全规格新版式（含品牌矢量徽标进 RemoteViews）归 2.0 的 M5。
+- 小组件走 RemoteViews + `widget_*` res 调色板 + `WidgetStyle.palette(context)`（主题 AUTO/LIGHT/DARK × 不透明度 80/94/100），**不经 QBColors**。
 - 绑定统一走 `WidgetConfigActivity`（单实例或总览聚合 ≤8 实例）；根布局 `widget_layout_anim` 入场；点击主体开首页，刷新按钮带 60s 冷却。
 - 金额符号一律经 `QuotaFormat.moneyUnit`（跟随实例币种），禁止硬编码 `¥`。
+- `buildBillingLarge` 不得对 ImageView（`btn_bl_refresh`）调 `setTextColor`——RemoteViews 会按 TextView 强转，整个卡片空白（1.28 修复）。
 
 ## 7. 信息架构（v12+ 多实例）
 

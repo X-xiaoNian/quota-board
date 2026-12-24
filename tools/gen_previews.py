@@ -41,84 +41,6 @@ def rtext(d, x, y, txt, f, fill):
     d.text((x - tw, y), txt, font=f, fill=fill)
 
 
-def detail():
-    # 2x1 详细卡预览（v5，未变）
-    w, h = 560, 260
-    img = Image.new("RGB", (w, h), BG)
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle((2, 2, w - 3, h - 3), radius=28, fill=SURF, outline=LINE, width=2)
-    d.text((26, 50), "68%", font=font(88, bold=True), fill=INK)
-    d.text((250, 52), "5 小时窗口", font=font(24), fill=MUTED)
-    d.text((250, 92), "剩余 3,210 / 11,999", font=font(26), fill=INK)
-    d.text((250, 140), "2 小时 15 分后重置", font=font(24), fill=BRAND)
-    d.text((250, 190), "周窗口 82% · 剩余 1.2 万 / 1.5 万", font=font(20), fill=MUTED)
-    d.text((438, 18), "12:30 更新", font=font(20), fill=MUTED)
-    img.save(OUT + r"\widget_preview_detail.png")
-
-
-def small():
-    s = 240
-    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle((1, 1, s - 2, s - 2), radius=44, fill=SURF, outline=LINE, width=3)
-    box = (36, 36, s - 36, s - 36)
-    d.arc(box, start=-90, end=270, fill=TRACK, width=20)
-    d.arc(box, start=-90, end=-90 + int(360 * 0.68), fill=BRAND, width=20)
-    f = font(58, bold=True)
-    tw = d.textlength("68%", font=f)
-    d.text(((s - tw) / 2, 78), "68%", font=f, fill=INK)
-    f2 = font(20)
-    tw2 = d.textlength("5h", font=f2)
-    d.text(((s - tw2) / 2, 150), "5h", font=f2, fill=MUTED)
-    img.save(OUT + r"\widget_preview_small.png")
-
-
-def dashboard():
-    # 2x2 v6 设计稿：玻璃卡 · GLM 标识 · 5h · 绿色百分比圆环 · 窗口名 + 更新时间
-    s = 480
-    img = Image.new("RGBA", (s, s), BG)
-    d = ImageDraw.Draw(img)
-    glass(d, (1, 1, s - 2, s - 2), 56)
-
-    mark(d, 24, 24, 44)
-    d.text((76, 28), "GLM 余量", font=font(27, bold=True), fill=INK)
-    rtext(d, s - 24, 30, "5h", font(22), MUTED)
-
-    # ring
-    cx = cy = s // 2
-    r = 112
-    bw = 15
-    d.arc((cx - r, cy - r - 8, cx + r, cy + r - 8), -90, 270, fill="#E8F1EE", width=bw)
-    d.arc((cx - r, cy - r - 8, cx + r, cy + r - 8), -90, -90 + int(360 * 0.99), fill=GOOD, width=bw)
-    f = font(76, bold=True)
-    tw = d.textlength("99%", font=f)
-    d.text(((s - tw) / 2, cy - 60), "99%", font=f, fill=GOOD)
-    f2 = font(18)
-    tw2 = d.textlength("剩余", font=f2)
-    d.text(((s - tw2) / 2, cy + 28), "剩余", font=f2, fill=MUTED)
-
-    d.text((24, 436), "5 小时窗口 · 周余额 88%", font=font(20), fill=MUTED)
-    rtext(d, s - 24, 436, "19:30 更新", font(20), "#8993A2")
-    img.save(OUT + r"\widget_preview_dashboard.png")
-
-
-def wide():
-    # 4x1 横条预览（v5，未变）
-    w, h = 960, 240
-    img = Image.new("RGB", (w, h), BG)
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle((1, 1, w - 2, h - 2), radius=36, fill=SURF, outline=LINE, width=2)
-    d.text((30, 36), "68%", font=font(70, bold=True), fill=INK)
-    d.text((240, 44), "5 小时窗口 · 2 小时 15 分后重置", font=font(24), fill=MUTED)
-    d.rounded_rectangle((240, 92, 900, 112), radius=10, fill=TRACK)
-    d.rounded_rectangle((240, 92, 240 + int(660 * 0.68), 112), radius=10, fill=BRAND)
-    d.text((240, 134), "周窗口 82%", font=font(22), fill=MUTED)
-    d.rounded_rectangle((400, 140, 900, 158), radius=9, fill=TRACK)
-    d.rounded_rectangle((400, 140, 400 + int(500 * 0.82), 158), radius=9, fill=BRAND2)
-    d.text((30, 178), "12:30 更新", font=font(20), fill=MUTED)
-    img.save(OUT + r"\widget_preview_wide.png")
-
-
 def large():
     # 4x3 v6 设计稿
     w, h = 1100, 270
@@ -157,9 +79,5 @@ def large():
 
 
 if __name__ == "__main__":
-    detail()
-    small()
-    dashboard()
-    wide()
     large()
     print("ok")

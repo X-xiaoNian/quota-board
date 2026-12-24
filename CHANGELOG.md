@@ -2,7 +2,8 @@
 
 记录 quota-board 的全部版本迭代。新条目追加在最上方；当前版本号见 `app/build.gradle.kts` 的 `versionCode` / `versionName`。发布新版本时同步更新本文件。
 
-- 1.27（2026-12-24）· versionCode 29 ← 当前
+- 1.28（2026-12-24）· versionCode 30 ← 当前
+- 1.27（2026-12-24）· versionCode 29
 - 1.26（2026-12-22）· versionCode 28
 - 1.25（2026-12-22）· versionCode 27
 - 1.24（2026-12-22）· versionCode 26
@@ -21,6 +22,13 @@
 - v1–v8 内部迭代（2026-12-19）
 
 ---
+
+## 1.28（2026-12-24）
+
+### 小组件只保留 4×2 大尺寸 + 修复 4×2 余额卡片空白
+
+- 按用户反馈删除 2×1 详细 / 1×1 圆环 / 2×2 / 4×1 横条四个规格，只保留 4×2 大尺寸（余量模式 + 计费模式）。删除 `QuotaWidgetProvider` / `QuotaWidgetSmallProvider` / `QuotaWidgetDashboardProvider` / `QuotaWidgetWideProvider`、对应 layout / widget info xml / 预览图 / 字符串；`WidgetRenderer` 只保留 `buildLarge` / `buildBillingLarge` 及所需 helper；`WidgetUpdater` / `QuotaRefreshWorker` / `MonitorRepository` / `AndroidManifest` 只引用 `QuotaWidgetLargeProvider`，onReceive 广播与 `advanceAutoCarousel` 并入该类。
+- **修复 4×2 余额（计费）卡片空白**：`buildBillingLarge` 对 `btn_bl_refresh`（ImageView）调用 `rv.setTextColor(...)`，RemoteViews 在 TextView 上执行 `setTextColor` 时 ClassCastException，整个卡片不显示。删除该行。
 
 ## 1.27（2026-12-24）
 

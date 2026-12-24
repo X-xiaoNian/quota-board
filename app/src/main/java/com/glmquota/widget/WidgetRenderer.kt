@@ -24,14 +24,14 @@ import com.glmquota.widget.data.MonitorStatusEntity
 import com.glmquota.widget.data.TrendMath
 
 /**
- * 五种规格（2×1 详细 / 1×1 圆环 / 2×2 仪表盘 / 4×1 横条 / 4×2 大尺寸）的 RemoteViews 渲染。
+ * 唯一的 4×2 大尺寸 RemoteViews 渲染。
  * 同一规格内按主指标类型自动选版式：窗口型（百分比）→ 余量模式；余额型（AMOUNT）→ 计费模式
  * （金额 / 今日消耗 / 约 N 天 / 预警线；不出现 %、圆环、进度条、倒计时）。
  *
- * v14 多实例轮播：所有规格一律复用单实例完整卡片逻辑，一个组件每页只展示
- * 一个监控实例，多实例按页循环切换（不缩小字号、不压缩卡片、不用汇总列表）。
- * 渲染入口按 appWidgetId 读取 WidgetBinding 的 monitorId 列表，逐页取本地
- * 快照渲染；不读全局 sourceId / 全局 snapshot，翻页不触发网络请求。
+ * v14 多实例轮播：一个组件每页只展示一个监控实例，多实例按页循环切换
+ * （不缩小字号、不压缩卡片、不用汇总列表）。渲染入口按 appWidgetId 读取
+ * WidgetBinding 的 monitorId 列表，逐页取本地快照渲染；不读全局 sourceId /
+ * 全局 snapshot，翻页不触发网络请求。
  */
 object WidgetRenderer {
 
@@ -246,298 +246,6 @@ object WidgetRenderer {
     }
 
     // ------------------------------------------------------------------
-    // 2×1 详细组件
-    // ------------------------------------------------------------------
-
-    fun buildDetailed(
-        context: Context,
-        appWidgetId: Int,
-        refreshing: Boolean = false,
-        notice: String? = null,
-    ): RemoteViews {
-        val s = single(context, appWidgetId, refreshing, notice)
-        if (s.primary?.isBalance == true) return buildBillingDetail(context, appWidgetId, s)
-        val pal = WidgetStyle.palette(context)
-        val rv = RemoteViews(context.packageName, R.layout.widget_quota_detail)
-        WidgetStyle.applyBackground(rv, context, R.id.widget_root)
-        rv.setTextColor(R.id.tv_remaining, pal.text)
-        rv.setTextColor(R.id.tv_reset, pal.accent)
-        rv.setTextColor(R.id.tv_weekly, pal.muted)
-        rv.setTextColor(R.id.tv_error, pal.error)
-
-        rv.setOnClickPendingIntent(R.id.widget_root, mainPendingIntent(context, appWidgetId, s.inst))
-        rv.setOnClickPendingIntent(R.id.btn_refresh, refreshPendingIntent(context, appWidgetId))
-        applyNavPendingIntents(rv, context, appWidgetId)
-
-        val p = s.primary
-        if (p != null) {
-            rv.setTextViewText(R.id.tv_percent, p.compact)
-            rv.setTextColor(R.id.tv_percent, vmColor(context, p, s.threshold))
-            rv.setTextViewText(R.id.tv_remaining, p.amount)
-            rv.setTextViewText(R.id.tv_reset, p.reset)
-        } else {
-            rv.setTextViewText(R.id.tv_percent, "—%")
-            rv.setTextViewText(
-                R.id.tv_remaining,
-                when {
-                    s.inst == null -> "点击添加监控实例"
-                    s.err.contains("Key 失效") -> "Key 失效，点击进入配置页"
-                    s.err.isNotEmpty() -> "获取失败，点击重试"
-                    else -> "正在获取余量…"
-                }
-            )
-            rv.setTextViewText(R.id.tv_reset, "")
-            rv.setTextViewText(
-                R.id.tv_weekly,
-                if (s.inst == null) "添加后显示余量" else ""
-            )
-        }
-        rv.setTextViewText(
-            R.id.tv_weekly,
-            s.secondary?.let { "${it.short} ${it.compact}" } ?: "次窗口 —"
-        )
-
-        val low = vmLow(context, p, s.threshold)
-        var status = when {
-            s.refreshing -> "刷新中…"
-            s.notice != null -> s.notice
-            p != null && s.err.isNotEmpty() -> "缓存"
-            p != null -> "${QuotaFormat.clock(s.fetchedAt)} 更新"
-            s.inst == null -> "未配置"
-            else -> ""
-        }
-        if (low) status = "⚠ 低余量 · $status"
-        status = withIndicator(context, appWidgetId, s.inst, status, includeName = true)
-        rv.setTextViewText(R.id.tv_status, status)
-        rv.setTextViewText(R.id.tv_status_alt, status)
-        rv.setTextColor(R.id.tv_status, if (low) pal.warn else pal.muted)
-        rv.setTextColor(R.id.tv_status_alt, if (low) pal.warn else pal.accent)
-
-        if (s.err.isNotEmpty()) {
-            rv.setViewVisibility(R.id.tv_error, View.VISIBLE)
-            rv.setTextViewText(
-                R.id.tv_error,
-                when {
-                    s.err.contains("Key 失效") -> "⚠ Key 失效 · 点击进入配置页"
-                    p != null -> "⚠ ${s.err} · 显示上次数据"
-                    else -> "⚠ ${s.err}"
-                }
-            )
-        } else {
-            rv.setViewVisibility(R.id.tv_error, View.GONE)
-        }
-        return rv
-    }
-
-    // ------------------------------------------------------------------
-    // 1×1 圆环组件
-    // ------------------------------------------------------------------
-
-    fun buildSmall(
-        context: Context,
-        appWidgetId: Int,
-        refreshing: Boolean = false,
-        notice: String? = null,
-    ): RemoteViews {
-        val s = single(context, appWidgetId, refreshing, notice)
-        if (s.primary?.isBalance == true) return buildBillingSmall(context, appWidgetId, s)
-        val pal = WidgetStyle.palette(context)
-        val rv = RemoteViews(context.packageName, R.layout.widget_quota_small)
-        WidgetStyle.applyBackground(rv, context, R.id.widget_small_root)
-        rv.setTextColor(R.id.tv_small_percent, pal.text)
-        rv.setTextColor(R.id.tv_small_label, pal.muted)
-        val p = s.primary
-        // 百分比型 / 无数据：圆环版式
-        val density = context.resources.displayMetrics.density
-        val px = (128 * density).toInt().coerceIn(128, 384)
-        rv.setImageViewBitmap(R.id.small_ring, ringBitmap(context, p?.pct, px, s.threshold))
-        rv.setTextViewText(R.id.tv_small_percent, p?.compact ?: "—%")
-        rv.setTextViewTextSize(R.id.tv_small_percent, TypedValue.COMPLEX_UNIT_SP, 20f)
-        rv.setTextColor(R.id.tv_small_percent, vmColor(context, s.primary, s.threshold))
-        var label = when {
-            s.refreshing -> "刷新中…"
-            s.notice != null -> s.notice
-            s.primary == null -> if (s.inst == null) "添加" else "…"
-            s.err.isNotEmpty() -> "缓存"
-            s.primary.isBalance -> "余额"
-            else -> s.primary.short
-        }
-        rv.setTextViewText(R.id.tv_small_label, label)
-        if (pageCount(context, appWidgetId) > 1) {
-            label += "\n${s.inst?.name ?: ""}\n${pageIndex(context, appWidgetId) + 1}/${pageCount(context, appWidgetId)}"
-            rv.setTextViewText(R.id.tv_small_label, label)
-        }
-        rv.setOnClickPendingIntent(R.id.widget_small_root, mainPendingIntent(context, appWidgetId, s.inst))
-        applyNavPendingIntents(rv, context, appWidgetId)
-        return rv
-    }
-
-    // ------------------------------------------------------------------
-    // 2×2 仪表盘
-    // ------------------------------------------------------------------
-
-    fun buildDashboard(
-        context: Context,
-        appWidgetId: Int,
-        refreshing: Boolean = false,
-        notice: String? = null,
-    ): RemoteViews {
-        // M5/R6：多实例（>1）切四格版式，每格一个实例，点击直达详情
-        val all = boundMonitors(context, appWidgetId)
-        if (all.size > 1) return buildDashboardGrid(context, appWidgetId, all, refreshing, notice)
-        val s = single(context, appWidgetId, refreshing, notice)
-        // M5/R7：单实例余额型切专用卡（大金额 + 面积图 + 四格指标带）
-        if (s.primary?.isBalance == true) {
-            return buildBalanceDash(context, appWidgetId, s)
-        }
-        val pal = WidgetStyle.palette(context)
-        val rv = RemoteViews(context.packageName, R.layout.widget_quota_dashboard)
-        WidgetStyle.applyBackground(rv, context, R.id.dash_root)
-        rv.setTextColor(R.id.tv_dash_title, pal.text)
-        rv.setTextColor(R.id.tv_dash_period, pal.muted)
-        rv.setTextColor(R.id.tv_dash_label, pal.muted)
-        rv.setTextColor(R.id.tv_dash_window, pal.muted)
-        rv.setTextColor(R.id.tv_dash_updated, pal.foot)
-        rv.setTextColor(R.id.tv_dash_percent, pal.text)
-        val h = s.primary
-        val w = s.secondary
-        val density = context.resources.displayMetrics.density
-        val ringPx = (86 * density).toInt().coerceIn(86, 520)
-
-        rv.setOnClickPendingIntent(R.id.dash_root, mainPendingIntent(context, appWidgetId, s.inst))
-        rv.setOnClickPendingIntent(R.id.tv_dash_period, refreshPendingIntent(context, appWidgetId))
-        applyNavPendingIntents(rv, context, appWidgetId)
-        rv.setImageViewBitmap(R.id.dash_ring, ringBitmap(context, h?.pct, ringPx, s.threshold))
-        rv.setTextViewText(R.id.tv_dash_title, s.inst?.name ?: s.platformName)
-
-        if (h != null) {
-            rv.setTextViewText(R.id.tv_dash_percent, h.compact)
-            rv.setTextColor(R.id.tv_dash_percent, vmColor(context, h, s.threshold))
-            rv.setTextViewText(
-                R.id.tv_dash_window,
-                if (w != null) "${h.label} · ${w.short} ${w.compact}" else h.label
-            )
-            var st = when {
-                s.refreshing -> "刷新中…"
-                s.notice != null -> s.notice
-                s.err.isNotEmpty() -> "缓存"
-                else -> "${QuotaFormat.clock(s.fetchedAt)} 更新"
-            }
-            if (vmLow(context, h, s.threshold)) st = "⚠ 低余量"
-            rv.setTextViewText(
-                R.id.tv_dash_updated,
-                withIndicator(context, appWidgetId, s.inst, st, includeName = false),
-            )
-        } else {
-            rv.setTextViewText(R.id.tv_dash_percent, "—%")
-            rv.setTextViewText(R.id.tv_dash_window, s.platformSummary)
-            rv.setTextViewText(
-                R.id.tv_dash_updated,
-                withIndicator(
-                    context, appWidgetId, s.inst,
-                    when {
-                        s.refreshing -> "刷新中…"
-                        s.notice != null -> s.notice
-                        s.inst == null -> "点击添加"
-                        s.err.isNotEmpty() -> s.err.take(30)
-                        else -> "正在获取…"
-                    },
-                    includeName = false,
-                ),
-            )
-        }
-        return rv
-    }
-
-    // ------------------------------------------------------------------
-    // 4×1 横条
-    // ------------------------------------------------------------------
-
-    fun buildWide(
-        context: Context,
-        appWidgetId: Int,
-        refreshing: Boolean = false,
-        notice: String? = null,
-    ): RemoteViews {
-        val s = single(context, appWidgetId, refreshing, notice)
-        if (s.primary?.isBalance == true) return buildBillingWide(context, appWidgetId, s)
-        val pal = WidgetStyle.palette(context)
-        val rv = RemoteViews(context.packageName, R.layout.widget_quota_wide)
-        WidgetStyle.applyBackground(rv, context, R.id.wide_root)
-        rv.setTextColor(R.id.tv_wide_percent, pal.text)
-        rv.setTextColor(R.id.tv_wide_label, pal.muted)
-        rv.setTextColor(R.id.tv_wide_hourly, pal.text)
-        rv.setTextColor(R.id.tv_wide_weekly, pal.muted)
-        rv.setTextColor(R.id.wide_countdown, pal.accent)
-        rv.setTextColor(R.id.tv_wide_status, pal.muted)
-        val now = System.currentTimeMillis()
-
-        rv.setOnClickPendingIntent(R.id.wide_root, mainPendingIntent(context, appWidgetId, s.inst))
-        rv.setOnClickPendingIntent(R.id.btn_wide_refresh, refreshPendingIntent(context, appWidgetId))
-        applyNavPendingIntents(rv, context, appWidgetId)
-
-        val p = s.primary
-        val w = s.secondary
-        if (p != null) {
-            rv.setTextViewText(R.id.tv_wide_percent, p.compact)
-            rv.setTextColor(R.id.tv_wide_percent, vmColor(context, p, s.threshold))
-            rv.setTextViewText(R.id.tv_wide_label, p.label)
-            if (p.pct != null && p.resetAt > 0L) {
-                val base = SystemClock.elapsedRealtime() + (p.resetAt - now).coerceAtLeast(0L)
-                rv.setChronometer(R.id.wide_countdown, base, "%s 后重置", true)
-                rv.setChronometerCountDown(R.id.wide_countdown, true)
-                rv.setViewVisibility(R.id.wide_countdown, View.VISIBLE)
-            } else {
-                rv.setViewVisibility(R.id.wide_countdown, View.GONE)
-            }
-        } else {
-            rv.setTextViewText(R.id.tv_wide_percent, "—%")
-            rv.setTextViewText(R.id.tv_wide_label, if (s.inst == null) "添加" else "…")
-            rv.setViewVisibility(R.id.wide_countdown, View.GONE)
-        }
-        rv.setTextViewText(
-            R.id.tv_wide_hourly,
-            p?.let { "${it.short} ${it.compact}" } ?: "余量 —"
-        )
-        rv.setTextViewText(
-            R.id.tv_wide_weekly,
-            s.burnLine ?: w?.let { "${it.short} ${it.compact}" } ?: ""
-        )
-        // 余额型没有百分比语义：进度条隐藏（§5.1），第一行改画 7 天迷你 sparkline
-        val balancePrimary = p != null && p.isBalance
-        rv.setViewVisibility(
-            R.id.wide_bar_hourly,
-            if (!balancePrimary && p?.pct != null) View.VISIBLE else View.GONE
-        )
-        rv.setViewVisibility(R.id.wide_bar_weekly, if (w?.pct != null) View.VISIBLE else View.GONE)
-        val wideSparkBmp =
-            if (balancePrimary) sparkBitmap(context, balanceBurn(context, s.inst, now)?.spark ?: emptyList(), 120, 12, withFill = false)
-            else null
-        if (wideSparkBmp != null) {
-            rv.setImageViewBitmap(R.id.wide_spark, wideSparkBmp)
-            rv.setViewVisibility(R.id.wide_spark, View.VISIBLE)
-        } else {
-            rv.setViewVisibility(R.id.wide_spark, View.GONE)
-        }
-
-        val low = vmLow(context, p, s.threshold)
-        var st = when {
-            s.refreshing -> "刷新中…"
-            s.notice != null -> s.notice
-            p != null && s.err.isNotEmpty() -> "缓存"
-            p != null -> "${QuotaFormat.clock(s.fetchedAt)} 更新"
-            s.inst == null -> "未配置"
-            else -> ""
-        }
-        if (low) st = "⚠ 低余量 · $st"
-        rv.setTextViewText(
-            R.id.tv_wide_status,
-            withIndicator(context, appWidgetId, s.inst, st, includeName = true),
-        )
-        return rv
-    }
-
-    // ------------------------------------------------------------------
     // 4×3 大尺寸
     // ------------------------------------------------------------------
 
@@ -645,297 +353,6 @@ object WidgetRenderer {
         return rv
     }
 
-    // ------------------------------------------------------------------
-    // M5/R6：2×2 四格多实例版式
-    // ------------------------------------------------------------------
-
-    /** 每格一个实例（名称 / 数值 / 状态行），点击直达该实例详情；不足 4 个时余格为「空位」。 */
-    private fun buildDashboardGrid(
-        context: Context,
-        appWidgetId: Int,
-        insts: List<MonitorInstanceEntity>,
-        refreshing: Boolean,
-        notice: String?,
-    ): RemoteViews {
-        val pal = WidgetStyle.palette(context)
-        val rv = RemoteViews(context.packageName, R.layout.widget_dashboard_grid)
-        WidgetStyle.applyBackground(rv, context, R.id.dg_root)
-        val cells = intArrayOf(R.id.dg_cell1, R.id.dg_cell2, R.id.dg_cell3, R.id.dg_cell4)
-        val names = intArrayOf(R.id.dg_name1, R.id.dg_name2, R.id.dg_name3, R.id.dg_name4)
-        val values = intArrayOf(R.id.dg_value1, R.id.dg_value2, R.id.dg_value3, R.id.dg_value4)
-        val statuses = intArrayOf(R.id.dg_status1, R.id.dg_status2, R.id.dg_status3, R.id.dg_status4)
-        val now = System.currentTimeMillis()
-        for (i in 0..3) {
-            val inst = insts.getOrNull(i)
-            if (inst == null) {
-                rv.setTextViewText(names[i], "空位")
-                rv.setTextViewText(values[i], "＋")
-                rv.setTextColor(values[i], pal.muted)
-                rv.setTextViewText(statuses[i], "点击添加实例")
-                rv.setTextColor(statuses[i], pal.muted)
-                rv.setOnClickPendingIntent(cells[i], configPendingIntent(context, appWidgetId))
-                continue
-            }
-            val threshold = inst.lowThreshold
-            val snap = MonitorRepository.snapshot(context, inst.id)
-            val status = MonitorRepository.status(context, inst.id)
-            val vm = metricVM(snap?.metrics()?.firstOrNull(), now)
-            rv.setTextViewText(names[i], inst.name.ifBlank { "实例" })
-            if (vm != null) {
-                rv.setTextViewText(values[i], vm.compact)
-                rv.setTextColor(values[i], vmColor(context, vm, threshold))
-            } else {
-                rv.setTextViewText(values[i], "—")
-                rv.setTextColor(values[i], pal.muted)
-            }
-            val low = vmLow(context, vm, threshold)
-            var st = when {
-                refreshing || status?.phase == MonitorStatusEntity.PHASE_RUNNING -> "刷新中…"
-                notice != null -> notice
-                vm != null && !status?.lastError.isNullOrEmpty() -> "缓存"
-                vm != null -> "● ${QuotaFormat.clock(snap?.fetchedAt ?: 0L)}"
-                else -> "等待刷新"
-            }
-            if (low) st = "⚠ 低余量 · $st"
-            rv.setTextViewText(statuses[i], st)
-            rv.setTextColor(statuses[i], if (low) pal.warn else pal.foot)
-            rv.setOnClickPendingIntent(cells[i], detailPendingIntent(context, appWidgetId, inst.id))
-        }
-        return rv
-    }
-
-    // ------------------------------------------------------------------
-    // M5/R7：2×2 单实例余额型专用卡
-    // ------------------------------------------------------------------
-
-    /** 大金额 + 7 天面积图 + 四格指标带（预警线 / 距预警 / 今日 / 可用）。 */
-    private fun buildBalanceDash(context: Context, appWidgetId: Int, s: Single): RemoteViews {
-        val pal = WidgetStyle.palette(context)
-        val rv = RemoteViews(context.packageName, R.layout.widget_balance_dash)
-        WidgetStyle.applyBackground(rv, context, R.id.bd_root)
-        rv.setTextColor(R.id.tv_bd_name, pal.text)
-        rv.setTextColor(R.id.tv_bd_period, pal.muted)
-        val now = System.currentTimeMillis()
-        val p = s.primary
-        val threshold = s.threshold
-
-        rv.setOnClickPendingIntent(R.id.bd_root, mainPendingIntent(context, appWidgetId, s.inst))
-        rv.setOnClickPendingIntent(R.id.tv_bd_period, refreshPendingIntent(context, appWidgetId))
-        applyNavPendingIntents(rv, context, appWidgetId)
-        rv.setTextViewText(R.id.tv_bd_name, s.inst?.name ?: s.platformName)
-
-        val burn = balanceBurn(context, s.inst, now)
-        if (p != null) {
-            rv.setTextViewText(R.id.tv_bd_amount, QuotaFormat.moneyCompact(p.amountValue))
-            rv.setTextColor(R.id.tv_bd_amount, vmColor(context, p, threshold))
-        } else {
-            rv.setTextViewText(R.id.tv_bd_amount, "—")
-            rv.setTextColor(R.id.tv_bd_amount, pal.muted)
-        }
-        val sparkBmp = burn?.let {
-            sparkBitmap(context, it.spark, 240, 34, withFill = true, spanEnd = now)
-        }
-        if (sparkBmp != null) {
-            rv.setImageViewBitmap(R.id.iv_bd_spark, sparkBmp)
-            rv.setViewVisibility(R.id.iv_bd_spark, View.VISIBLE)
-        } else {
-            rv.setViewVisibility(R.id.iv_bd_spark, View.GONE)
-        }
-
-        val balance = p?.amountValue
-        rv.setTextViewText(R.id.tv_bd_warn_v, QuotaFormat.moneyYuan(threshold.toDouble()))
-        rv.setTextViewText(
-            R.id.tv_bd_gap_v,
-            balance?.let { QuotaFormat.moneyYuan((it - threshold).coerceAtLeast(0.0)) } ?: "—"
-        )
-        rv.setTextViewText(
-            R.id.tv_bd_today_v,
-            burn?.todaySpend?.let { "−" + QuotaFormat.moneyYuan(it) } ?: "—"
-        )
-        rv.setTextViewText(
-            R.id.tv_bd_days_v,
-            if (balance != null && burn != null) {
-                burn.daysLeft(balance, threshold.toDouble())?.let { TrendMath.daysLabel(it) } ?: "—"
-            } else "—"
-        )
-
-        val low = vmLow(context, p, threshold)
-        val st = when {
-            s.refreshing -> "刷新中…"
-            s.notice != null -> s.notice
-            p != null && s.err.isNotEmpty() -> "缓存"
-            p != null -> "${QuotaFormat.clock(s.fetchedAt)} 更新"
-            s.inst == null -> "未配置"
-            else -> ""
-        }
-        rv.setTextViewText(
-            R.id.tv_bd_status,
-            withIndicator(context, appWidgetId, s.inst, if (low) "⚠ 低余量 · $st" else st, includeName = false)
-        )
-        rv.setTextColor(R.id.tv_bd_status, if (low) pal.warn else pal.foot)
-        return rv
-    }
-
-    // ------------------------------------------------------------------
-    // 计费模式（余额型）专用版式：1×1 / 2×1 / 4×1 / 4×2 大
-    // 计费语义只谈钱：金额 / 今日消耗 / 约 N 天 / 预警线；
-    // 不出现 %、圆环、进度条、倒计时。
-    // ------------------------------------------------------------------
-
-    /** 计费 1×1：大金额 + 约 N 天（无圆环、无百分比）。 */
-    private fun buildBillingSmall(context: Context, appWidgetId: Int, s: Single): RemoteViews {
-        val pal = WidgetStyle.palette(context)
-        val rv = RemoteViews(context.packageName, R.layout.widget_billing_small)
-        WidgetStyle.applyBackground(rv, context, R.id.bill_small_root)
-        rv.setTextColor(R.id.tv_bill_small_amount, vmColor(context, s.primary, s.threshold))
-        rv.setTextColor(R.id.tv_bill_small_days, pal.muted)
-        val p = s.primary
-        val now = System.currentTimeMillis()
-        val burn = balanceBurn(context, s.inst, now)
-        val days = if (p != null) {
-            burn?.daysLeft(p.amountValue, s.threshold.toDouble())?.let { TrendMath.daysLabel(it) }
-        } else null
-        rv.setTextViewText(
-            R.id.tv_bill_small_amount,
-            p?.let { QuotaFormat.moneyCompact(it.amountValue) } ?: "—"
-        )
-        var label = when {
-            s.refreshing -> "刷新中…"
-            s.notice != null -> s.notice
-            p == null -> if (s.inst == null) "添加" else "…"
-            s.err.isNotEmpty() -> "缓存"
-            days != null -> days
-            else -> "余额"
-        }
-        if (pageCount(context, appWidgetId) > 1) {
-            label += "\n${s.inst?.name ?: ""}\n${pageIndex(context, appWidgetId) + 1}/${pageCount(context, appWidgetId)}"
-        }
-        rv.setTextViewText(R.id.tv_bill_small_days, label)
-        rv.setOnClickPendingIntent(R.id.bill_small_root, mainPendingIntent(context, appWidgetId, s.inst))
-        applyNavPendingIntents(rv, context, appWidgetId)
-        return rv
-    }
-
-    /** 计费 2×1：大金额 + 今日消耗 / 约 N 天 / 预警线 + 状态。 */
-    private fun buildBillingDetail(context: Context, appWidgetId: Int, s: Single): RemoteViews {
-        val pal = WidgetStyle.palette(context)
-        val rv = RemoteViews(context.packageName, R.layout.widget_billing_detail)
-        WidgetStyle.applyBackground(rv, context, R.id.bill_detail_root)
-        rv.setTextColor(R.id.tv_bill_amount, vmColor(context, s.primary, s.threshold))
-        rv.setTextColor(R.id.tv_bill_today, pal.text)
-        rv.setTextColor(R.id.tv_bill_days, pal.accent)
-        rv.setTextColor(R.id.tv_bill_warn, pal.muted)
-        rv.setTextColor(R.id.tv_bill_error, pal.error)
-        rv.setTextColor(R.id.tv_bill_status, pal.muted)
-        rv.setTextColor(R.id.tv_bill_status_alt, pal.accent)
-
-        rv.setOnClickPendingIntent(R.id.bill_detail_root, mainPendingIntent(context, appWidgetId, s.inst))
-        rv.setOnClickPendingIntent(R.id.btn_bill_refresh, refreshPendingIntent(context, appWidgetId))
-        applyNavPendingIntents(rv, context, appWidgetId)
-
-        val p = s.primary
-        val now = System.currentTimeMillis()
-        val burn = balanceBurn(context, s.inst, now)
-        rv.setTextViewText(R.id.tv_bill_amount, p?.let { QuotaFormat.moneyCompact(it.amountValue) } ?: "—")
-        rv.setTextViewText(
-            R.id.tv_bill_today,
-            burn?.todaySpend?.let { "今日 −${QuotaFormat.moneyYuan(it)}" } ?: "今日 —"
-        )
-        val days = if (p != null) {
-            burn?.daysLeft(p.amountValue, s.threshold.toDouble())?.let { TrendMath.daysLabel(it) }
-        } else null
-        rv.setTextViewText(
-            R.id.tv_bill_days,
-            days ?: when {
-                p != null -> "—"
-                s.inst == null -> "点击添加监控实例"
-                else -> "正在获取余量…"
-            }
-        )
-        rv.setTextViewText(R.id.tv_bill_warn, "预警 ${QuotaFormat.moneyYuan(s.threshold.toDouble())}")
-
-        val low = vmLow(context, p, s.threshold)
-        var status = when {
-            s.refreshing -> "刷新中…"
-            s.notice != null -> s.notice
-            p != null && s.err.isNotEmpty() -> "缓存"
-            p != null -> "${QuotaFormat.clock(s.fetchedAt)} 更新"
-            s.inst == null -> "未配置"
-            else -> ""
-        }
-        if (low) status = "⚠ 低余量 · $status"
-        status = withIndicator(context, appWidgetId, s.inst, status, includeName = true)
-        rv.setTextViewText(R.id.tv_bill_status, status)
-        rv.setTextViewText(R.id.tv_bill_status_alt, status)
-        rv.setTextColor(R.id.tv_bill_status, if (low) pal.warn else pal.muted)
-        rv.setTextColor(R.id.tv_bill_status_alt, if (low) pal.warn else pal.accent)
-
-        if (s.err.isNotEmpty()) {
-            rv.setViewVisibility(R.id.tv_bill_error, View.VISIBLE)
-            rv.setTextViewText(
-                R.id.tv_bill_error,
-                when {
-                    s.err.contains("Key 失效") -> "⚠ Key 失效 · 点击进入配置页"
-                    p != null -> "⚠ ${s.err} · 显示上次数据"
-                    else -> "⚠ ${s.err}"
-                }
-            )
-        } else {
-            rv.setViewVisibility(R.id.tv_bill_error, View.GONE)
-        }
-        return rv
-    }
-
-    /** 计费 4×1：大金额 + 7 天 spark 面积 + 燃尽行。 */
-    private fun buildBillingWide(context: Context, appWidgetId: Int, s: Single): RemoteViews {
-        val pal = WidgetStyle.palette(context)
-        val rv = RemoteViews(context.packageName, R.layout.widget_billing_wide)
-        WidgetStyle.applyBackground(rv, context, R.id.bw_root)
-        rv.setTextColor(R.id.tv_bw_amount, vmColor(context, s.primary, s.threshold))
-        rv.setTextColor(R.id.tv_bw_label, pal.muted)
-        rv.setTextColor(R.id.tv_bw_burn, pal.value)
-        rv.setTextColor(R.id.tv_bw_status, pal.muted)
-
-        rv.setOnClickPendingIntent(R.id.bw_root, mainPendingIntent(context, appWidgetId, s.inst))
-        rv.setOnClickPendingIntent(R.id.btn_bw_refresh, refreshPendingIntent(context, appWidgetId))
-        applyNavPendingIntents(rv, context, appWidgetId)
-
-        val p = s.primary
-        val now = System.currentTimeMillis()
-        val burn = balanceBurn(context, s.inst, now)
-        rv.setTextViewText(R.id.tv_bw_amount, p?.let { QuotaFormat.moneyCompact(it.amountValue) } ?: "—")
-        rv.setTextViewText(R.id.tv_bw_label, p?.label ?: "余额")
-        val sparkBmp = burn?.let {
-            sparkBitmap(
-                context, it.spark, 120, 18,
-                withFill = true, spanEnd = now, thresholdY = s.threshold.toDouble(),
-            )
-        }
-        if (sparkBmp != null) {
-            rv.setImageViewBitmap(R.id.iv_bw_spark, sparkBmp)
-            rv.setViewVisibility(R.id.iv_bw_spark, View.VISIBLE)
-        } else {
-            rv.setViewVisibility(R.id.iv_bw_spark, View.GONE)
-        }
-        rv.setTextViewText(R.id.tv_bw_burn, s.burnLine ?: "暂无趋势")
-
-        val low = vmLow(context, p, s.threshold)
-        var st = when {
-            s.refreshing -> "刷新中…"
-            s.notice != null -> s.notice
-            p != null && s.err.isNotEmpty() -> "缓存"
-            p != null -> "${QuotaFormat.clock(s.fetchedAt)} 更新"
-            s.inst == null -> "未配置"
-            else -> ""
-        }
-        if (low) st = "⚠ 低余量 · $st"
-        rv.setTextViewText(
-            R.id.tv_bw_status,
-            withIndicator(context, appWidgetId, s.inst, st, includeName = true),
-        )
-        return rv
-    }
-
     /** 计费 4×2 大：大金额 + 约 N 天 + 7 天面积 + 指标行（今日 / 日均 / 今日充值 / 预警线）。 */
     private fun buildBillingLarge(context: Context, appWidgetId: Int, s: Single): RemoteViews {
         val pal = WidgetStyle.palette(context)
@@ -951,7 +368,6 @@ object WidgetRenderer {
         rv.setTextColor(R.id.tv_bl_warn_v, pal.value)
         rv.setTextColor(R.id.tv_bl_status, pal.foot)
         rv.setInt(R.id.btn_bl_refresh, "setBackgroundResource", WidgetStyle.chipRes(context))
-        rv.setTextColor(R.id.btn_bl_refresh, pal.muted)
 
         rv.setOnClickPendingIntent(R.id.bl_root, mainPendingIntent(context, appWidgetId, s.inst))
         rv.setOnClickPendingIntent(R.id.btn_bl_refresh, refreshPendingIntent(context, appWidgetId))
@@ -1128,12 +544,6 @@ object WidgetRenderer {
         return bmp
     }
 
-    /** M5/R6：余额型 7 天面积图（折线 + 底部半透明填充）；样本 < 2 返回 null。 */
-    private fun trendAreaBitmap(context: Context, inst: MonitorInstanceEntity?): Bitmap? {
-        val now = System.currentTimeMillis()
-        val burn = balanceBurn(context, inst, now) ?: return null
-        return sparkBitmap(context, burn.spark, 320, 44, withFill = true, spanEnd = now)
-    }
 
     private fun configPendingIntent(context: Context, appWidgetId: Int): PendingIntent {
         val intent = Intent(context, QuotaConfigActivity::class.java).apply {
@@ -1165,8 +575,8 @@ object WidgetRenderer {
         else configPendingIntent(context, appWidgetId)
 
     private fun refreshPendingIntent(context: Context, appWidgetId: Int): PendingIntent {
-        val intent = Intent(context, QuotaWidgetProvider::class.java).apply {
-            action = QuotaWidgetProvider.ACTION_REFRESH
+        val intent = Intent(context, QuotaWidgetLargeProvider::class.java).apply {
+            action = QuotaWidgetLargeProvider.ACTION_REFRESH
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
         }
         return PendingIntent.getBroadcast(
@@ -1176,10 +586,10 @@ object WidgetRenderer {
     }
 
     private fun cyclePendingIntent(context: Context, appWidgetId: Int, delta: Int): PendingIntent {
-        val intent = Intent(context, QuotaWidgetProvider::class.java).apply {
-            action = QuotaWidgetProvider.ACTION_CYCLE_PAGE
+        val intent = Intent(context, QuotaWidgetLargeProvider::class.java).apply {
+            action = QuotaWidgetLargeProvider.ACTION_CYCLE_PAGE
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
-            putExtra(QuotaWidgetProvider.EXTRA_DELTA, delta)
+            putExtra(QuotaWidgetLargeProvider.EXTRA_DELTA, delta)
         }
         val code = 3000 + appWidgetId * 2 + if (delta > 0) 1 else 0
         return PendingIntent.getBroadcast(
@@ -1194,15 +604,8 @@ object WidgetUpdater {
     fun updateOne(context: Context, appWidgetId: Int) {
         val mgr = AppWidgetManager.getInstance(context)
         val info = mgr.getAppWidgetInfo(appWidgetId) ?: return
-        val rv = when (info.provider.className) {
-            QuotaWidgetProvider::class.java.name -> WidgetRenderer.buildDetailed(context, appWidgetId)
-            QuotaWidgetSmallProvider::class.java.name -> WidgetRenderer.buildSmall(context, appWidgetId)
-            QuotaWidgetDashboardProvider::class.java.name -> WidgetRenderer.buildDashboard(context, appWidgetId)
-            QuotaWidgetWideProvider::class.java.name -> WidgetRenderer.buildWide(context, appWidgetId)
-            QuotaWidgetLargeProvider::class.java.name -> WidgetRenderer.buildLarge(context, appWidgetId)
-            else -> return
-        }
-        mgr.updateAppWidget(appWidgetId, rv)
+        if (info.provider.className != QuotaWidgetLargeProvider::class.java.name) return
+        mgr.updateAppWidget(appWidgetId, WidgetRenderer.buildLarge(context, appWidgetId))
     }
 
     fun updateAll(context: Context, refreshing: Boolean = false, notice: String? = null) {
@@ -1214,22 +617,6 @@ object WidgetUpdater {
             else -> null
         }
         val mgr = AppWidgetManager.getInstance(context)
-        val detailed = mgr.getAppWidgetIds(ComponentName(context, QuotaWidgetProvider::class.java))
-        for (id in detailed) {
-            mgr.updateAppWidget(id, WidgetRenderer.buildDetailed(context, id, showRefreshing, showNotice))
-        }
-        val small = mgr.getAppWidgetIds(ComponentName(context, QuotaWidgetSmallProvider::class.java))
-        for (id in small) {
-            mgr.updateAppWidget(id, WidgetRenderer.buildSmall(context, id, showRefreshing, showNotice))
-        }
-        val dashboard = mgr.getAppWidgetIds(ComponentName(context, QuotaWidgetDashboardProvider::class.java))
-        for (id in dashboard) {
-            mgr.updateAppWidget(id, WidgetRenderer.buildDashboard(context, id, showRefreshing, showNotice))
-        }
-        val wide = mgr.getAppWidgetIds(ComponentName(context, QuotaWidgetWideProvider::class.java))
-        for (id in wide) {
-            mgr.updateAppWidget(id, WidgetRenderer.buildWide(context, id, showRefreshing, showNotice))
-        }
         val large = mgr.getAppWidgetIds(ComponentName(context, QuotaWidgetLargeProvider::class.java))
         for (id in large) {
             mgr.updateAppWidget(id, WidgetRenderer.buildLarge(context, id, showRefreshing, showNotice))

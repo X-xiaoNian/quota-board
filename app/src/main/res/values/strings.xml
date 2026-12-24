@@ -22,15 +22,6 @@
     <string name="background_hint">提示：vivo 等机型请在「i 管家 → 自启动 / 后台高耗电」中允许本应用。自动刷新由 WorkManager 每 15 分钟执行，桌面系统更新周期约 30 分钟。</string>
 
     <string name="widget_title">余量看板</string>
-    <string name="widget_label_detail">余量看板 · 详细</string>
-    <string name="widget_label_small">余量看板 · 圆环</string>
-    <string name="widget_description_detail">余量型：5 小时与每周余量（详细）；余额型：大金额 + 今日消耗 + 约 N 天 + 预警线</string>
-    <string name="widget_description_small">余量型：剩余百分比圆环；余额型：大金额 + 约 N 天</string>
-    <string name="widget_label_dashboard">余量看板 · 双环</string>
-    <string name="widget_description_dashboard">2×2 双环仪表盘：5 小时 + 每周双环、实时倒计时与 24h 趋势；余额型为余额专用卡</string>
-    <string name="widget_label_wide">余量看板 · 横条</string>
-    <string name="widget_description_wide">4×1 横条：余量型为双窗口进度条 + 倒计时；余额型为金额 + 7 天 spark + 燃尽行</string>
-    <string name="widget_small_hint">5h</string>
 
     <!-- v5 首页（设计规范重构） -->
     <string name="app_title_main">余量概览</string>
@@ -62,8 +53,6 @@
     <string name="history_source_verify">验证</string>
     <string name="history_result_ok">成功</string>
     <string name="history_result_fail">失败</string>
-    <string name="widget_label_small_v5">余量看板 · 小尺寸 (2×2)</string>
-    <string name="widget_description_small_v5">2×2 小尺寸：余量标识、5 小时剩余百分比、进度条、连接状态</string>
     <string name="widget_label_large">余量看板 · 大尺寸 (4×2)</string>
     <string name="widget_description_large">4×2 大尺寸：余量型为状态圆环 + 两个完整指标；余额型为大金额 + 约 N 天 + 7 天面积 + 指标行</string>
     <string name="widget_billing_today_label">今日</string>
