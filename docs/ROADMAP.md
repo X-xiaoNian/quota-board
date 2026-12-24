@@ -478,6 +478,7 @@ CI（GitHub Actions）：`actions/checkout` → JDK 17 + Android SDK → `./grad
 | R7 | 1.26 | M5 第二批：§7 2×1 余额迷你趋势（进度条位 7 天折线）、2×2 单实例余额专用卡（大金额 + 面积图 + 四格指标带：预警线 / 距预警 / 今日 / 可用）、`sparkBitmap` / `balanceBurn` 重构收敛三处重复 | `testDebugUnitTest` 全绿；百分比型行为不变 —— ✅ 已达成（1.26 已发；「约 N 天」角标 / 页头摘要行顺延 R8） |
 | R8 | 1.27 | M5 第三批：§7 双模式——主指标 AMOUNT 走计费模式（金额 / 今日消耗 / 约 N 天 / 预警线，禁 %、圆环、进度条、倒计时），窗口型走余量模式；新增 `widget_billing_detail/small/wide/large` + buildBilling* 4 个 + sparkBitmap thresholdY；删除 4×2 中尺寸 | `testDebugUnitTest` 全绿 —— ✅ 已达成（1.27 已发） |
 | R9 | 1.28 | 按用户反馈只保留 4×2 大尺寸（余量 / 计费两种模式）；删除 2×1 / 1×1 / 2×2 / 4×1 四规格（provider / layout / info / 预览 / 字符串），onReceive 广播与 advanceAutoCarousel 并入 QuotaWidgetLargeProvider；修复 4×2 余额卡片空白（buildBillingLarge 对 ImageView 调 setTextColor） | build 成功 + `testDebugUnitTest` 全绿 —— ✅ 已达成（1.28 已发） |
+| R10 | 1.29 | 修复 4×2 余额（计费）大卡仍空白：lint `RemoteViewLayout` 指出 `widget_billing_large.xml` 用了 RemoteViews 不允许的 `<View>` 分隔线 → 实例化抛异常、只剩系统 loading 占位；换 `LinearLayout` 分隔线（同 widget_quota_large） | lintDebug 0 error + build 成功 + `testDebugUnitTest` 全绿 —— ✅ 已达成（1.29 已发） |
 | 穿插 | — | 余额型真值回归（真 Key 全字段验证 + 燃尽手算核对，R3 前完成，为解析器重写锁回归基线）；GLM 真实 schema 全字段验证；vivo 后台冻结抽测 | `last_error` 为空，fixture 与真值一致 |
 
 顺序理由：M2 先于 M4（铁律「扩来源排在视觉体系之后」，否则每个新来源复制半成品体验）；真值回归提前到 R3 前（解析器要进新契约重写，先锁行为基线再迁移）。

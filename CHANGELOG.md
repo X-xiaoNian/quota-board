@@ -2,7 +2,8 @@
 
 记录 quota-board 的全部版本迭代。新条目追加在最上方；当前版本号见 `app/build.gradle.kts` 的 `versionCode` / `versionName`。发布新版本时同步更新本文件。
 
-- 1.28（2026-12-24）· versionCode 30 ← 当前
+- 1.29（2026-12-24）· versionCode 31 ← 当前
+- 1.28（2026-12-24）· versionCode 30
 - 1.27（2026-12-24）· versionCode 29
 - 1.26（2026-12-22）· versionCode 28
 - 1.25（2026-12-22）· versionCode 27
@@ -22,6 +23,14 @@
 - v1–v8 内部迭代（2026-12-19）
 
 ---
+
+## 1.29（2026-12-24）
+
+### 修复 4×2 余额（计费）大卡空白：RemoteViews 不允许 `<View>` 分隔线
+
+- 真正根因（lint `RemoteViewLayout`）：`widget_billing_large.xml` 的 1dp 分隔线用了 `<View>`，而 `RemoteViews` 不允许该控件，inflate 直接抛异常 → 整张卡只剩系统 loading 占位（「余量看板」标题下的灰色圆圈）。
+- 改成与 `widget_quota_large.xml` 同款的 `LinearLayout` 分隔线（1dp、`@color/widget_line`）。`lintDebug` 0 error；build + `testDebugUnitTest` 全绿。
+- 1.28 的 `setTextColor` on ImageView 修复保留（那也是真实 bug）。
 
 ## 1.28（2026-12-24）
 
