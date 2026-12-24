@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.glmquota.widget.data.MetricType
+import com.glmquota.widget.data.MonitorMetric
 import com.glmquota.widget.data.MonitorRepository
 import com.glmquota.widget.data.MonitorStatusEntity
 import com.glmquota.widget.data.RefreshEngine
@@ -174,14 +175,22 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
     fun computeBurnRank(list: List<MonitorRepository.HomeRow>): List<BurnRank> {
         val now = System.currentTimeMillis()
         val since = now - TrendMath.DAY_MS
-        return list.mapNotNull { row ->
-            val primary = row.snapshot?.primary() ?: return@mapNotNull null
-            if (primary.type != MetricType.AMOUNT) return@mapNotNull null
-            val samples = MonitorRepository.trendOf(ctx, row.instance.id, now - TrendMath.DAY_MS * 7)
-                .map { TrendMath.Sample(it.time, it.value ?: 0.0) }
-            val spent = TrendMath.spentSince(samples, since)
-            if (spent <= 0.0) null else BurnRank(row.instance.id, row.instance.name, spent)
-        }.sortedByDescending { it.amount }.take(5)
+        val ranks = list.mapNotNull { row ->
+            val snap = row.snapshot ?: return@mapNotNull null
+            val primary = snap.primary() ?: return@mapNotNull null
+            if (primary.type == MetricType.AMOUNT) {
+                val samples = MonitorRepository.trendOf(ctx, row.instance.id, now - TrendMath.DAY_MS * 7)
+                    .map { TrendMath.Sample(it.time, it.value ?: 0.0) }
+                val spent = TrendMath.spentSince(samples, since)
+                if (spent <= 0.0) null else BurnRank(row.instance.id, row.instance.name, spent)
+            } else {
+                // v1.34：余量型按「本周周额度已用 %」排行（100 − 周窗口剩余百分比）。
+                val weekly = MonitorMetric.weeklyOf(snap.metrics()) ?: return@mapNotNull null
+                val used = 100.0 - (weekly.remainingPercent ?: return@mapNotNull null)
+                if (used <= 0.0) null else BurnRank(row.instance.id, row.instance.name, used, percent = true)
+            }
+        }
+        return ranks.sortedWith(compareBy<BurnRank> { it.percent }.thenByDescending { it.amount })
     }
 
     fun load() {
@@ -976,60 +985,77 @@ private fun needsAttention(row: MonitorRepository.HomeRow): Boolean {
     }
 }
 
-// ── 近 24 小时消耗榜（v1.33）────────────────────────────────────────────────
+// ── 消耗榜（v1.33 建 · v1.34 余量型按周额度）────────────────────────────────
 
-private data class BurnRank(val id: String, val name: String, val amount: Double)
+private data class BurnRank(val id: String, val name: String, val amount: Double, val percent: Boolean = false)
 
 @Composable
 private fun BurnRankCard(items: List<BurnRank>, onOpen: (String) -> Unit) {
     val qb = LocalQBColors.current
-    val max = items.maxOf { it.amount }.takeIf { it > 0.0 } ?: 1.0
+    val amountItems = items.filter { !it.percent }.sortedByDescending { it.amount }.take(5)
+    val quotaItems = items.filter { it.percent }.sortedByDescending { it.amount }.take(5)
+    if (amountItems.isEmpty() && quotaItems.isEmpty()) return
     QBSectionCard(title = stringResource(R.string.home_burn_rank_title)) {
         Text(stringResource(R.string.home_burn_rank_note), color = qb.muted, fontSize = QB.Type.caption)
-        Spacer(Modifier.height(QB.Space.s2))
-        items.forEachIndexed { i, it ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(QB.Radius.small))
-                    .clickable { onOpen(it.id) }
-                    .padding(vertical = QB.Space.s1),
-            ) {
-                Text(
-                    "${i + 1}",
-                    color = if (i == 0) qb.warn else qb.caption,
-                    fontSize = QB.Type.caption,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.width(18.dp),
-                )
-                Column(Modifier.weight(1f)) {
-                    Text(it.name, color = qb.ink, fontSize = QB.Type.body, maxLines = 1)
-                    Spacer(Modifier.height(3.dp))
+        if (amountItems.isNotEmpty()) {
+            Spacer(Modifier.height(QB.Space.s2))
+            Text(stringResource(R.string.home_burn_rank_group_amount), color = qb.muted, fontSize = QB.Type.caption)
+            BurnRankGroup(amountItems, onOpen)
+        }
+        if (quotaItems.isNotEmpty()) {
+            Spacer(Modifier.height(QB.Space.s2))
+            Text(stringResource(R.string.home_burn_rank_group_quota), color = qb.muted, fontSize = QB.Type.caption)
+            BurnRankGroup(quotaItems, onOpen)
+        }
+    }
+}
+
+@Composable
+private fun BurnRankGroup(items: List<BurnRank>, onOpen: (String) -> Unit) {
+    val qb = LocalQBColors.current
+    val max = items.maxOf { it.amount }.takeIf { it > 0.0 } ?: 1.0
+    items.forEachIndexed { i, it ->
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(QB.Radius.small))
+                .clickable { onOpen(it.id) }
+                .padding(vertical = QB.Space.s1),
+        ) {
+            Text(
+                "${i + 1}",
+                color = if (i == 0) qb.warn else qb.caption,
+                fontSize = QB.Type.caption,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.width(18.dp),
+            )
+            Column(Modifier.weight(1f)) {
+                Text(it.name, color = qb.ink, fontSize = QB.Type.body, maxLines = 1)
+                Spacer(Modifier.height(3.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(qb.tile),
+                ) {
                     Box(
                         Modifier
-                            .fillMaxWidth()
+                            .fillMaxWidth((it.amount / max).toFloat())
                             .height(4.dp)
                             .clip(RoundedCornerShape(2.dp))
-                            .background(qb.tile),
-                    ) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth((it.amount / max).toFloat())
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(qb.btn),
-                        )
-                    }
+                            .background(qb.btn),
+                    )
                 }
-                Spacer(Modifier.width(QB.Space.s3))
-                Text(
-                    QuotaFormat.moneyYuan(it.amount),
-                    color = qb.ink,
-                    fontSize = QB.Type.body,
-                    fontWeight = FontWeight.SemiBold,
-                )
             }
+            Spacer(Modifier.width(QB.Space.s3))
+            Text(
+                if (it.percent) String.format(Locale.US, "%.1f%%", it.amount) else QuotaFormat.moneyYuan(it.amount),
+                color = qb.ink,
+                fontSize = QB.Type.body,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
     }
 }

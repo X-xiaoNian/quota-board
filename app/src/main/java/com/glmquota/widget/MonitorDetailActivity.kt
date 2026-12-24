@@ -155,13 +155,14 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
             Triple(daySamples.size, daySamples.average(), daySamples.min().toDouble())
         } else null
         val trendSeries = daySamples.map { it.toFloat() }
-        val heatSamples = MonitorRepository.trendOf(ctx, id, now - TrendMath.DAY_MS * 30)
-            .map {
-                TrendMath.Sample(
-                    it.time,
-                    if (primary?.type == MetricType.AMOUNT) (it.value ?: 0.0) else (it.pct?.toDouble() ?: 0.0),
-                )
-            }
+        val trend30 = MonitorRepository.trendOf(ctx, id, now - TrendMath.DAY_MS * 30)
+        // v1.34：余量型（QUOTA）的日历热力用「周窗口剩余百分比」日差，不再用 5 小时窗口的 pct。
+        val heatSamples = if (primary?.type == MetricType.AMOUNT) {
+            trend30.map { TrendMath.Sample(it.time, it.value ?: 0.0) }
+        } else {
+            val weekly = trend30.mapNotNull { r -> r.weeklyPct?.let { w -> TrendMath.Sample(r.time, w.toDouble()) } }
+            weekly.ifEmpty { trend30.map { TrendMath.Sample(it.time, it.pct?.toDouble() ?: 0.0) } }
+        }
         val heat = TrendMath.heat(heatSamples, now, 30)
         val spike = TrendMath.spike(heatSamples, now)
         val forecast = TrendMath.forecast(heatSamples, now, inst.lowThreshold.toDouble())

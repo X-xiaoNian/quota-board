@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
  * 多监控数据库（v12）：实例、快照、状态、历史、趋势、组件绑定。
@@ -20,7 +22,7 @@ import androidx.room.RoomDatabase
         MonitorTrendEntity::class,
         WidgetBindingEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class MonitorDatabase : RoomDatabase() {
@@ -29,6 +31,13 @@ abstract class MonitorDatabase : RoomDatabase() {
 
     companion object {
         private const val DB_NAME = "quota_board.db"
+
+        /** v1.34：monitor_trend 增加 weeklyPct 列（周窗口剩余百分比）。 */
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE monitor_trend ADD COLUMN weeklyPct INTEGER")
+            }
+        }
 
         @Volatile
         private var instance: MonitorDatabase? = null
@@ -40,6 +49,7 @@ abstract class MonitorDatabase : RoomDatabase() {
                     MonitorDatabase::class.java,
                     DB_NAME,
                 )
+                    .addMigrations(MIGRATION_1_2)
                     .fallbackToDestructiveMigrationOnDowngrade()
                     .allowMainThreadQueries()
                     .build()

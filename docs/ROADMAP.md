@@ -483,6 +483,7 @@ CI（GitHub Actions）：`actions/checkout` → JDK 17 + Android SDK → `./grad
 | R12 | 1.31 | M5 数据管理：ConfigBackup 导出 / 导入（schema quota-board/config · 永不含 Key）+ 设置页「数据」分组 + 清空历史 | `testDebugUnitTest` 全绿；导出 JSON 无 Key 字段 —— ✅ 已达成（1.31 已发） |
 | R13 | 1.32 | 修复 1.20 Compose 回归：首页监控总览列表末尾 + 设置页「监控管理」补回「+ 添加监控」入口 | 列表非空时首页可直达 AddMonitorActivity；build 成功 —— ✅ 已达成（1.32 已发） |
 | R14 | 1.33 | M5 可视化洞察：TrendMath heat / spike / forecast / spentSince + QBHeatCalendar · QBForecastSpark · 详情页「数据洞察」卡 · 首页「近 24 小时消耗榜」 | `testDebugUnitTest` 全绿；build 成功 —— ✅ 已达成（1.33 已发） |
+| R15 | 1.34 | 余量型按周额度：Trend 加 weeklyPct（Room v2 迁移）→ 详情页热力日历 / 异常 / 预测改用周窗口；消耗榜纳入余量型「本周周额度已用 %」 | `testDebugUnitTest` 全绿；build 成功 —— ✅ 已达成（1.34 已发） |
 | 穿插 | — | 余额型真值回归（真 Key 全字段验证 + 燃尽手算核对，R3 前完成，为解析器重写锁回归基线）；GLM 真实 schema 全字段验证；vivo 后台冻结抽测 | `last_error` 为空，fixture 与真值一致 |
 
 顺序理由：M2 先于 M4（铁律「扩来源排在视觉体系之后」，否则每个新来源复制半成品体验）；真值回归提前到 R3 前（解析器要进新契约重写，先锁行为基线再迁移）。

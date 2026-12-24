@@ -173,7 +173,9 @@ object RefreshEngine {
         val pct = main.remainingPercent?.toInt()
         val value = if (main.type == MetricType.PERCENTAGE) null else main.currentValue
         if (pct == null && value == null) return
-        dao.insertTrend(MonitorTrendEntity(monitorId = monitorId, time = now, pct = pct, value = value))
+        // v1.34：余量型同时记录周窗口剩余百分比（热力日历按周额度展示，不再用 5 小时窗口的 pct）。
+        val weeklyPct = MonitorMetric.weeklyOf(metrics)?.remainingPercent?.toInt()
+        dao.insertTrend(MonitorTrendEntity(monitorId = monitorId, time = now, pct = pct, value = value, weeklyPct = weeklyPct))
     }
 
     /** 历史摘要：最多两个指标，金额/数额按类型格式化。 */

@@ -217,12 +217,14 @@
     <string name="detail_heat_summary">近 30 天累计消耗 %1$s · 最高单日 %2$s</string>
     <string name="detail_heat_hint">点色块查看当天消耗</string>
     <string name="detail_heat_day">%1$s · 消耗 %2$s</string>
-    <string name="detail_heat_day_topup">%1$s · 消耗 %2$s · 充值 %3$s</string>
+    <string name="detail_heat_day_topup">%1$s · 消耗 %2$s · 回升 %3$s</string>
     <string name="detail_heat_empty">近 30 天暂无消耗记录</string>
     <string name="detail_spike_banner">今日消耗 %1$s，是近 7 日中位数 %2$s 的 %3$s 倍，请留意</string>
     <string name="detail_forecast_line">按近 7 日趋势，预计 %1$s后触线（%2$s）</string>
     <string name="detail_forecast_reached">余额已低于预警线</string>
     <string name="detail_forecast_none">近 7 日趋势不明显，暂无法预测</string>
-    <string name="home_burn_rank_title">近 24 小时消耗榜</string>
-    <string name="home_burn_rank_note">按金额型实例的余额差估算 · 点击查看详情</string>
+    <string name="home_burn_rank_title">消耗榜</string>
+    <string name="home_burn_rank_note">金额型按近 24 小时余额差 · 余量型按本周周额度已用 · 点击查看详情</string>
+    <string name="home_burn_rank_group_amount">余额型 · 近 24 小时</string>
+    <string name="home_burn_rank_group_quota">余量型 · 本周周额度</string>
 </resources>

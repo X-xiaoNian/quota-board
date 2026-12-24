@@ -5,7 +5,7 @@ vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理
 | | |
 |---|---|
 | 包名 | `com.glmquota.widget` |
-| 当前版本 | 1.33（versionCode 35） |
+| 当前版本 | 1.34（versionCode 36） |
 | 技术栈 | Kotlin · Room · WorkManager · KSP，minSdk 26 / targetSdk 35 |
 | 构建 | JDK 17（需 jlink）· Gradle 8.10.2 · AGP 8.x |
 | 版本历史 | [CHANGELOG.md](CHANGELOG.md) · 设计规范 [docs/DESIGN.md](docs/DESIGN.md) |
@@ -30,6 +30,7 @@ vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理
 - **数据管理（1.31）**：设置页「数据」分组可导出 / 导入实例配置（JSON，schema `quota-board/config`，永不含 API Key —— 导入后需重填 Key），并可一键清空刷新历史与趋势。
 - **添加监控入口（1.32 修复）**：首页「监控总览」列表末尾与设置页「监控管理」分组都提供「+ 添加监控」（1.20 Compose 改写时旧版 `btn_home_add` 丢失，只剩空态入口）。
 - **可视化洞察（1.33）**：详情页「数据洞察」卡——近 30 天消耗热力日历、今日异常消耗提醒（≥ 7 日中位数 2.5 倍）、余额型 7 日预测线 + 预计触线时间；首页「近 24 小时消耗榜」按余额差 Top 5。
+- **余量型按周额度（1.34）**：余量型热力日历（含异常消耗 / 预测线）改用周窗口剩余百分比日差（不用 5 小时窗口 pct）；首页「消耗榜」纳入余量型「本周周额度已用 %」Top 5（余额型仍按 24h 余额差）。
 
 ## 支持的用量来源
 

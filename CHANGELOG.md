@@ -2,7 +2,8 @@
 
 记录 quota-board 的全部版本迭代。新条目追加在最上方；当前版本号见 `app/build.gradle.kts` 的 `versionCode` / `versionName`。发布新版本时同步更新本文件。
 
-- 1.33（2026-12-24）· versionCode 35 ← 当前
+- 1.34（2026-12-24）· versionCode 36 ← 当前
+- 1.33（2026-12-24）· versionCode 35
 - 1.32（2026-12-24）· versionCode 34
 - 1.31（2026-12-24）· versionCode 33
 - 1.30（2026-12-24）· versionCode 32
@@ -27,6 +28,15 @@
 - v1–v8 内部迭代（2026-12-19）
 
 ---
+
+## 1.34（2026-12-24）
+
+### 余量型按周额度：热力日历改周窗口 · 消耗榜纳入余量型（M5 · R15）
+
+- 趋势表新增 `weeklyPct`（周窗口剩余百分比）：`MonitorTrendEntity.weeklyPct` + Room v2 `MIGRATION_1_2`（`ALTER TABLE monitor_trend ADD COLUMN weeklyPct INTEGER`）；`RefreshEngine.appendTrend` 写入 `MonitorMetric.weeklyOf(metrics)?.remainingPercent`。
+- 详情页「数据洞察」的 30 天热力日历（含异常消耗 / 预测线）对余量型改用 `weeklyPct` 日差；不再用 5 小时窗口的 pct 当日消耗口径（5h pct 仍用于「24h 趋势」）。
+- 首页「消耗榜」分两类：余额型按近 24 小时余额差（¥），余量型按「本周周额度已用 %」＝100 − 周窗口 remainingPercent，各自 Top 5。
+- `WeeklyQuotaTest` 新增 2 例；`detail_heat_day_topup` 文案「充值」→「回升」。
 
 ## 1.33（2026-12-24）
 

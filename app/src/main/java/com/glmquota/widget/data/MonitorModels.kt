@@ -90,6 +90,10 @@ data class MonitorMetric(
         /** 次指标：非主指标的第一个（无则 null）。 */
         fun secondOf(metrics: List<MonitorMetric>): MonitorMetric? =
             metrics.firstOrNull { !it.id.endsWith(MONITOR_MAIN_SUFFIX) }
+
+        /** v1.34：周窗口指标（id 含 weekly 或 label 含「周」），余量型按周展示时使用。 */
+        fun weeklyOf(metrics: List<MonitorMetric>): MonitorMetric? =
+            metrics.firstOrNull { it.id.contains("weekly", ignoreCase = true) || it.label.contains("周") }
     }
 }
 
@@ -170,7 +174,7 @@ data class MonitorHistoryEntity(
     val message: String,
 )
 
-/** 每实例趋势点：pct 有值为百分比类指标；value 有值为金额（元）。 */
+/** 每实例趋势点：pct 有值为百分比类指标；value 有值为金额（元）；weeklyPct 为周窗口剩余百分比（v1.34 余量型）。 */
 @Entity(tableName = "monitor_trend")
 data class MonitorTrendEntity(
     @PrimaryKey(autoGenerate = true) val rowId: Long = 0,
@@ -178,6 +182,7 @@ data class MonitorTrendEntity(
     val time: Long,
     val pct: Int?,
     val value: Double?,
+    val weeklyPct: Int? = null,
 )
 
 /** 小组件绑定：SINGLE=单实例，OVERVIEW=多实例汇总。 */
