@@ -1,6 +1,7 @@
 package com.glmquota.widget.ui.components
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -72,7 +73,7 @@ import java.util.Locale
 
 // ── 微交互扩展 ──────────────────────────────────────────────────────────────
 
-/** 按压弹性微缩（scale 0.985f）+ 轻触觉反馈；「减少动效」开启时瞬时跳过缩放。 */
+/** 按压弹性微缩（scale 0.972f + 轻微压暗反馈）+ 轻触觉反馈；「减少动效」开启时跳过缩放。 */
 fun Modifier.qbPressable(
     enabled: Boolean = true,
     haptic: Boolean = false,
@@ -83,14 +84,20 @@ fun Modifier.qbPressable(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled && !reduced) 0.982f else 1f,
+        targetValue = if (pressed && enabled && !reduced) 0.972f else 1f,
         animationSpec = if (reduced) snap() else QBMotion.springSnappy(),
         label = "qbPressScale",
+    )
+    val pressAlpha by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.88f else 1f,
+        animationSpec = if (reduced) snap() else QBMotion.easeStandard(),
+        label = "qbPressAlpha",
     )
     this
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
+            alpha = pressAlpha
         }
         .clickable(
             interactionSource = interaction,
@@ -249,6 +256,12 @@ fun QBElevatedCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val qb = LocalQBColors.current
+    val reduced = rememberReducedMotion()
+    val animatedGlow by animateColorAsState(
+        targetValue = glowColor ?: Color.Transparent,
+        animationSpec = if (reduced) snap() else QBMotion.easeStandard(),
+        label = "elevatedGlow",
+    )
     val shape = RoundedCornerShape(radius)
     val shadowMod = if (!qb.isDark) {
         Modifier.shadow(
@@ -272,14 +285,14 @@ fun QBElevatedCard(
                 shape = shape,
             ),
     ) {
-        if (glowColor != null) {
+        if (animatedGlow != Color.Transparent) {
             Canvas(Modifier.matchParentSize()) {
                 val center = Offset(size.width * 0.92f, size.height * 0.08f)
                 val r = size.width * 0.65f
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            glowColor.copy(alpha = if (qb.isDark) 0.18f else 0.11f),
+                            animatedGlow.copy(alpha = if (qb.isDark) 0.18f else 0.11f),
                             Color.Transparent,
                         ),
                         center = center,
@@ -649,6 +662,7 @@ fun QBSegmented(
     onSelect: (Int) -> Unit,
 ) {
     val qb = LocalQBColors.current
+    val reduced = rememberReducedMotion()
     val outerShape = RoundedCornerShape(13.dp)
     val itemShape = RoundedCornerShape(10.dp)
     Row(
@@ -661,6 +675,24 @@ fun QBSegmented(
     ) {
         options.forEachIndexed { i, label ->
             val selected = i == selectedIndex
+            val bgColor by animateColorAsState(
+                targetValue = when {
+                    selected && qb.isDark -> qb.btn
+                    selected -> qb.surface
+                    else -> Color.Transparent
+                },
+                animationSpec = if (reduced) snap() else QBMotion.easeStandard(),
+                label = "segBg",
+            )
+            val txtColor by animateColorAsState(
+                targetValue = when {
+                    selected && qb.isDark -> qb.btnInk
+                    selected -> qb.ink
+                    else -> qb.muted
+                },
+                animationSpec = if (reduced) snap() else QBMotion.easeStandard(),
+                label = "segTxt",
+            )
             val shadowMod = if (selected && !qb.isDark) {
                 Modifier.shadow(2.dp, itemShape, ambientColor = qb.glassShadow, spotColor = qb.glassShadow)
             } else {
@@ -672,23 +704,13 @@ fun QBSegmented(
                     .height(36.dp)
                     .then(shadowMod)
                     .clip(itemShape)
-                    .background(
-                        when {
-                            selected && qb.isDark -> qb.btn
-                            selected -> qb.surface
-                            else -> Color.Transparent
-                        },
-                    )
+                    .background(bgColor)
                     .clickable { onSelect(i) },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     label,
-                    color = when {
-                        selected && qb.isDark -> qb.btnInk
-                        selected -> qb.ink
-                        else -> qb.muted
-                    },
+                    color = txtColor,
                     fontSize = QB.Type.caption,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 )

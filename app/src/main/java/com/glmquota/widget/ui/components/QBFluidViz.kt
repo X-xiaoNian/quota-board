@@ -1,10 +1,12 @@
 package com.glmquota.widget.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -44,16 +46,15 @@ import com.glmquota.widget.ui.LocalQBColors
 import com.glmquota.widget.ui.QB
 import com.glmquota.widget.ui.QBFluid
 import com.glmquota.widget.ui.QBMotion
-import com.glmquota.widget.ui.qbAnimatedFloat
+import com.glmquota.widget.ui.qbSpringFloat
 import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Fluid Glass 数据可视化（v1.36 视觉统一版）：
- *  - QBFluidLevel：液面高度 + 双层柔和波纹 + 预警水位线 + 刷新斜向 Shimmer；
- *  - QBFluidBar：窗口型（QUOTA）横向能量条；
- *  - QBFluidRing：窗口型（QUOTA）液态渐变圆环，主数字与 % 分离精排。
+ * Fluid Glass 数据可视化（v1.37 物理弹簧与色彩流转版）：
+ *  - 液位高度、圆环弧长、能量条宽度采用物理阻尼弹簧（qbSpringFloat），
+ *    起止渐变色使用 animateColorAsState，切实例或刷新时原地顺滑变形，无重置闪跳。
  */
 
 @Composable
@@ -113,10 +114,6 @@ private fun fluidWavePath(
     return path
 }
 
-/**
- * 液面容器：余额型（AMOUNT）唯一的消耗 / 燃尽视觉隐喻，
- * 保留克制原则（无 %、无圆环、无进度条、无倒计时）。
- */
 @Composable
 fun QBFluidLevel(
     level: Float,
@@ -129,7 +126,17 @@ fun QBFluidLevel(
     warningLabel: String? = null,
 ) {
     val qb = LocalQBColors.current
-    val animated = qbAnimatedFloat(level.coerceIn(0f, 1f), reduced, QBMotion.LIQUID)
+    val animated = qbSpringFloat(level.coerceIn(0f, 1f), reduced)
+    val startColor by animateColorAsState(
+        targetValue = tone.start,
+        animationSpec = if (reduced) snap() else QBMotion.easeStandard(),
+        label = "fluidStart",
+    )
+    val endColor by animateColorAsState(
+        targetValue = tone.end,
+        animationSpec = if (reduced) snap() else QBMotion.easeStandard(),
+        label = "fluidEnd",
+    )
     val phase = fluidWavePhase(reduced, refreshing)
     val shimmer = fluidShimmerProgress(reduced, refreshing)
     val shape = RoundedCornerShape(16.dp)
@@ -147,9 +154,9 @@ fun QBFluidLevel(
             val h = size.height
             val lvl = animated.value
 
-            if (lvl <= 0f) {
+            if (lvl <= 0.002f) {
                 drawLine(
-                    color = tone.start.copy(alpha = 0.9f),
+                    color = startColor.copy(alpha = 0.9f),
                     start = Offset(0f, h - 1.5.dp.toPx()),
                     end = Offset(w, h - 1.5.dp.toPx()),
                     strokeWidth = 2.5.dp.toPx(),
@@ -161,18 +168,16 @@ fun QBFluidLevel(
                 val amp = ampDp.dp.toPx()
                 val wavelength = w * QBFluid.Wave.WAVELENGTH_FACTOR
 
-                // 后层错相波纹
                 drawPath(
                     path = fluidWavePath(w, h, top, amp * 0.72f, wavelength * 0.92f, phase + 1.5f),
-                    color = tone.start.copy(alpha = if (qb.isDark) 0.28f else 0.22f),
+                    color = startColor.copy(alpha = if (qb.isDark) 0.28f else 0.22f),
                 )
-                // 主液面渐变
                 drawPath(
                     path = fluidWavePath(w, h, top, amp, wavelength, phase),
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            tone.start.copy(alpha = if (qb.isDark) 0.70f else 0.58f),
-                            tone.end.copy(alpha = if (qb.isDark) 0.92f else 0.86f),
+                            startColor.copy(alpha = if (qb.isDark) 0.70f else 0.58f),
+                            endColor.copy(alpha = if (qb.isDark) 0.92f else 0.86f),
                         ),
                         startY = top,
                         endY = h,
@@ -180,7 +185,6 @@ fun QBFluidLevel(
                 )
             }
 
-            // 预警水位虚线绘制在液面上层以保证可读
             warningLine?.let { wl ->
                 val y = h * (1f - wl.coerceIn(0.06f, 0.94f))
                 drawLine(
@@ -192,7 +196,6 @@ fun QBFluidLevel(
                 )
             }
 
-            // 刷新态斜向高光 Shimmer
             if (shimmer >= -0.3f) {
                 val sx = w * shimmer
                 drawRect(
@@ -223,7 +226,6 @@ fun QBFluidLevel(
     }
 }
 
-/** 能量条：窗口型（QUOTA）横向液条，tone 渐变填充。 */
 @Composable
 fun QBFluidBar(
     fraction: Float,
@@ -233,7 +235,17 @@ fun QBFluidBar(
     reduced: Boolean = false,
 ) {
     val qb = LocalQBColors.current
-    val animated = qbAnimatedFloat(fraction.coerceIn(0f, 1f), reduced, QBMotion.BAR)
+    val animated = qbSpringFloat(fraction.coerceIn(0f, 1f), reduced)
+    val startColor by animateColorAsState(
+        targetValue = tone.start,
+        animationSpec = if (reduced) snap() else QBMotion.easeStandard(),
+        label = "barStart",
+    )
+    val endColor by animateColorAsState(
+        targetValue = tone.end,
+        animationSpec = if (reduced) snap() else QBMotion.easeStandard(),
+        label = "barEnd",
+    )
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
@@ -241,20 +253,19 @@ fun QBFluidBar(
             .clip(RoundedCornerShape(height / 2))
             .background(qb.tile),
     ) {
-        val w = if (animated.value <= 0.001f) 0.dp else (maxWidth * animated.value).coerceAtLeast(height)
+        val w = if (animated.value <= 0.002f) 0.dp else (maxWidth * animated.value).coerceAtLeast(height)
         if (w > 0.dp) {
             Box(
                 modifier = Modifier
                     .width(w)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(height / 2))
-                    .background(Brush.horizontalGradient(listOf(tone.start, tone.end))),
+                    .background(Brush.horizontalGradient(listOf(startColor, endColor))),
             )
         }
     }
 }
 
-/** 液态圆环：窗口型（QUOTA）渐变圆环 + 主数字与 % 精排。 */
 @Composable
 fun QBFluidRing(
     percent: Float?,
@@ -267,7 +278,17 @@ fun QBFluidRing(
 ) {
     val qb = LocalQBColors.current
     val target = (percent ?: 0f).coerceIn(0f, 100f)
-    val animated = qbAnimatedFloat(target, reduced, QBMotion.GAUGE)
+    val animated = qbSpringFloat(target, reduced)
+    val startColor by animateColorAsState(
+        targetValue = tone.start,
+        animationSpec = if (reduced) snap() else QBMotion.easeStandard(),
+        label = "ringStart",
+    )
+    val endColor by animateColorAsState(
+        targetValue = tone.end,
+        animationSpec = if (reduced) snap() else QBMotion.easeStandard(),
+        label = "ringEnd",
+    )
 
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -285,10 +306,10 @@ fun QBFluidRing(
                 size = arcSize,
                 style = style,
             )
-            if (animated.value > 0.1f) {
+            if (animated.value > 0.2f) {
                 drawArc(
                     brush = Brush.sweepGradient(
-                        colors = listOf(tone.start, tone.end, tone.start),
+                        colors = listOf(startColor, endColor, startColor),
                         center = this.center,
                     ),
                     startAngle = -90f,

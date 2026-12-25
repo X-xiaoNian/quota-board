@@ -6,11 +6,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -85,6 +82,7 @@ import com.glmquota.widget.ui.components.QBStatTile
 import com.glmquota.widget.ui.components.QBStatusChip
 import com.glmquota.widget.ui.components.QBTopBar
 import com.glmquota.widget.ui.components.qbPressable
+import com.glmquota.widget.ui.qbEnterReveal
 import com.glmquota.widget.ui.rememberReducedMotion
 import java.util.Locale
 import kotlin.math.abs
@@ -252,20 +250,25 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
         else -> stringResource(R.string.home_note_wait)
     }
 
-    val spinAngle = if (refreshing && !reduced) {
-        val t = rememberInfiniteTransition(label = "detailSpin")
-        val a by t.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(900, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "detailSpinDeg",
-        )
-        a
-    } else {
-        0f
+    val spin = remember { Animatable(0f) }
+    LaunchedEffect(refreshing, reduced) {
+        if (reduced) {
+            spin.snapTo(0f)
+        } else if (refreshing) {
+            while (true) {
+                spin.animateTo(
+                    targetValue = spin.value + 360f,
+                    animationSpec = tween(850, easing = LinearEasing),
+                )
+            }
+        } else if (spin.value % 360f != 0f) {
+            val nextFull = (kotlin.math.ceil((spin.value / 360f).toDouble()).toFloat()) * 360f
+            spin.animateTo(
+                targetValue = nextFull,
+                animationSpec = tween(360, easing = QBMotion.EaseOutExpo),
+            )
+            spin.snapTo(0f)
+        }
     }
 
     Column(
@@ -287,7 +290,7 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
                     enabled = !refreshing,
                     tint = qb.btnInk,
                     containerColor = qb.btn,
-                    modifier = Modifier.rotate(spinAngle),
+                    modifier = Modifier.rotate(spin.value % 360f),
                     contentDescription = stringResource(R.string.action_refresh_now),
                 )
             },
@@ -295,7 +298,10 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
         Spacer(Modifier.height(QB.Space.s4))
 
         // ── 实例头卡（品牌微光 + 快捷操作图标砖） ────────────────────
-        QBElevatedCard(glowColor = QB.Brand.fg(inst.sourceId)) {
+        QBElevatedCard(
+            glowColor = QB.Brand.fg(inst.sourceId),
+            modifier = Modifier.qbEnterReveal(index = 0, reduced = reduced),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 QBBrandBadge(inst.sourceId, size = 44.dp)
                 Spacer(Modifier.width(QB.Space.s3))

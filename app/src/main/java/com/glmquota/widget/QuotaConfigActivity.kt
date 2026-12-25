@@ -11,20 +11,13 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -96,6 +89,7 @@ import com.glmquota.widget.ui.components.QBStatTile
 import com.glmquota.widget.ui.components.QBStatusChip
 import com.glmquota.widget.ui.components.qbPressable
 import com.glmquota.widget.ui.qbAnimatedFloat
+import com.glmquota.widget.ui.qbEnterReveal
 import com.glmquota.widget.ui.rememberReducedMotion
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -320,54 +314,64 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
             Column(modifier = Modifier.padding(horizontal = QB.Space.s5)) {
                 Spacer(Modifier.height(QB.Space.s3))
                 selRow?.let { row ->
-                    AnimatedContent(
-                        targetState = row,
-                        transitionSpec = {
-                            if (reduced) {
-                                fadeIn(snap()) togetherWith fadeOut(snap())
+                    // 同类型（额度↔额度 / 余额↔余额）原地平滑变形，绝不整卡乱飞；
+                    // 仅跨类型（额度↔余额）时以 220ms 轻淡入 + 弹簧高度衔接。
+                    val isAmount = row.snapshot?.primary()?.type == MetricType.AMOUNT
+                    val isRefreshingRow = refreshingAll || row.status?.phase == MonitorStatusEntity.PHASE_RUNNING
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .qbEnterReveal(index = 0, reduced = reduced)
+                            .animateContentSize(
+                                animationSpec = if (reduced) snap() else QBMotion.springFluid(),
+                            ),
+                    ) {
+                        Crossfade(
+                            targetState = isAmount,
+                            animationSpec = if (reduced) snap() else tween(220, easing = QBMotion.EaseSmooth),
+                            label = "heroModeCrossfade",
+                        ) { amountMode ->
+                            if (amountMode) {
+                                HeroBalanceCard(
+                                    row = row,
+                                    burn = burnMap[row.instance.id],
+                                    reduced = reduced,
+                                    refreshing = isRefreshingRow,
+                                    onOpenDetail = { openDetail(ctx, row.instance.id) },
+                                    onRefresh = { refreshOne(row.instance.id) },
+                                )
                             } else {
-                                (fadeIn(tween(220)) + slideInHorizontally(tween(220)) { it / 16 }) togetherWith
-                                    (fadeOut(tween(160)) + slideOutHorizontally(tween(160)) { -it / 16 })
+                                HeroQuotaCard(
+                                    row = row,
+                                    reduced = reduced,
+                                    onOpenDetail = { openDetail(ctx, row.instance.id) },
+                                )
                             }
-                        },
-                        label = "homeHeroSwitch",
-                    ) { target ->
-                        val isAmount = target.snapshot?.primary()?.type == MetricType.AMOUNT
-                        val isRefreshingRow = refreshingAll || target.status?.phase == MonitorStatusEntity.PHASE_RUNNING
-                        if (isAmount) {
-                            HeroBalanceCard(
-                                row = target,
-                                burn = burnMap[target.instance.id],
-                                reduced = reduced,
-                                refreshing = isRefreshingRow,
-                                onOpenDetail = { openDetail(ctx, target.instance.id) },
-                                onRefresh = { refreshOne(target.instance.id) },
-                            )
-                        } else {
-                            HeroQuotaCard(
-                                row = target,
-                                reduced = reduced,
-                                onOpenDetail = { openDetail(ctx, target.instance.id) },
-                            )
                         }
                     }
                 }
 
                 Spacer(Modifier.height(QB.Space.s5))
-                SectionTitle(stringResource(R.string.home_section_main), rows.size)
+                Box(Modifier.qbEnterReveal(index = 1, reduced = reduced)) {
+                    SectionTitle(stringResource(R.string.home_section_main), rows.size)
+                }
                 Spacer(Modifier.height(QB.Space.s2))
 
                 // 全平台一览分组卡片（每行直出核心数值，细线分隔）
-                InstanceGroupCard(
-                    rows = rows,
-                    burnMap = burnMap,
-                    reduced = reduced,
-                    onOpen = { openDetail(ctx, it) },
-                )
+                Box(Modifier.qbEnterReveal(index = 2, reduced = reduced)) {
+                    InstanceGroupCard(
+                        rows = rows,
+                        burnMap = burnMap,
+                        reduced = reduced,
+                        onOpen = { openDetail(ctx, it) },
+                    )
+                }
 
                 if (burnRank.isNotEmpty()) {
                     Spacer(Modifier.height(QB.Space.s5))
-                    BurnRankCard(items = burnRank, onOpen = { openDetail(ctx, it) })
+                    Box(Modifier.qbEnterReveal(index = 3, reduced = reduced)) {
+                        BurnRankCard(items = burnRank, onOpen = { openDetail(ctx, it) })
+                    }
                 }
             }
         }
@@ -430,85 +434,114 @@ private fun HomeHeader(
         else -> stringResource(R.string.home_sync_ok)
     }
 
-    val spinAngle = if (refreshing && !reduced) {
-        val t = rememberInfiniteTransition(label = "refreshSpin")
-        val a by t.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(900, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "refreshSpinDeg",
-        )
-        a
-    } else {
-        0f
+    // 刷新图标：刷新中柔和连续旋转，结束时顺滑转完当前圈停稳，不闪回 0°
+    val spin = remember { Animatable(0f) }
+    LaunchedEffect(refreshing, reduced) {
+        if (reduced) {
+            spin.snapTo(0f)
+        } else if (refreshing) {
+            while (true) {
+                spin.animateTo(
+                    targetValue = spin.value + 360f,
+                    animationSpec = tween(850, easing = LinearEasing),
+                )
+            }
+        } else if (spin.value % 360f != 0f) {
+            val nextFull = (kotlin.math.ceil((spin.value / 360f).toDouble()).toFloat()) * 360f
+            spin.animateTo(
+                targetValue = nextFull,
+                animationSpec = tween(360, easing = QBMotion.EaseOutExpo),
+            )
+            spin.snapTo(0f)
+        }
     }
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stringResource(R.string.app_name),
-                    color = qb.ink,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.5).sp,
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // 第一行：品牌大标题 + 右侧 3 枚图标按钮（干净水平居中，绝不挤压文案）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.app_name),
+                color = qb.ink,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.5).sp,
+                modifier = Modifier.weight(1f),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                QBIconButton(
+                    icon = R.drawable.ic_qb_add,
+                    onClick = onAdd,
+                    tint = qb.btnInk,
+                    containerColor = qb.btn,
+                    contentDescription = stringResource(R.string.action_add_monitor),
                 )
-                Spacer(Modifier.width(QB.Space.s2))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(qb.tile)
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                ) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
-                    Spacer(Modifier.width(4.dp))
-                    Text(syncLabel, color = qb.secondary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(dateText, color = qb.muted, fontSize = QB.Type.caption)
-                if (total > 0) {
-                    Text("  ·  $total 个监控", color = qb.muted, fontSize = QB.Type.caption)
-                    if (attention > 0) {
-                        Text(
-                            "  ·  $attention 项需留意",
-                            color = qb.warn,
-                            fontSize = QB.Type.caption,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
+                QBIconButton(
+                    icon = R.drawable.ic_qb_refresh,
+                    onClick = onRefresh,
+                    enabled = !refreshing,
+                    modifier = Modifier.rotate(spin.value % 360f),
+                    contentDescription = stringResource(R.string.action_refresh),
+                )
+                QBIconButton(
+                    icon = R.drawable.ic_qb_settings,
+                    onClick = onSettings,
+                    contentDescription = stringResource(R.string.action_settings),
+                )
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
-            QBIconButton(
-                icon = R.drawable.ic_qb_add,
-                onClick = onAdd,
-                tint = qb.btnInk,
-                containerColor = qb.btn,
-                contentDescription = stringResource(R.string.action_add_monitor),
+        Spacer(Modifier.height(10.dp))
+
+        // 第二行（全宽）：左日期与数量 + 紧凑留意微胶囊 | 右同步状态胶囊
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                if (total > 0) "$dateText · $total 个监控" else dateText,
+                color = qb.muted,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            QBIconButton(
-                icon = R.drawable.ic_qb_refresh,
-                onClick = onRefresh,
-                enabled = !refreshing,
-                modifier = Modifier.rotate(spinAngle),
-                contentDescription = stringResource(R.string.action_refresh),
-            )
-            QBIconButton(
-                icon = R.drawable.ic_qb_settings,
-                onClick = onSettings,
-                contentDescription = stringResource(R.string.action_settings),
-            )
+            if (attention > 0) {
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(qb.warnSoft)
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        "$attention 项需留意",
+                        color = qb.warn,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(qb.tile)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    syncLabel,
+                    color = qb.secondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -546,6 +579,7 @@ private fun SwitchChips(
     onPick: (String) -> Unit,
 ) {
     val qb = LocalQBColors.current
+    val reduced = rememberReducedMotion()
     LazyRow(
         contentPadding = PaddingValues(horizontal = QB.Space.s5),
         horizontalArrangement = Arrangement.spacedBy(QB.Space.s2),
@@ -553,16 +587,27 @@ private fun SwitchChips(
         items(rows, key = { it.instance.id }) { row ->
             val selected = row.instance.id == selectedId
             val shape = RoundedCornerShape(50)
+            val bgColor by animateColorAsState(
+                targetValue = if (selected) qb.btn else qb.surface,
+                animationSpec = if (reduced) snap() else QBMotion.easeStandard(),
+                label = "chipBg",
+            )
+            val borderColor by animateColorAsState(
+                targetValue = if (selected) Color.Transparent else qb.stroke,
+                animationSpec = if (reduced) snap() else QBMotion.easeStandard(),
+                label = "chipBorder",
+            )
+            val textColor by animateColorAsState(
+                targetValue = if (selected) qb.btnInk else qb.secondary,
+                animationSpec = if (reduced) snap() else QBMotion.easeStandard(),
+                label = "chipText",
+            )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .clip(shape)
-                    .background(if (selected) qb.btn else qb.surface)
-                    .border(
-                        width = 1.dp,
-                        color = if (selected) Color.Transparent else qb.stroke,
-                        shape = shape,
-                    )
+                    .background(bgColor)
+                    .border(width = 1.dp, color = borderColor, shape = shape)
                     .qbPressable(haptic = true) { onPick(row.instance.id) }
                     .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
             ) {
@@ -570,7 +615,7 @@ private fun SwitchChips(
                 Spacer(Modifier.width(6.dp))
                 Text(
                     row.instance.name,
-                    color = if (selected) qb.btnInk else qb.secondary,
+                    color = textColor,
                     fontSize = QB.Type.caption,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
@@ -1141,8 +1186,13 @@ private fun InstanceRow(
         // 右侧核心实时数据（一屏扫完所有平台余量）
         Column(horizontalAlignment = Alignment.End) {
             if (isAmount && curAmt != null) {
+                val formatted = if (curAmt < 0) {
+                    "−" + QuotaFormat.moneyUnit(primary?.unit, abs(curAmt))
+                } else {
+                    QuotaFormat.moneyUnit(primary?.unit, curAmt)
+                }
                 Text(
-                    QuotaFormat.moneyUnit(primary?.unit, curAmt),
+                    formatted,
                     style = QB.Type.numeric(16.sp),
                     color = valueTone,
                     fontWeight = FontWeight.Bold,

@@ -3,6 +3,8 @@ package com.glmquota.widget.ui
 import android.app.Activity
 import android.content.Context
 import android.provider.Settings
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.SpringSpec
@@ -13,59 +15,53 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import com.glmquota.widget.R
+import kotlinx.coroutines.delay
 
 /**
- * QB 动效基座（v1.20）：
- *  - 全局「减少动效」开关（设置页可切换），关闭后所有动画退化为瞬时（snap）；
- *  - 系统级动画时长缩放为 0 时同样视为减少动效（尊重无障碍设置）；
- *  - 页面切换动画走 anim 资源 + overridePendingTransition。
+ * QB 动效基座（v1.37 精调）：
+ *  - 统一采用 EaseOutExpo（快启慢落）与物理阻尼 Spring，消除匀速迟钝与卡片乱飞感；
+ *  - 全局「减少动效」开关 || 系统动画时长=0 时一律瞬时落位（snap）。
  */
 object QBMotion {
 
-    /** 状态点 / 小元素过渡。 */
-    const val FAST = 150
+    const val FAST = 160
+    const val NORMAL = 260
+    const val NUMBER = 480
+    const val BAR = 440
+    const val GAUGE = 520
 
-    /** 常规过渡（chip / 卡片 / 页面元素）。 */
-    const val NORMAL = 240
+    // ── Fluid Glass 动效时长 ────────────────────────────────────────────────
 
-    /** 数字滚动（余额、百分比大数字）。 */
-    const val NUMBER = 600
-
-    /** 条形进度（窗口条）。 */
-    const val BAR = 500
-
-    /** 仪表盘（圆环）。 */
-    const val GAUGE = 650
-
-    // ── Fluid Glass 动效时长（v1.30 · §4.2） ───────────────────────────────
-
-    /** 数字与液位联动（沿用 650ms 的同一时长）。 */
-    const val LIQUID = 650
-
-    /** 卡片入场（单卡 320ms，间隔 45ms，底部上浮 12dp + alpha 0→1）。 */
-    const val CARD_ENTER = 320
-    const val CARD_STAGGER = 45
-
-    /** 刷新中循环高光带。 */
+    const val LIQUID = 560
+    const val CARD_ENTER = 340
+    const val CARD_STAGGER = 40
     const val LOADING_CYCLE = 1400
-
-    /** 刷新成功（液面轻回弹 + 顶部高光闪亮 1 次）。 */
     const val SUCCESS = 900
-
-    /** 刷新失败（横向阻尼微震 ±4dp × 2）。 */
     const val ERROR_SHAKE = 320
-
-    /** 刷新冷却秒数（按钮描边按剩余比例逆时针收缩）。 */
     const val COOLDOWN_SECONDS = 60
+
+    /** 苹果 / OriginOS 级「快启慢落」精密缓动曲线：瞬间响应、落位细腻克制。 */
+    val EaseOutExpo: Easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+
+    /** 柔顺过渡曲线：用于颜色、透明度与尺寸衔接。 */
+    val EaseSmooth: Easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
     private const val PREFS = "glm_quota_prefs"
     private const val KEY = "motion_reduce"
 
-    /** 是否减少动效：本地开关 || 系统「动画时长缩放 = 关闭」。 */
     fun reduced(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getBoolean(KEY, false)) return true
@@ -86,43 +82,39 @@ object QBMotion {
             .edit().putBoolean(KEY, value).apply()
     }
 
-    /** 打开新页面：新页右滑入 + 旧页轻微淡出（共享 X 轴）。 */
     fun openWithTransition(activity: Activity) {
         if (reduced(activity)) return
         @Suppress("DEPRECATION")
         activity.overridePendingTransition(R.anim.qb_enter, R.anim.qb_exit)
     }
 
-    /** 关闭页面：旧页淡入归位 + 当前页右滑出。 */
     fun closeWithTransition(activity: Activity) {
         if (reduced(activity)) return
         @Suppress("DEPRECATION")
         activity.overridePendingTransition(R.anim.qb_pop_enter, R.anim.qb_pop_exit)
     }
 
-    // ── Fluid Glass 物理曲线（v1.30 · §4.1） ───────────────────────────────
+    // ── 物理阻尼弹簧曲线 ────────────────────────────────────────────────────
 
-    /** 筛选胶囊滑动、按钮按压回弹：spring(dampingRatio = 0.72, stiffness = 420)。 */
-    fun <T> springSnappy(): SpringSpec<T> = spring(dampingRatio = 0.72f, stiffness = 420f)
+    /** 按钮按压、胶囊切换、勾选微弹：利落跟手、不过度回弹。 */
+    fun <T> springSnappy(): SpringSpec<T> = spring(dampingRatio = 0.80f, stiffness = 620f)
 
-    /** 液位高度变化、数字滚动、卡片展开：spring(dampingRatio = 0.80, stiffness = 220)。 */
-    fun <T> springFluid(): SpringSpec<T> = spring(dampingRatio = 0.80f, stiffness = 220f)
+    /** 液位、圆环、高度伸缩：有液体阻尼感、顺滑无抖动。 */
+    fun <T> springFluid(): SpringSpec<T> = spring(dampingRatio = 0.86f, stiffness = 260f)
 
-    /** 颜色状态切换 / 透明度渐变：tween(280, FastOutSlowInEasing)。 */
-    fun <T> easeStandard(): TweenSpec<T> = tween(280, easing = FastOutSlowInEasing)
+    /** 颜色与透明度平滑过渡。 */
+    fun <T> easeStandard(): TweenSpec<T> = tween(260, easing = EaseSmooth)
 
-    /** 错误胶囊收起 / 旧快照淡出：tween(180, FastOutLinearInEasing)。 */
     fun <T> easeExit(): TweenSpec<T> = tween(180, easing = FastOutLinearInEasing)
 }
 
-/** 组合内读取减少动效开关（每次进入组合读取一次）。 */
 @Composable
 fun rememberReducedMotion(): Boolean {
     val ctx = LocalContext.current
     return remember { QBMotion.reduced(ctx) }
 }
 
-/** 减少动效时瞬时落位，否则按时长补间。 */
+/** 精密缓动浮点插值：减少动效时瞬时落位，否则采用 EaseOutExpo。 */
 @Composable
 fun qbAnimatedFloat(
     target: Float,
@@ -130,11 +122,21 @@ fun qbAnimatedFloat(
     durationMs: Int = QBMotion.NORMAL,
 ): State<Float> = animateFloatAsState(
     targetValue = target,
-    animationSpec = if (reduced) snap() else tween(durationMs),
+    animationSpec = if (reduced) snap() else tween(durationMs, easing = QBMotion.EaseOutExpo),
     label = "qbFloat",
 )
 
-/** 整数版（百分比数字滚动）。 */
+/** 物理弹簧浮点插值：用于圆环、能量条、液位原地丝滑变形。 */
+@Composable
+fun qbSpringFloat(
+    target: Float,
+    reduced: Boolean,
+): State<Float> = animateFloatAsState(
+    targetValue = target,
+    animationSpec = if (reduced) snap() else QBMotion.springFluid(),
+    label = "qbSpringFloat",
+)
+
 @Composable
 fun qbAnimatedInt(
     target: Int,
@@ -142,6 +144,29 @@ fun qbAnimatedInt(
     durationMs: Int = QBMotion.NUMBER,
 ): State<Int> = animateIntAsState(
     targetValue = target,
-    animationSpec = if (reduced) snap() else tween(durationMs),
+    animationSpec = if (reduced) snap() else tween(durationMs, easing = QBMotion.EaseOutExpo),
     label = "qbInt",
 )
+
+/** 页面首次进入的克制微浮现（仅播放一次，上浮 10dp + 柔和淡入）。 */
+fun Modifier.qbEnterReveal(
+    index: Int,
+    reduced: Boolean,
+): Modifier = composed {
+    if (reduced) return@composed this
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (index > 0) delay((index * QBMotion.CARD_STAGGER).toLong().coerceAtMost(200L))
+        shown = true
+    }
+    val progress by animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = tween(QBMotion.CARD_ENTER, easing = QBMotion.EaseOutExpo),
+        label = "qbReveal",
+    )
+    val dy = with(LocalDensity.current) { 10.dp.toPx() }
+    this.graphicsLayer {
+        alpha = progress
+        translationY = (1f - progress) * dy
+    }
+}
