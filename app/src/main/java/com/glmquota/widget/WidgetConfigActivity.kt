@@ -6,10 +6,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -39,10 +38,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.glmquota.widget.adapter.SourceRegistry
+import com.glmquota.widget.data.MetricType
 import com.glmquota.widget.data.MonitorRepository
 import com.glmquota.widget.data.WidgetBindingEntity
 import com.glmquota.widget.ui.LocalQBColors
@@ -50,14 +51,19 @@ import com.glmquota.widget.ui.QB
 import com.glmquota.widget.ui.QBMotion
 import com.glmquota.widget.ui.QBTheme
 import com.glmquota.widget.ui.components.QBBrandBadge
+import com.glmquota.widget.ui.components.QBElevatedCard
+import com.glmquota.widget.ui.components.QBIcon
 import com.glmquota.widget.ui.components.QBPrimaryButton
 import com.glmquota.widget.ui.components.QBSectionCard
+import com.glmquota.widget.ui.components.QBToggle
+import com.glmquota.widget.ui.components.QBTopBar
+import kotlin.math.roundToInt
 
 /**
- * 小组件配置（v1.20 · 全量 Compose）：
- *  - 勾选监控实例（单选=单卡视图，多选=多列汇总）+ 自动轮换开关；
- *  - 保存即写绑定并立即重绘小组件，无需等待下一轮刷新；
- *  - 沿用 launcher 协议：返回 RESULT_OK 并携带 EXTRA_APPWIDGET_ID。
+ * 小组件配置（v1.36 · Design System v3）：
+ *  - 顶部实时预览所选实例在 4×2 桌面卡的呈现形态；
+ *  - 勾选列表自动区分余额型与额度型预警线单位，使用统一矢量勾选标；
+ *  - 自动轮换开关复用公共 QBToggle。
  */
 class WidgetConfigActivity : ComponentActivity() {
 
@@ -95,7 +101,7 @@ private fun ConfigScreen(appWidgetId: Int, onClose: () -> Unit) {
     val qb = LocalQBColors.current
     val invalid = appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID
 
-    var monitors by remember { mutableStateOf(MonitorRepository.enabledMonitors(ctx)) }
+    val rows = remember { MonitorRepository.homeRows(ctx).filter { it.instance.enabled } }
     var selected by rememberSaveable {
         mutableStateOf(
             MonitorRepository.binding(ctx, appWidgetId)?.ids()?.toSet().orEmpty(),
@@ -123,6 +129,8 @@ private fun ConfigScreen(appWidgetId: Int, onClose: () -> Unit) {
         onClose()
     }
 
+    val pickedRows = rows.filter { it.instance.id in selected }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -131,35 +139,36 @@ private fun ConfigScreen(appWidgetId: Int, onClose: () -> Unit) {
             .verticalScroll(rememberScrollState())
             .padding(horizontal = QB.Space.s5),
     ) {
-        Spacer(Modifier.height(QB.Space.s3 + QB.Space.s2))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(QB.Radius.small))
-                    .background(qb.tile)
-                    .clickable { onClose() }
-                    .padding(horizontal = QB.Space.s3, vertical = QB.Space.s2),
-            ) { Text(stringResource(R.string.action_back), color = qb.muted, fontSize = QB.Type.body) }
-            Spacer(Modifier.width(QB.Space.s3))
-            Text("添加小组件", color = qb.ink, fontSize = QB.Type.title, fontWeight = FontWeight.Bold)
-        }
+        Spacer(Modifier.height(QB.Space.s4))
+        QBTopBar(
+            title = "配置 4×2 桌面小组件",
+            subtitle = bindingHint(selected.size),
+            onBack = onClose,
+        )
         Spacer(Modifier.height(QB.Space.s4))
 
-        QBSectionCard {
-            Text(bindingHint(selected.size), color = qb.muted, fontSize = QB.Type.caption, lineHeight = 17.sp)
-        }
+        // 实时预览卡
+        BindingPreviewCard(pickedRows = pickedRows, autoRotate = autoRotate)
         Spacer(Modifier.height(QB.Space.s4))
 
-        QBSectionCard(title = "选择监控") {
-            if (monitors.isEmpty()) {
+        QBSectionCard(title = "选择要展示的监控") {
+            if (rows.isEmpty()) {
                 Text(
                     "还没有启用中的监控，先回到主界面添加一个。",
                     color = qb.muted,
                     fontSize = QB.Type.caption,
                 )
             } else {
-                monitors.forEach { m ->
+                rows.forEachIndexed { idx, row ->
+                    val m = row.instance
                     val picked = m.id in selected
+                    val primary = row.snapshot?.primary()
+                    val isAmount = primary?.type == MetricType.AMOUNT
+                    val threshText = if (isAmount) {
+                        "预警线 ${QuotaFormat.moneyUnit(primary?.unit, m.lowThreshold.toDouble())}"
+                    } else {
+                        "低量阈值 ${m.lowThreshold}%"
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -168,16 +177,23 @@ private fun ConfigScreen(appWidgetId: Int, onClose: () -> Unit) {
                             .clickable {
                                 selected = if (picked) selected - m.id else selected + m.id
                             }
-                            .padding(vertical = QB.Space.s2),
+                            .padding(vertical = 10.dp),
                     ) {
-                        QBBrandBadge(m.sourceId, size = 32.dp)
+                        QBBrandBadge(m.sourceId, size = 34.dp)
                         Spacer(Modifier.width(QB.Space.s3))
                         Column(Modifier.weight(1f)) {
-                            Text(m.name, color = qb.ink, fontSize = QB.Type.body)
                             Text(
-                                "预警线 ${m.lowThreshold}%",
-                                color = qb.caption,
-                                fontSize = QB.Type.caption,
+                                m.name,
+                                color = qb.ink,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                "${SourceRegistry.byId(m.sourceId)?.displayName ?: m.sourceId} · $threshText",
+                                color = qb.muted,
+                                fontSize = 11.sp,
                             )
                         }
                         Box(
@@ -192,56 +208,111 @@ private fun ConfigScreen(appWidgetId: Int, onClose: () -> Unit) {
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (picked) Text("✓", color = qb.btnInk, fontSize = 13.sp)
+                            if (picked) {
+                                QBIcon(id = R.drawable.ic_qb_check, tint = qb.btnInk, size = 13.dp)
+                            }
                         }
+                    }
+                    if (idx < rows.lastIndex) {
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(qb.stroke))
                     }
                 }
             }
         }
         Spacer(Modifier.height(QB.Space.s4))
 
-        QBSectionCard(title = "展示设置") {
+        QBSectionCard(title = "多实例轮换") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("自动轮换", color = qb.ink, fontSize = QB.Type.body)
+                    Text("自动轮换", color = qb.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(2.dp))
-                    Text("多选时定时在所选监控之间切换", color = qb.caption, fontSize = QB.Type.caption)
+                    Text("勾选多个实例时，定时与点击左右边缘均可切换", color = qb.muted, fontSize = 12.sp)
                 }
+                Spacer(Modifier.width(QB.Space.s3))
                 QBToggle(checked = autoRotate) { autoRotate = it }
             }
         }
-        Spacer(Modifier.weight(1f))
-        QBPrimaryButton("完成") { save() }
+        Spacer(Modifier.height(QB.Space.s5))
+        QBPrimaryButton("完成并应用", height = 50.dp) { save() }
         Spacer(Modifier.height(36.dp))
     }
 }
 
 @Composable
-private fun QBToggle(checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun BindingPreviewCard(
+    pickedRows: List<MonitorRepository.HomeRow>,
+    autoRotate: Boolean,
+) {
     val qb = LocalQBColors.current
-    val knob by animateDpAsState(if (checked) 22.dp else 2.dp, label = "knob")
-    Box(
-        modifier = Modifier
-            .size(width = 46.dp, height = 26.dp)
-            .clip(RoundedCornerShape(13.dp))
-            .background(if (checked) qb.btn else qb.tile)
-            .clickable { onChange(!checked) },
-        contentAlignment = Alignment.CenterStart,
+    val first = pickedRows.firstOrNull()
+    val primary = first?.snapshot?.primary()
+    val isAmount = primary?.type == MetricType.AMOUNT
+
+    QBElevatedCard(
+        glowColor = first?.let { QB.Brand.fg(it.instance.sourceId) } ?: qb.brand,
+        radius = QB.Radius.xl,
     ) {
-        Box(
-            Modifier
-                .offset(x = knob)
-                .padding(2.dp)
-                .size(22.dp)
-                .clip(CircleShape)
-                .background(Color.White),
-        )
+        if (first == null) {
+            Text("4×2 预览", color = qb.muted, fontSize = 11.sp)
+            Spacer(Modifier.height(4.dp))
+            Text("请至少勾选 1 个监控实例", color = qb.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                QBBrandBadge(first.instance.sourceId, size = 24.dp)
+                Spacer(Modifier.width(QB.Space.s2))
+                Text(
+                    first.instance.name,
+                    color = qb.ink,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (pickedRows.size > 1) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(qb.tile)
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            "1 / ${pickedRows.size}" + if (autoRotate) " · 自动" else "",
+                            style = QB.Type.numeric(10.sp),
+                            color = qb.secondary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(QB.Space.s3))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                Column {
+                    Text(
+                        if (isAmount) "计费模式 · 余额大卡" else "余量模式 · 圆环双窗口",
+                        color = qb.muted,
+                        fontSize = 11.sp,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        when {
+                            primary == null -> "等待首次刷新"
+                            isAmount -> QuotaFormat.moneyUnit(primary.unit, primary.currentValue)
+                            else -> "${primary.remainingPercent?.roundToInt() ?: 0}%"
+                        },
+                        style = QB.Type.numeric(24.sp),
+                        color = qb.ink,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Text("4×2 玻璃卡", color = qb.caption, fontSize = 11.sp)
+            }
+        }
     }
 }
 
 private fun bindingHint(count: Int): String = when {
-    count <= 0 -> "未选择监控：小组件将显示空状态，保存后随时可以回来调整。"
-    count == 1 -> "已选 1 个：小组件将显示所选监控的单卡视图。"
-    count == 2 -> "已选 2 个：小组件将以两列并排展示。"
-    else -> "已选 $count 个：小组件将以三列并排展示前 3 个所选监控。"
+    count <= 0 -> "未选择监控：将使用默认启用实例或空态"
+    count == 1 -> "单实例模式：卡片固定展示所选监控"
+    else -> "已选 $count 个实例：一页一个完整视图，支持翻页与轮换"
 }

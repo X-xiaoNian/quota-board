@@ -5,11 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import androidx.activity.compose.BackHandler
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,14 +23,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -47,10 +49,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.glmquota.widget.adapter.AdapterResult
 import com.glmquota.widget.adapter.Capability
+import com.glmquota.widget.adapter.MonitorAdapter
 import com.glmquota.widget.adapter.MonitorAdapterRegistry
 import com.glmquota.widget.adapter.SourceRegistry
 import com.glmquota.widget.adapter.SourceSpec
@@ -61,18 +65,26 @@ import com.glmquota.widget.data.MonitorSnapshotEntity
 import com.glmquota.widget.data.MonitorTrendEntity
 import com.glmquota.widget.data.RefreshEngine
 import com.glmquota.widget.ui.LocalQBColors
+import com.glmquota.widget.ui.QB
+import com.glmquota.widget.ui.QBMotion
+import com.glmquota.widget.ui.QBState
+import com.glmquota.widget.ui.QBTheme
 import com.glmquota.widget.ui.components.QBBrandBadge
+import com.glmquota.widget.ui.components.QBElevatedCard
+import com.glmquota.widget.ui.components.QBIcon
+import com.glmquota.widget.ui.components.QBMetricRow
 import com.glmquota.widget.ui.components.QBPrimaryButton
 import com.glmquota.widget.ui.components.QBSectionCard
-import com.glmquota.widget.ui.QBTheme
+import com.glmquota.widget.ui.components.QBStatusChip
+import com.glmquota.widget.ui.components.QBTopBar
+import com.glmquota.widget.ui.components.qbPressable
 import kotlin.math.floor
 
 /**
- * 添加监控 · 三步引导（M1 §3.2，Compose）：
- *  1 选择平台（能力标签卡片）→ 2 粘贴 Key（剪贴板提取 / 实时格式校验 / 验证预览）→ 3 命名与预警（保存）。
- *
- * 规则：验证 ≠ 保存；验证成功即写入首帧快照（保存后无需阻塞等待刷新）；
- * 预警线默认 = 余额型取当前余额 20%（向下取整，最低 1）/ 额度型 20%。
+ * 添加监控 · 三步引导（v1.36 · Design System v3）：
+ *  1 选择平台（2 列品牌网格 + 能力摘要）
+ *  2 粘贴 Key（矢量显隐 + 剪贴板一键提取 + 验证预览浮层卡）
+ *  3 命名与预警（快捷阈值预设胶囊 + 保存）。
  */
 class AddMonitorActivity : ComponentActivity() {
 
@@ -81,17 +93,18 @@ class AddMonitorActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             QBTheme {
-                AddWizardScreen(onDone = { finish() })
+                AddWizardScreen(
+                    onDone = {
+                        finish()
+                        QBMotion.closeWithTransition(this)
+                    },
+                )
             }
         }
     }
 }
 
-// ── 来源描述：统一读 SourceRegistry（ROADMAP §4.1；UI 不写平台 when 分支） ───
-
 private fun specOf(id: String): SourceSpec = SourceRegistry.byId(id) ?: SourceRegistry.all.first()
-
-// ── 状态 ────────────────────────────────────────────────────────────────────
 
 private class WizardState {
     var step by mutableStateOf(1)
@@ -108,13 +121,12 @@ private class WizardState {
     var saving by mutableStateOf(false)
 }
 
-// ── 屏幕 ────────────────────────────────────────────────────────────────────
-
 @Composable
 private fun AddWizardScreen(onDone: () -> Unit) {
     val ctx = LocalContext.current
     val st = remember { WizardState() }
     val qb = LocalQBColors.current
+    val titles = listOf("选择平台", "验证 Key", "命名与预警")
 
     BackHandler(enabled = st.step > 1) { st.step -= 1 }
 
@@ -124,11 +136,37 @@ private fun AddWizardScreen(onDone: () -> Unit) {
             .background(qb.bg)
             .systemBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = QB.Space.s5),
     ) {
-        Spacer(Modifier.height(12.dp))
-        WizardHeader(st, onBack = { if (st.step > 1) st.step -= 1 else onDone() })
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(QB.Space.s4))
+        QBTopBar(
+            title = titles[st.step - 1],
+            subtitle = "步骤 ${st.step} / 3",
+            onBack = { if (st.step > 1) st.step -= 1 else onDone() },
+            trailing = {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    repeat(3) { i ->
+                        val active = i + 1 == st.step
+                        val passed = i + 1 < st.step
+                        val w by animateDpAsState(if (active) 22.dp else 8.dp, label = "stepDot")
+                        Box(
+                            modifier = Modifier
+                                .width(w)
+                                .height(7.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(
+                                    when {
+                                        active -> qb.btn
+                                        passed -> qb.success
+                                        else -> qb.tile
+                                    },
+                                ),
+                        )
+                    }
+                }
+            },
+        )
+        Spacer(Modifier.height(QB.Space.s4))
 
         Crossfade(targetState = st.step, label = "wizard-step") { step ->
             when (step) {
@@ -137,94 +175,129 @@ private fun AddWizardScreen(onDone: () -> Unit) {
                 else -> StepConfirm(st, ctx, onDone)
             }
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(36.dp))
     }
 }
 
-@Composable
-private fun WizardHeader(st: WizardState, onBack: () -> Unit) {
-    val qb = LocalQBColors.current
-    val titles = listOf("选择平台", "粘贴 Key", "命名与预警")
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .background(qb.tile)
-                .clickable { onBack() }
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-        ) { Text("‹ 返回", color = qb.muted, fontSize = 14.sp) }
-        Spacer(Modifier.width(14.dp))
-        Text(titles[st.step - 1], color = qb.ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.weight(1f))
-        repeat(3) { i ->
-            val active = i + 1 == st.step
-            Box(
-                modifier = Modifier
-                    .padding(start = 6.dp)
-                    .width(if (active) 20.dp else 8.dp)
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(if (active) qb.btn else qb.tile),
-            )
-        }
-    }
-}
-
-// ── Step 1：平台卡片 ────────────────────────────────────────────────────────
+// ── Step 1：2 列品牌网格选择平台 ────────────────────────────────────────────
 
 @Composable
 private fun StepPlatform(st: WizardState) {
     val qb = LocalQBColors.current
+    val selectedSpec = specOf(st.sourceId)
+    val pairs = remember { SourceRegistry.all.chunked(2) }
+
     Column {
-        Card {
-            Text("选择平台", color = qb.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(12.dp))
-            SourceRegistry.all.forEach { spec ->
-                PlatformCard(spec, selected = spec.id == st.sourceId) { st.sourceId = spec.id }
-                Spacer(Modifier.height(10.dp))
+        pairs.forEach { rowSpecs ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(QB.Space.s3),
+            ) {
+                rowSpecs.forEach { spec ->
+                    PlatformGridTile(
+                        spec = spec,
+                        selected = spec.id == st.sourceId,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        st.sourceId = spec.id
+                        st.preview = null
+                        st.verifyFail = null
+                    }
+                }
+                if (rowSpecs.size == 1) {
+                    Spacer(Modifier.weight(1f))
+                }
             }
+            Spacer(Modifier.height(QB.Space.s3))
         }
-        Spacer(Modifier.height(18.dp))
-        PrimaryButton("下一步：粘贴 Key", enabled = true) { st.step = 2 }
+
+        // 当前所选平台能力摘要条
+        QBSectionCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                QBBrandBadge(selectedSpec.id, size = 28.dp)
+                Spacer(Modifier.width(QB.Space.s2))
+                Text(
+                    selectedSpec.displayName,
+                    color = qb.ink,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                selectedSpec.metricSummary,
+                color = qb.secondary,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+            )
+        }
+
+        Spacer(Modifier.height(QB.Space.s4))
+        QBPrimaryButton("下一步：验证 API Key", height = 50.dp) { st.step = 2 }
     }
 }
 
 @Composable
-private fun PlatformCard(spec: SourceSpec, selected: Boolean, onSelect: () -> Unit) {
+private fun PlatformGridTile(
+    spec: SourceSpec,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onSelect: () -> Unit,
+) {
     val qb = LocalQBColors.current
-    val border = if (selected) qb.btn else qb.stroke
+    val brand = QB.Brand.fg(spec.id)
+    val shape = RoundedCornerShape(QB.Radius.card)
+    val borderColor = if (selected) brand else qb.stroke
+
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) qb.surface else qb.tile)
-            .border(width = 1.5.dp, color = border, shape = RoundedCornerShape(14.dp))
-            .clickable { onSelect() }
-            .padding(14.dp),
+        modifier = modifier
+            .clip(shape)
+            .background(if (selected) qb.surfaceElevated else qb.surface)
+            .border(width = if (selected) 1.75.dp else 1.dp, color = borderColor, shape = shape)
+            .qbPressable(haptic = true, onClick = onSelect)
+            .padding(QB.Space.s3),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                if (selected) "◉" else "○",
-                color = if (selected) qb.success else qb.muted,
-                fontSize = 16.sp,
-            )
-            Spacer(Modifier.width(8.dp))
-            QBBrandBadge(spec.id, size = 24.dp)
-            Spacer(Modifier.width(8.dp))
-            Text(spec.displayName, color = qb.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            QBBrandBadge(spec.id, size = 36.dp)
             Spacer(Modifier.weight(1f))
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) brand else qb.tile),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) {
+                    QBIcon(id = R.drawable.ic_qb_check, tint = Color.White, size = 12.dp)
+                }
+            }
         }
+        Spacer(Modifier.height(QB.Space.s3))
+        Text(
+            spec.displayName,
+            color = qb.ink,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
         Spacer(Modifier.height(6.dp))
-        Text(spec.metricSummary, color = qb.muted, fontSize = 13.sp)
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            spec.capabilities.forEach { c ->
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            spec.capabilities.take(2).forEach { c ->
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(qb.tile)
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                ) { Text(c.label, color = qb.muted, fontSize = 11.sp) }
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (selected) QB.Brand.soft(spec.id, qb.isDark) else qb.tile)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        c.label,
+                        color = if (selected) brand else qb.muted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -242,25 +315,33 @@ private fun StepKey(st: WizardState) {
     val formatOk = spec.keyPattern?.matches(st.key.trim()) ?: st.key.isNotBlank()
 
     Column {
-        Card {
+        QBSectionCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("粘贴 ${spec.displayName} API Key", color = qb.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.weight(1f))
+                QBBrandBadge(spec.id, size = 30.dp)
+                Spacer(Modifier.width(QB.Space.s2))
                 Text(
-                    "打开 ↗",
+                    "${spec.displayName} API Key",
+                    color = qb.ink,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "获取 Key ↗",
                     color = qb.brand,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable {
                             ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(spec.keyDocsUrl)))
                         }
-                        .padding(4.dp),
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                 )
             }
-            Spacer(Modifier.height(4.dp))
-            Text("在 ${spec.keyDocsLabel} 创建；仅用于本机读取额度", color = qb.muted, fontSize = 12.sp)
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(6.dp))
+            Text("在 ${spec.keyDocsLabel} 创建；密钥经本机 KeyStore 加密存储，仅用于读取额度。", color = qb.muted, fontSize = 12.sp)
+            Spacer(Modifier.height(QB.Space.s3))
 
             OutlinedTextField(
                 value = st.key,
@@ -271,34 +352,37 @@ private fun StepKey(st: WizardState) {
                     if (st.keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(QB.Radius.input),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = qb.btn,
+                    focusedBorderColor = qb.brand,
                     unfocusedBorderColor = qb.stroke,
                     focusedContainerColor = qb.inputBg,
                     unfocusedContainerColor = qb.inputBg,
-                    cursorColor = qb.btn,
+                    cursorColor = qb.brand,
                     focusedTextColor = qb.ink,
                     unfocusedTextColor = qb.ink,
                 ),
                 trailingIcon = {
-                    Text(
-                        if (st.keyVisible) "隐藏" else "显示",
-                        color = qb.brand,
-                        fontSize = 13.sp,
+                    Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .clickable { st.keyVisible = !st.keyVisible }
-                            .padding(horizontal = 8.dp),
-                    )
+                            .padding(8.dp),
+                    ) {
+                        QBIcon(
+                            id = if (st.keyVisible) R.drawable.ic_qb_eye_off else R.drawable.ic_qb_eye,
+                            tint = qb.muted,
+                            size = 18.dp,
+                        )
+                    }
                 },
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(QB.Space.s2))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     when {
                         st.key.isBlank() -> "支持直接粘贴，自动提取 Key 片段"
-                        formatOk -> "✓ 格式正确"
+                        formatOk -> "格式校验通过"
                         else -> "格式不符：应为 ${spec.keyHint}"
                     },
                     color = when {
@@ -307,89 +391,91 @@ private fun StepKey(st: WizardState) {
                         else -> qb.err
                     },
                     fontSize = 12.sp,
+                    modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "粘贴",
-                    color = qb.brand,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
+                        .background(qb.brandSoft)
                         .clickable { pasteKey(ctx, spec, st) }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                )
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    QBIcon(id = R.drawable.ic_qb_paste, tint = qb.brand, size = 14.dp)
+                    Spacer(Modifier.width(4.dp))
+                    Text("粘贴", color = qb.brand, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
 
-            // 高级：仅支持自定义 Host 的来源显示（GLM 国际版填 api.z.ai）
             if (spec.supportsCustomHost) {
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        if (st.showAdvanced) "▾ 高级：API Host" else "▸ 高级：API Host",
-                        color = qb.muted,
-                        fontSize = 13.sp,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { st.showAdvanced = !st.showAdvanced }
-                            .padding(vertical = 4.dp),
-                    )
-                }
+                Spacer(Modifier.height(QB.Space.s3))
+                Text(
+                    if (st.showAdvanced) "▾ 高级：自定义 API Host" else "▸ 高级：自定义 API Host",
+                    color = qb.secondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { st.showAdvanced = !st.showAdvanced }
+                        .padding(vertical = 4.dp),
+                )
                 if (st.showAdvanced) {
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(QB.Space.s2))
                     OutlinedTextField(
                         value = st.host,
                         onValueChange = { st.host = it; st.verifyFail = null; st.preview = null },
                         modifier = Modifier.fillMaxWidth(),
                         placeholder = { Text(spec.defaultHost, color = qb.caption, fontSize = 13.sp) },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(QB.Radius.input),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = qb.btn,
+                            focusedBorderColor = qb.brand,
                             unfocusedBorderColor = qb.stroke,
                             focusedContainerColor = qb.inputBg,
                             unfocusedContainerColor = qb.inputBg,
-                            cursorColor = qb.btn,
+                            cursorColor = qb.brand,
                             focusedTextColor = qb.ink,
                             unfocusedTextColor = qb.ink,
                         ),
                     )
                     Spacer(Modifier.height(4.dp))
-                    Text(spec.hostHint ?: "留空使用默认地址", color = qb.caption, fontSize = 12.sp)
+                    Text(spec.hostHint ?: "留空使用默认地址", color = qb.caption, fontSize = 11.sp)
                 }
             }
 
             st.verifyFail?.let { msg ->
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(QB.Space.s3))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(QB.Radius.input))
                         .background(qb.errSoft)
-                        .padding(10.dp),
-                ) { Text(msg, color = qb.err, fontSize = 12.sp) }
+                        .border(1.dp, qb.err.copy(alpha = 0.25f), RoundedCornerShape(QB.Radius.input))
+                        .padding(QB.Space.s3),
+                ) { Text(msg, color = qb.err, fontSize = 12.sp, lineHeight = 18.sp) }
             }
+        }
 
-            st.preview?.let { succ ->
-                Spacer(Modifier.height(12.dp))
-                PreviewCard(succ, spec)
-            }
+        st.preview?.let { succ ->
+            Spacer(Modifier.height(QB.Space.s3))
+            PreviewCard(succ, spec)
+        }
 
-            Spacer(Modifier.height(14.dp))
-            val canVerify = formatOk && !st.verifying
-            PrimaryButton(
-                when {
-                    st.verifying -> "正在验证…"
-                    st.preview != null -> "继续：命名与预警"
-                    else -> "验证并继续"
-                },
-                enabled = canVerify,
-            ) {
-                if (st.preview != null) {
-                    st.step = 3
-                } else {
-                    verify(ctx, st, adapter)
-                }
+        Spacer(Modifier.height(QB.Space.s4))
+        val canVerify = formatOk && !st.verifying
+        QBPrimaryButton(
+            text = when {
+                st.verifying -> "正在验证连接…"
+                st.preview != null -> "继续：命名与预警"
+                else -> "验证并继续"
+            },
+            enabled = canVerify,
+            height = 50.dp,
+        ) {
+            if (st.preview != null) {
+                st.step = 3
+            } else {
+                verify(ctx, st, adapter)
             }
         }
     }
@@ -406,7 +492,7 @@ private fun pasteKey(ctx: Context, spec: SourceSpec, st: WizardState) {
     }
 }
 
-private fun verify(ctx: Context, st: WizardState, adapter: com.glmquota.widget.adapter.MonitorAdapter) {
+private fun verify(ctx: Context, st: WizardState, adapter: MonitorAdapter) {
     st.verifying = true
     st.verifyFail = null
     val key = st.key.trim()
@@ -418,7 +504,6 @@ private fun verify(ctx: Context, st: WizardState, adapter: com.glmquota.widget.a
             when (result) {
                 is AdapterResult.Success -> {
                     st.preview = result
-                    // 预警线默认：带百分比（窗口额度型）→ 20%；金额型 = 余额 20%（向下取整，最低 1）
                     val main = result.metrics.firstOrNull { it.id.endsWith("_main") }
                         ?: result.metrics.firstOrNull()
                     st.threshold = if (main?.remainingPercent != null) "20"
@@ -430,7 +515,6 @@ private fun verify(ctx: Context, st: WizardState, adapter: com.glmquota.widget.a
     }.start()
 }
 
-/** 错误分类可执行文案（§3.2）：AUTH → 重检查 Key；RATE → 稍后再试；NETWORK → 主机不可达。 */
 private fun friendlyError(f: AdapterResult.Failure, host: String): String = when (f.kind) {
     "AUTH" -> "Key 无效：确认已复制完整且未撤销。${f.message}"
     "RATE" -> "请求过于频繁，请 30 秒后重试。"
@@ -439,7 +523,7 @@ private fun friendlyError(f: AdapterResult.Failure, host: String): String = when
     else -> f.message
 }
 
-private fun android.content.Context.postMessage(block: () -> Unit) {
+private fun Context.postMessage(block: () -> Unit) {
     val h = android.os.Handler(android.os.Looper.getMainLooper())
     h.post(block)
 }
@@ -448,37 +532,26 @@ private fun android.content.Context.postMessage(block: () -> Unit) {
 private fun PreviewCard(succ: AdapterResult.Success, spec: SourceSpec) {
     val qb = LocalQBColors.current
     val unavailable = succ.level.contains("已停用")
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(qb.successSoft)
-            .padding(12.dp),
-    ) {
-        Text("✓ 验证通过", color = qb.success, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(8.dp))
-        succ.metrics.forEach { m ->
-            Row(modifier = Modifier.padding(vertical = 2.dp)) {
-                Text(m.label, color = qb.ink, fontSize = 13.sp)
-                Spacer(Modifier.weight(1f))
-                Text(
-                    when (m.type) {
-                        MetricType.AMOUNT ->
-                            com.glmquota.widget.QuotaFormat.moneyUnit(m.unit, m.currentValue)
-                        else -> com.glmquota.widget.QuotaFormat.number(m.currentValue.toLong())
-                    },
-                    color = qb.ink,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
+    QBElevatedCard(glowColor = qb.success, radius = QB.Radius.card) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            QBStatusChip(
+                state = if (unavailable) QBState.WARN else QBState.OK,
+                label = if (unavailable) "账户已停用" else "验证通过",
+            )
+            Spacer(Modifier.weight(1f))
+            Text(spec.displayName, color = qb.muted, fontSize = 11.sp)
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            if (unavailable) "账户状态：已停用" else "账户状态：可用",
-            color = if (unavailable) qb.err else qb.success,
-            fontSize = 12.sp,
-        )
+        Spacer(Modifier.height(QB.Space.s3))
+        succ.metrics.forEach { m ->
+            QBMetricRow(
+                label = m.label,
+                value = when (m.type) {
+                    MetricType.AMOUNT -> QuotaFormat.moneyUnit(m.unit, m.currentValue)
+                    else -> m.remainingPercent?.let { "${it.toInt()}%" }
+                        ?: QuotaFormat.number(m.currentValue.toLong())
+                },
+            )
+        }
     }
 }
 
@@ -489,85 +562,124 @@ private fun PreviewCard(succ: AdapterResult.Success, spec: SourceSpec) {
 private fun StepConfirm(st: WizardState, ctx: Context, onDone: () -> Unit) {
     val qb = LocalQBColors.current
     val spec = specOf(st.sourceId)
-    val isAmount = !spec.capabilities.contains(Capability.WINDOW_QUOTA) // 窗口额度型 = %；余额型 = 金额
+    val isAmount = !spec.capabilities.contains(Capability.WINDOW_QUOTA)
     val previewMain = st.preview?.metrics?.firstOrNull { it.id.endsWith("_main") }
-    val sym = com.glmquota.widget.QuotaFormat.currencySymbol(previewMain?.unit)
+    val sym = QuotaFormat.currencySymbol(previewMain?.unit)
     val defaultName = remember(st.sourceId) { MonitorRepository.defaultName(ctx, st.sourceId) }
+    val balance = previewMain?.currentValue ?: 0.0
+
+    val presets: List<Pair<String, String>> = if (isAmount) {
+        val p10 = floor(balance * 0.1).toInt().coerceAtLeast(1)
+        val p20 = floor(balance * 0.2).toInt().coerceAtLeast(1)
+        val p30 = floor(balance * 0.3).toInt().coerceAtLeast(1)
+        listOf(
+            "10% ($sym$p10)" to p10.toString(),
+            "20% ($sym$p20)" to p20.toString(),
+            "30% ($sym$p30)" to p30.toString(),
+        ).distinctBy { it.second }
+    } else {
+        listOf("10%" to "10", "20%" to "20", "30%" to "30")
+    }
 
     Column {
-        Card {
-            Text("实例名称", color = qb.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(8.dp))
+        QBSectionCard {
+            Text("实例名称", color = qb.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(QB.Space.s2))
             OutlinedTextField(
                 value = st.name,
                 onValueChange = { st.name = it },
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text(defaultName, color = qb.caption, fontSize = 13.sp) },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(QB.Radius.input),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = qb.btn,
+                    focusedBorderColor = qb.brand,
                     unfocusedBorderColor = qb.stroke,
                     focusedContainerColor = qb.inputBg,
                     unfocusedContainerColor = qb.inputBg,
-                    cursorColor = qb.btn,
+                    cursorColor = qb.brand,
                     focusedTextColor = qb.ink,
                     unfocusedTextColor = qb.ink,
                 ),
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(QB.Space.s4))
             Text(
-                if (isAmount) "预警线（$sym）" else "低量阈值（%）",
+                if (isAmount) "预警线（$sym）" else "低量预警阈值（%）",
                 color = qb.ink,
-                fontSize = 15.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(QB.Space.s2))
             OutlinedTextField(
                 value = st.threshold,
                 onValueChange = { st.threshold = it.filter { ch -> ch.isDigit() }.take(5) },
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text(if (isAmount) "10" else "20", color = qb.caption, fontSize = 13.sp) },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(QB.Radius.input),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = qb.btn,
+                    focusedBorderColor = qb.brand,
                     unfocusedBorderColor = qb.stroke,
                     focusedContainerColor = qb.inputBg,
                     unfocusedContainerColor = qb.inputBg,
-                    cursorColor = qb.btn,
+                    cursorColor = qb.brand,
                     focusedTextColor = qb.ink,
                     unfocusedTextColor = qb.ink,
                 ),
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(QB.Space.s2))
+            Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                presets.forEach { (label, v) ->
+                    val picked = st.threshold == v
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (picked) qb.brandSoft else qb.tile)
+                            .border(
+                                width = 1.dp,
+                                color = if (picked) qb.brand.copy(alpha = 0.45f) else Color.Transparent,
+                                shape = RoundedCornerShape(8.dp),
+                            )
+                            .clickable { st.threshold = v }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            label,
+                            color = if (picked) qb.brand else qb.secondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(QB.Space.s2))
             if (isAmount && st.preview != null) {
-                val balance =
-                    previewMain?.currentValue ?: 0.0
                 val pct: Int = if (balance > 0) {
                     ((st.threshold.toIntOrNull() ?: 0) / balance * 100).toInt()
-                } else {
-                    0
-                }
+                } else 0
                 Text(
-                    "≈ 当前余额的 " + (if (pct >= 1) "$pct%" else "<1%") + " · 低于此值标红并通知",
+                    "≈ 当前余额的 " + (if (pct >= 1) "$pct%" else "<1%") + " · 低于此值标黄提醒并发送系统通知",
                     color = qb.muted,
                     fontSize = 12.sp,
                 )
             } else {
-                Text("低于该百分比标红并通知", color = qb.muted, fontSize = 12.sp)
+                Text("低于该百分比标黄提醒并发送系统通知", color = qb.muted, fontSize = 12.sp)
             }
         }
-        Spacer(Modifier.height(18.dp))
-        PrimaryButton(if (st.saving) "正在创建…" else "保存并完成", enabled = !st.saving) {
+        Spacer(Modifier.height(QB.Space.s4))
+        QBPrimaryButton(
+            text = if (st.saving) "正在创建…" else "保存并完成",
+            enabled = !st.saving,
+            height = 50.dp,
+        ) {
             saveAndFinish(ctx, st, onDone)
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(QB.Space.s2))
         Text(
-            "保存后立即显示刚验证的余额，后台自动补一次刷新",
+            "保存后立即展示刚验证的实时快照，后台自动同步桌面小组件。",
             color = qb.caption,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
         )
     }
 }
@@ -586,7 +698,6 @@ private fun saveAndFinish(ctx: Context, st: WizardState, onDone: () -> Unit) {
         ctx, st.sourceId, st.name, key, host, threshold,
     )
 
-    // 验证 ≠ 保存：预览数据即首帧快照（§3.2），并补一条趋势种子供燃尽估算
     st.preview?.let { succ ->
         try {
             val now = System.currentTimeMillis()
@@ -595,27 +706,19 @@ private fun saveAndFinish(ctx: Context, st: WizardState, onDone: () -> Unit) {
             )
             succ.metrics.firstOrNull { it.id == "balance_main" }?.let { m ->
                 MonitorDatabase.dao(ctx).insertTrend(
-                    MonitorTrendEntity(monitorId = entity.id, time = now, pct = m.remainingPercent?.toInt(), value = m.currentValue),
+                    MonitorTrendEntity(
+                        monitorId = entity.id,
+                        time = now,
+                        pct = m.remainingPercent?.toInt(),
+                        value = m.currentValue,
+                    ),
                 )
             }
         } catch (_: Throwable) {
-            // 快照种子失败不阻塞创建；下次刷新会补齐
+            // 快照种子失败不阻塞创建
         }
     }
 
-    // 后台补一次刷新（更新小组件 + 校准快照），不阻塞返回
     Thread { RefreshEngine.manualRefreshOne(ctx, entity.id) }.start()
     onDone()
-}
-
-// ── 通用组件 ────────────────────────────────────────────────────────────────
-
-@Composable
-private fun Card(content: @Composable () -> Unit) {
-    QBSectionCard { content() }
-}
-
-@Composable
-private fun PrimaryButton(text: String, enabled: Boolean, onClick: () -> Unit) {
-    QBPrimaryButton(text, enabled = enabled, height = 52.dp) { onClick() }
 }

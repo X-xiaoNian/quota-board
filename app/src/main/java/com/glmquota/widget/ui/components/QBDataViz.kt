@@ -2,6 +2,7 @@ package com.glmquota.widget.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,12 +38,10 @@ import com.glmquota.widget.ui.qbAnimatedFloat
 import kotlin.math.roundToInt
 
 /**
- * QB 数据可视化（v1.20）：
- * QBGauge（圆环仪表，移植旧 QuotaGaugeView 口径）/ QBSlimBar（窗口条，移植旧 SlimBarView）/
- * QBInlineNotice（内联结果通知，替代 Toast）。
+ * QB 数据可视化基础件：
+ * QBGauge（圆环仪表）/ QBSlimBar（窗口条）/ QBInlineNotice（内联结果通知，替代 Toast）。
  */
 
-/** 圆环仪表：360° 轨道 + 进度弧（自顶部顺时针），中心大数字 + 说明词。 */
 @Composable
 fun QBGauge(
     percent: Float?,
@@ -55,18 +55,17 @@ fun QBGauge(
     val qb = LocalQBColors.current
     val target = (percent ?: 0f).coerceIn(0f, 100f)
     val animated = qbAnimatedFloat(target, reduced, QBMotion.GAUGE)
-    val ringColor = ring ?: qb.btn
+    val ringColor = ring ?: qb.brand
 
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            // 与旧 QuotaGaugeView 同口径：内缩 = 线宽一半 + 2px
             val inset = stroke.toPx() / 2f + 2f
             val diameter = size.toPx() - inset * 2f
             val topLeft = Offset(inset, inset)
             val arcSize = Size(diameter, diameter)
             val style = Stroke(width = stroke.toPx(), cap = StrokeCap.Round)
             drawArc(
-                color = qb.stroke,
+                color = qb.tile,
                 startAngle = 0f,
                 sweepAngle = 360f,
                 useCenter = false,
@@ -97,10 +96,6 @@ fun QBGauge(
     }
 }
 
-/**
- * 窗口条：轨道细条 + 圆角填充；fraction ∈ [0,1]，减少动效时瞬时落位。
- * 移植旧 SlimBarView：填充最小宽度 = 条高（避免 0 值出现细缝）。
- */
 @Composable
 fun QBSlimBar(
     fraction: Float,
@@ -117,7 +112,7 @@ fun QBSlimBar(
             .fillMaxWidth()
             .height(height)
             .clip(RoundedCornerShape(height / 2))
-            .background(qb.stroke),
+            .background(qb.tile),
     ) {
         val w = (maxWidth * animated.value).coerceAtLeast(height)
         Box(
@@ -125,23 +120,32 @@ fun QBSlimBar(
                 .width(w)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(height / 2))
-                .background(fill ?: qb.btn),
+                .background(fill ?: qb.brand),
         )
     }
 }
 
-/** 内联结果通知：柔绿底提示条，替代全局 Toast（结果就地可见，不打断操作）。 */
+/** 内联结果通知：冰青软底 + 细描边 + 状态点，替代全局 Toast。 */
 @Composable
 fun QBInlineNotice(text: String, modifier: Modifier = Modifier) {
     val qb = LocalQBColors.current
+    val shape = RoundedCornerShape(QB.Radius.input)
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(QB.Radius.input))
+            .clip(shape)
             .background(qb.runSoft)
-            .padding(horizontal = QB.Space.s3, vertical = QB.Space.s2),
+            .border(1.dp, qb.brand.copy(alpha = 0.25f), shape)
+            .padding(horizontal = QB.Space.s3, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, color = qb.btnInk, fontSize = QB.Type.caption)
+        Box(
+            Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(qb.brand),
+        )
+        Spacer(Modifier.width(QB.Space.s2))
+        Text(text, color = qb.ink, fontSize = QB.Type.caption, fontWeight = FontWeight.Medium)
     }
 }

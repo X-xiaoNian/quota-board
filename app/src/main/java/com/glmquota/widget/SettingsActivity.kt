@@ -7,23 +7,27 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
-import androidx.activity.enableEdgeToEdge
-import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -35,6 +39,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -43,20 +49,26 @@ import androidx.compose.ui.unit.sp
 import com.glmquota.widget.data.ConfigBackup
 import com.glmquota.widget.data.MonitorRepository
 import com.glmquota.widget.data.RefreshEngine
-import com.glmquota.widget.ui.QB
 import com.glmquota.widget.ui.LocalQBColors
-import com.glmquota.widget.ui.QBTheme
+import com.glmquota.widget.ui.QB
+import com.glmquota.widget.ui.QBFluid
 import com.glmquota.widget.ui.QBMotion
+import com.glmquota.widget.ui.QBTheme
+import com.glmquota.widget.ui.QBThemeState
 import com.glmquota.widget.ui.components.QBDangerButton
+import com.glmquota.widget.ui.components.QBInlineNotice
 import com.glmquota.widget.ui.components.QBPrimaryButton
+import com.glmquota.widget.ui.components.QBSecondaryButton
 import com.glmquota.widget.ui.components.QBSectionCard
 import com.glmquota.widget.ui.components.QBSegmented
-import com.glmquota.widget.ui.components.QBSecondaryButton
+import com.glmquota.widget.ui.components.QBToggle
+import com.glmquota.widget.ui.components.QBTopBar
 
 /**
- * 全局设置（M2 §2.5 · Compose 首迁）：
- * 监控入口（全部刷新，结果走卡内内联通知，替代 Toast）+ 小组件外观（主题/透明度分段）+ 关于。
- * 单实例的 Key / Host / 阈值管理在首页与监控详情页，本页不承担连接配置。
+ * 全局设置（v1.36 · Design System v3）：
+ *  - 外观主题三档（跟随系统 / 浅色 / 深色）同时联动 App 本体与桌面小组件；
+ *  - 顶部内置动态迷你 4×2 玻璃预览卡，实时预览主题与背景不透明度效果；
+ *  - 流畅动效滑动开关、JSON 配置导出/导入与历史清理、关于版本信息。
  */
 class SettingsActivity : ComponentActivity() {
 
@@ -65,7 +77,12 @@ class SettingsActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             QBTheme {
-                SettingsScreen(onBack = { finish() })
+                SettingsScreen(
+                    onBack = {
+                        finish()
+                        QBMotion.closeWithTransition(this)
+                    },
+                )
             }
         }
     }
@@ -109,9 +126,8 @@ private fun SettingsScreen(onBack: () -> Unit) {
         }
     }
 
-    // 数据管理（1.31）：SAF 文件选择器 —— 导出写 JSON，导入读 JSON（永不含 API Key）。
     val exportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
+        ActivityResultContracts.CreateDocument("application/json"),
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         Thread {
@@ -122,7 +138,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     ?: throw IllegalStateException("无法写入所选文件")
                 out.use { it.write(json.toByteArray(Charsets.UTF_8)) }
                 ctx.getString(R.string.settings_data_export_ok, count)
-            } catch (t: Throwable) {
+            } catch (_: Throwable) {
                 ctx.getString(R.string.settings_data_export_fail)
             }
             main.post { dataNotice = msg }
@@ -130,7 +146,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
     }
 
     val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
+        ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         Thread {
@@ -168,33 +184,51 @@ private fun SettingsScreen(onBack: () -> Unit) {
             .verticalScroll(rememberScrollState())
             .padding(horizontal = QB.Space.s5),
     ) {
-        Spacer(Modifier.height(QB.Space.s3 + QB.Space.s2))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(QB.Radius.small))
-                    .background(qb.tile)
-                    .clickable { onBack() }
-                    .padding(horizontal = QB.Space.s3, vertical = QB.Space.s2),
-            ) { Text(stringResource(R.string.settings_back), color = qb.muted, fontSize = QB.Type.body) }
-            Spacer(Modifier.width(QB.Space.s3 + QB.Space.s1))
+        Spacer(Modifier.height(QB.Space.s4))
+        QBTopBar(
+            title = stringResource(R.string.settings_title),
+            subtitle = stringResource(R.string.settings_subtitle_v12),
+            onBack = onBack,
+        )
+        Spacer(Modifier.height(QB.Space.s4))
+
+        // ── 外观与小组件玻璃预览 ────────────────────────────────────
+        QBSectionCard(title = "应用与小组件外观") {
+            WidgetGlassPreview(themeIndex = themeIdx.value, opacityIndex = opacityIdx.value)
+            Spacer(Modifier.height(QB.Space.s4))
+            Text(stringResource(R.string.appearance_theme), color = qb.secondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(QB.Space.s2))
+            QBSegmented(themeOptions, themeIdx.value) { i ->
+                if (i != themeIdx.value) {
+                    themeIdx.value = i
+                    setWidgetTheme(ctx, i)
+                }
+            }
+            Spacer(Modifier.height(QB.Space.s4))
+            Text(stringResource(R.string.appearance_opacity), color = qb.secondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(QB.Space.s2))
+            QBSegmented(opacityOptions, opacityIdx.value) { i ->
+                if (i != opacityIdx.value) {
+                    opacityIdx.value = i
+                    setWidgetOpacity(ctx, i)
+                }
+            }
+            Spacer(Modifier.height(QB.Space.s3))
             Text(
-                stringResource(R.string.settings_title),
-                color = qb.ink,
-                fontSize = QB.Type.title,
-                fontWeight = FontWeight.Bold,
+                "外观主题同时应用于 App 界面与桌面小组件；背景不透明度仅用于桌面玻璃卡片。",
+                color = qb.caption,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
             )
         }
-        Spacer(Modifier.height(6.dp))
-        Text(stringResource(R.string.settings_subtitle_v12), color = qb.caption, fontSize = QB.Type.caption)
         Spacer(Modifier.height(QB.Space.s4))
 
         // ── 监控管理 ────────────────────────────────────────────────
         QBSectionCard(title = stringResource(R.string.settings_section_entry)) {
-            Text(stringResource(R.string.settings_entry_hint), color = qb.muted, fontSize = QB.Type.caption)
+            Text(stringResource(R.string.settings_entry_hint), color = qb.muted, fontSize = 12.sp)
             Spacer(Modifier.height(QB.Space.s3))
             QBPrimaryButton(
-                if (refreshing) stringResource(R.string.settings_refreshing)
+                text = if (refreshing) stringResource(R.string.settings_refreshing)
                 else stringResource(R.string.action_refresh_all),
                 enabled = !refreshing,
             ) { refreshAll(ctx, main, refreshingKeeper = { refreshing = it }, noticeSetter = { notice = it }) }
@@ -203,33 +237,9 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 ctx.startActivity(Intent(ctx, AddMonitorActivity::class.java))
             }
             notice?.let {
-                Spacer(Modifier.height(QB.Space.s2))
-                Text(it, color = qb.ink, fontSize = QB.Type.caption)
+                Spacer(Modifier.height(QB.Space.s3))
+                QBInlineNotice(it)
             }
-        }
-        Spacer(Modifier.height(QB.Space.s4))
-
-        // ── 小组件外观 ─────────────────────────────────────────────
-        QBSectionCard(title = stringResource(R.string.settings_section_appearance)) {
-            Text(stringResource(R.string.appearance_theme), color = qb.muted, fontSize = QB.Type.caption)
-            Spacer(Modifier.height(QB.Space.s2))
-            QBSegmented(themeOptions, themeIdx.value) { i ->
-                if (i != themeIdx.value) {
-                    themeIdx.value = i
-                    setWidgetTheme(ctx, i) { themeIdx.value = it }
-                }
-            }
-            Spacer(Modifier.height(QB.Space.s4))
-            Text(stringResource(R.string.appearance_opacity), color = qb.muted, fontSize = QB.Type.caption)
-            Spacer(Modifier.height(QB.Space.s2))
-            QBSegmented(opacityOptions, opacityIdx.value) { i ->
-                if (i != opacityIdx.value) {
-                    opacityIdx.value = i
-                    setWidgetOpacity(ctx, i) { opacityIdx.value = it }
-                }
-            }
-            Spacer(Modifier.height(QB.Space.s3))
-            Text(stringResource(R.string.appearance_hint), color = qb.caption, fontSize = QB.Type.caption)
         }
         Spacer(Modifier.height(QB.Space.s4))
 
@@ -237,33 +247,30 @@ private fun SettingsScreen(onBack: () -> Unit) {
         QBSectionCard(title = stringResource(R.string.settings_section_motion)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(QB.Radius.input))
-                    .clickable {
-                        val next = !smoothMotion
-                        smoothMotion = next
-                        QBMotion.setReduced(ctx, !next)
-                    }
-                    .padding(vertical = QB.Space.s1),
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.settings_motion_label), color = qb.ink, fontSize = QB.Type.body)
+                    Text(
+                        stringResource(R.string.settings_motion_label),
+                        color = qb.ink,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
                     Spacer(Modifier.height(2.dp))
-                    Text(stringResource(R.string.settings_motion_hint), color = qb.caption, fontSize = QB.Type.caption)
+                    Text(stringResource(R.string.settings_motion_hint), color = qb.muted, fontSize = 12.sp)
                 }
-                Text(
-                    if (smoothMotion) stringResource(R.string.settings_motion_on)
-                    else stringResource(R.string.settings_motion_off),
-                    color = if (smoothMotion) qb.btn else qb.muted,
-                    fontSize = QB.Type.caption,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Spacer(Modifier.width(QB.Space.s3))
+                QBToggle(checked = smoothMotion) { next ->
+                    smoothMotion = next
+                    QBMotion.setReduced(ctx, !next)
+                }
             }
         }
+        Spacer(Modifier.height(QB.Space.s4))
 
-        // ── 数据 ───────────────────────────────────────────────────
+        // ── 数据管理 ───────────────────────────────────────────────
         QBSectionCard(title = stringResource(R.string.settings_section_data)) {
-            Text(stringResource(R.string.settings_data_hint), color = qb.muted, fontSize = QB.Type.caption)
+            Text(stringResource(R.string.settings_data_hint), color = qb.muted, fontSize = 12.sp, lineHeight = 17.sp)
             Spacer(Modifier.height(QB.Space.s3))
             Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
                 QBSecondaryButton(
@@ -293,32 +300,132 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
             dataNotice?.let {
-                Spacer(Modifier.height(QB.Space.s2))
-                Text(it, color = qb.ink, fontSize = QB.Type.caption)
+                Spacer(Modifier.height(QB.Space.s3))
+                QBInlineNotice(it)
             }
         }
         Spacer(Modifier.height(QB.Space.s4))
 
         // ── 关于 ───────────────────────────────────────────────────
         QBSectionCard(title = stringResource(R.string.settings_section_about)) {
-            Text(
-                ctx.getString(R.string.settings_about_desc, versionName),
-                color = qb.ink,
-                fontSize = QB.Type.body,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.height(QB.Space.s1))
-            Text(stringResource(R.string.settings_about_hint), color = qb.muted, fontSize = QB.Type.caption)
-            Spacer(Modifier.height(QB.Space.s1))
-            Text(stringResource(R.string.settings_future_hint), color = qb.caption, fontSize = QB.Type.caption)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.app_name),
+                    color = qb.ink,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.width(QB.Space.s2))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(qb.brandSoft)
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        "v$versionName",
+                        style = QB.Type.numeric(11.sp),
+                        color = qb.brand,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(stringResource(R.string.settings_about_hint), color = qb.secondary, fontSize = 12.sp)
+            Spacer(Modifier.height(4.dp))
+            Text(stringResource(R.string.settings_future_hint), color = qb.caption, fontSize = 11.sp)
         }
-        Spacer(Modifier.height(36.dp))
+        Spacer(Modifier.height(40.dp))
     }
 }
 
-// ── 动作（沿用原 View 版语义）──────────────────────────────────────────────
+/** 桌面 4×2 小组件实时玻璃质感微缩预览。 */
+@Composable
+private fun WidgetGlassPreview(themeIndex: Int, opacityIndex: Int) {
+    val systemDark = isSystemInDarkTheme()
+    val previewDark = when (themeIndex) {
+        1 -> false
+        2 -> true
+        else -> systemDark
+    }
+    val cardAlpha = when (opacityIndex) {
+        0 -> 0.78f
+        2 -> 1.00f
+        else -> 0.94f
+    }
+    val wallBrush = if (previewDark) {
+        Brush.linearGradient(listOf(Color(0xFF0E172A), Color(0xFF1E293B), Color(0xFF134E4A)))
+    } else {
+        Brush.linearGradient(listOf(Color(0xFFBAE6FD), Color(0xFFDDD6FE), Color(0xFFA7F3D0)))
+    }
+    val cardBg = (if (previewDark) Color(0xFF121821) else Color(0xFFFFFFFF)).copy(alpha = cardAlpha)
+    val cardStroke = if (previewDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.85f)
+    val ink = if (previewDark) Color(0xFFF1F5F9) else Color(0xFF0F172A)
+    val muted = if (previewDark) Color(0xFF94A3B8) else Color(0xFF64748B)
+    val track = if (previewDark) Color(0xFF1E293B) else Color(0xFFE2E8F0)
 
-/** 全部刷新：防重入，开始/结果都写入卡内内联通知，4.5s 后自动清除。 */
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(wallBrush)
+            .padding(14.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(cardBg)
+                .border(1.dp, cardStroke, RoundedCornerShape(18.dp))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(QB.Brand.glm),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("GLM Coding Plan", color = ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                Text("● 正常", color = QBFluid.healthy.end, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "82%",
+                    style = QB.Type.numeric(24.sp),
+                    color = ink,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(track)) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(0.82f)
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(Brush.horizontalGradient(listOf(QBFluid.healthy.start, QBFluid.healthy.end))),
+                        )
+                    }
+                    Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(track)) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(0.64f)
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(Brush.horizontalGradient(listOf(QBFluid.healthy.start, QBFluid.healthy.end))),
+                        )
+                    }
+                    Text("5h 82% · 周 64%", color = muted, fontSize = 10.sp)
+                }
+            }
+        }
+    }
+}
+
 private fun refreshAll(
     ctx: Context,
     main: Handler,
@@ -337,8 +444,7 @@ private fun refreshAll(
     }.start()
 }
 
-/** 小组件主题：写偏好 + 重建渲染 + 全部小组件更新；失败回滚分段选中位。 */
-private fun setWidgetTheme(ctx: Context, index: Int, rollback: (Int) -> Unit) {
+private fun setWidgetTheme(ctx: Context, index: Int) {
     val value = when (index) {
         1 -> WidgetStyle.THEME_LIGHT
         2 -> WidgetStyle.THEME_DARK
@@ -346,12 +452,11 @@ private fun setWidgetTheme(ctx: Context, index: Int, rollback: (Int) -> Unit) {
     }
     if (WidgetStyle.theme(ctx) == value) return
     WidgetStyle.setTheme(ctx, value)
+    QBThemeState.notifyChanged()
     WidgetUpdater.updateAll(ctx)
-    rollback(index)
 }
 
-/** 小组件背景不透明度：同主题逻辑。 */
-private fun setWidgetOpacity(ctx: Context, index: Int, rollback: (Int) -> Unit) {
+private fun setWidgetOpacity(ctx: Context, index: Int) {
     val value = when (index) {
         1 -> WidgetStyle.OPACITY_STANDARD
         2 -> WidgetStyle.OPACITY_SOLID
@@ -360,5 +465,4 @@ private fun setWidgetOpacity(ctx: Context, index: Int, rollback: (Int) -> Unit) 
     if (WidgetStyle.opacity(ctx) == value) return
     WidgetStyle.setOpacity(ctx, value)
     WidgetUpdater.updateAll(ctx)
-    rollback(index)
 }

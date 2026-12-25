@@ -13,28 +13,27 @@
 
 ## 2. Token 正典（QB.*）
 
-### 2.1 主题色（QBColors · ui/QBTheme.kt）
+### 2.1 主题色（QBColors · ui/QBTheme.kt · v1.36 Design System v3）
 
-| Token | 用途 | Light | Dark |
+> v1.36 起彻底统一 `QBTheme`、`QBFluid` 与 `WidgetStyle` 为同一套「Porcelain & Obsidian（冷瓷白 / 深曜石）」色板，并在设置页联动控制 App 本体与 4×2 桌面小组件。
+
+| Token | 用途 | Light（冷瓷白） | Dark（深曜石） |
 |---|---|---|---|
-| bg | 页面底色 | #F3F4F0 | #13160F |
-| surface | 卡片 / 弹层 | #FFFFFF | #1B1F17 |
-| ink | 主文字 | #20251F | #EDEFE7 |
-| muted | 次要文字 | #8A9184 | #96A08C |
-| caption | 说明文字 | #9AA08F | #7C8773 |
-| stroke | 描边 / 分割 | #EDF0E9 | #282D22 |
-| tile | 灰砖底（次按钮 / 徽章底） | #E9ECE5 | #20251B |
-| inputBg | 输入框底 | #F8FAFC | #20261C |
-| btn | 主按钮 / 实时强调 | #8FC84C | #8FC84C |
-| btnInk | 主按钮深字（双主题同值） | #1E2A15 | #1E2A15 |
-| success / successSoft | ok 绿 / 软底 | #139D76 / #E4F5EC | #139D76 / #22301C |
-| warn / warnSoft | low 琥珀 / 软底 | #B26B1F / #FBF1E2 | #E3A85C / #2E2517 |
-| err / errSoft | warn 红 / 软底 | #C2503F / #FAE9E5 | #F09482 / #33231F |
-| debt / debtSoft | debt 深红 / 软底 | #9E3223 / #F7E4E0 | #F0715C / #2B1D19 |
-| fail / failSoft | fail 灰红 / 软底 | #A08580 / #F2EAE8 | #C4A9A3 / #2E2624 |
-| runSoft | running 软底 | #E4EFD8 | #232B16 |
-
-> v1.17 及以前的 ui_* / app_* 冷调色板为遗留层：仅旧 View 页引用，随页面迁移逐步删除（R2）。hb_* 保留给现行 View 页与小组件。**不要在新代码里引用 ui_* / app_***。
+| bg | 页面底色（L0 画布） | #F3F6FA | #0A0E14 |
+| surface | 卡片 / 列表（L1 承载） | #FFFFFF | #121821 |
+| surfaceElevated | Hero / 浮层卡（L2 景深） | #FFFFFF + 柔影 | #171F2B + 顶边微光 |
+| tile / inputBg | 内嵌指标砖 / 轨道 / 输入底（L3） | #EDF1F7 | #1C2432 |
+| ink / secondary / muted / caption | 文字四阶 | #0F172A / #475569 / #64748B / #8594A9 | #F1F5F9 / #CBD5E1 / #94A3B8 / #64748B |
+| stroke | 标准描边 / 分割线 | #E3E9F2 | #232C3B |
+| glassTop / glassBottom | 玻璃浮层 1dp 垂直高光边 | #FFFFFF@90% → #D6E0EE@60% | #FFFFFF@18% → #FFFFFF@3% |
+| btn / btnInk | 主动作按钮 / 选中胶囊 | #0F172A / #FFFFFF | #38BDF8 / #082032 |
+| brand / brandSoft | 品牌强调 / 软底 | #2563EB / #E8F0FE | #38BDF8 / #12263A |
+| success / successSoft | ok 翡翠绿 / 软底 | #059669 / #E6F7F1 | #34D399 / #102924 |
+| warn / warnSoft | low 琥珀橙 / 软底 | #B45309 / #FEF5E7 | #FBBF24 / #2D2312 |
+| err / errSoft | warn 珊瑚红 / 软底 | #DC2626 / #FEECEE | #FB7185 / #30181D |
+| debt / debtSoft | debt 深红 / 软底 | #991B1B / #FDE2E2 | #F87171 / #3B161C |
+| fail / failSoft | fail 板岩灰 / 软底 | #64748B / #F1F5F9 | #94A3B8 / #1E2530 |
+| runSoft | running 冰青软底 | #E0F2FE | #0E2838 |
 
 ### 2.2 状态语义（QBState → QBColors.stateTone）
 

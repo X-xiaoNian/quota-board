@@ -10,13 +10,12 @@ import androidx.compose.ui.unit.sp
 import com.glmquota.widget.adapter.SourceRegistry
 
 /**
- * QB 设计 token 层（M2 §2.1 正典）。
+ * QB 设计 token 层（Design System v3 · Porcelain & Obsidian 正典）。
  *
- * 间距 / 圆角 / 字号与 res/values/dimens.xml 的 radius_* · space_* · text_* 一一对应：
- * Compose 页面一律读 QB.*，View 页与小组件的 dimens.xml 在其迁移完成前保持同值同步。
+ * 间距 / 圆角 / 字号与 res/values/dimens.xml 的 radius_* · space_* · text_* 对应；
+ * Compose 页面一律读 QB.* 与 LocalQBColors.current。
  * 六态语义色经 QBColors.stateTone(state) 取用；来源品牌色集中在本文件的 QB.Brand。
  */
-
 object QB {
 
     /** 间距标尺：space_1..space_6。 */
@@ -29,18 +28,19 @@ object QB {
         val s6: Dp = 24.dp
     }
 
-    /** 圆角标尺：radius_small / button / input / card / xl。 */
+    /** 圆角标尺：small / button / input / card / xl / hero。 */
     object Radius {
         val small: Dp = 8.dp
-        val button: Dp = 12.dp
+        val button: Dp = 14.dp
         val input: Dp = 12.dp
-        val card: Dp = 16.dp
-        val xl: Dp = 20.dp
+        val card: Dp = 18.dp
+        val xl: Dp = 22.dp
+        val hero: Dp = 24.dp
     }
 
-    /** 字阶：text_display / title / section / body / caption。 */
+    /** 字阶：display / title / section / body / caption。 */
     object Type {
-        val display: TextUnit = 32.sp
+        val display: TextUnit = 34.sp
         val title: TextUnit = 22.sp
         val section: TextUnit = 16.sp
         val body: TextUnit = 14.sp
@@ -54,15 +54,15 @@ object QB {
     }
 
     /**
-     * Fluid Glass 字阶（v1.30 · §2）：六档，全部启用 tabular-nums（tnum），
-     * 数值滚动时不产生水平抖动。金额符号（¥ / $）建议缩到 70% 字号并基线对齐。
+     * Fluid Glass 字阶（v1.30 → v1.36）：六档，全部启用 tabular-nums（tnum），
+     * 数值滚动时不产生水平抖动。金额符号（¥ / $）经 QBMoneyText 缩至 ~65% 基线对齐。
      */
     object Typography {
         val metricHero: TextStyle = TextStyle(
-            fontSize = 32.sp,
-            lineHeight = 36.sp,
+            fontSize = 34.sp,
+            lineHeight = 38.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.5).sp,
+            letterSpacing = (-0.6).sp,
             fontFeatureSettings = "tnum",
         )
         val metricCard: TextStyle = TextStyle(
@@ -82,8 +82,8 @@ object QB {
         val cardTitle: TextStyle = TextStyle(
             fontSize = 15.sp,
             lineHeight = 20.sp,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = 0.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.1).sp,
         )
         val body: TextStyle = TextStyle(
             fontSize = 13.sp,
@@ -132,8 +132,8 @@ data class QBStateTone(
 )
 
 /**
- * 状态 → 语气映射（QBColors 已含 debt/fail/runSoft）：
- * ok=绿 · low=琥珀 · warn=红 · debt=深红 · fail=灰红 · running=柔绿实时。
+ * 状态 → 语气映射：
+ * ok=翡翠绿 · low=琥珀橙 · warn=珊瑚红 · debt=深红 · fail=板岩灰 · running=冰青实时。
  */
 fun QBColors.stateTone(state: QBState): QBStateTone {
     val fg: Color
@@ -144,7 +144,7 @@ fun QBColors.stateTone(state: QBState): QBStateTone {
         QBState.WARN -> { fg = err; soft = errSoft }
         QBState.DEBT -> { fg = debt; soft = debtSoft }
         QBState.FAIL -> { fg = fail; soft = failSoft }
-        QBState.RUNNING -> { fg = btn; soft = runSoft }
+        QBState.RUNNING -> { fg = brand; soft = runSoft }
     }
-    return QBStateTone(fg = fg, soft = soft, ring = fg.copy(alpha = 0.35f))
+    return QBStateTone(fg = fg, soft = soft, ring = fg.copy(alpha = 0.30f))
 }

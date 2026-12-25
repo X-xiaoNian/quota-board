@@ -9,8 +9,9 @@ import android.os.SystemClock
 import android.widget.RemoteViews
 
 /**
- * v7 小组件外观设置：主题（跟随系统 / 浅色 / 深色）与背景不透明度。
- * 只存在本机 SharedPreferences，所有 6 种规格的 build* 统一读这一套。
+ * 小组件与 App 外观设置（v1.36 · Design System v3 Porcelain & Obsidian）：
+ * 主题三档（跟随系统 / 浅色 / 深色）同时作用于 App Compose 界面与桌面 4×2 玻璃卡，
+ * 调色板与 QBTheme / QBFluid 完全同源。
  */
 object WidgetStyle {
     const val THEME_AUTO = 0
@@ -67,11 +68,6 @@ object WidgetStyle {
         (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
 
-    /**
-     * 方向 2：壁纸自适应。自动主题在系统非深色时，用 WallpaperManager 的主色亮度判断
-     * 壁纸是深色还是浅色；深色壁纸用深色玻璃主题。API 27+ 才提供 getWallpaperColors，
-     * 失败 / 无权限一律回退浅色，不影响主流程。60 秒缓存，壁纸变化由 GlmQuotaApp 清缓存。
-     */
     private fun wallpaperIsDark(context: Context): Boolean {
         val now = SystemClock.elapsedRealtime()
         if (wallpaperChecked && now - wallpaperCheckedAt < 60_000L) return wallpaperDarkValue
@@ -94,7 +90,7 @@ object WidgetStyle {
                     weighted < 114_750
                 }
             }
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             false
         }
         return wallpaperDarkValue
@@ -122,21 +118,41 @@ object WidgetStyle {
     private fun c(hex: String): Int = Color.parseColor(hex)
 
     private val LIGHT = Palette(
-        text = c("#1D2939"), muted = c("#7E8999"), accent = c("#426CF4"),
-        track = c("#EDF0F5"), progress = c("#426CF4"), good = c("#139D76"),
-        warn = c("#E6A23C"), error = c("#E05252"), accent2 = c("#6B61E8"),
-        sub = c("#596579"), value = c("#354256"), caption = c("#929BAA"),
-        foot = c("#8993A2"), chipBg = c("#F1F4F9"), ringTrack = c("#E8F1EE"),
-        line = c("#E9EDF3"),
+        text = c("#0F172A"),
+        muted = c("#64748B"),
+        accent = c("#0EA5E9"),
+        track = c("#E2E8F0"),
+        progress = c("#10B981"),
+        good = c("#059669"),
+        warn = c("#D97706"),
+        error = c("#DC2626"),
+        accent2 = c("#2563EB"),
+        sub = c("#334155"),
+        value = c("#0F172A"),
+        caption = c("#8594A9"),
+        foot = c("#64748B"),
+        chipBg = c("#EDF1F7"),
+        ringTrack = c("#E6EEF5"),
+        line = c("#E3E9F2"),
     )
 
     private val DARK = Palette(
-        text = c("#ECF1FB"), muted = c("#93A0B8"), accent = c("#6C8CFF"),
-        track = c("#2A354C"), progress = c("#6C8CFF"), good = c("#3DD69B"),
-        warn = c("#F1B94C"), error = c("#FF7B7B"), accent2 = c("#8F7BFF"),
-        sub = c("#B2BED5"), value = c("#C6D0E0"), caption = c("#8C99AD"),
-        foot = c("#8F9BB0"), chipBg = c("#1A2440"), ringTrack = c("#233A36"),
-        line = c("#2A354C"),
+        text = c("#F1F5F9"),
+        muted = c("#94A3B8"),
+        accent = c("#38BDF8"),
+        track = c("#1E293B"),
+        progress = c("#10B981"),
+        good = c("#34D399"),
+        warn = c("#FBBF24"),
+        error = c("#FB7185"),
+        accent2 = c("#38BDF8"),
+        sub = c("#CBD5E1"),
+        value = c("#F1F5F9"),
+        caption = c("#64748B"),
+        foot = c("#94A3B8"),
+        chipBg = c("#1C2432"),
+        ringTrack = c("#1C2432"),
+        line = c("#232C3B"),
     )
 
     fun palette(context: Context): Palette = if (isDark(context)) DARK else LIGHT

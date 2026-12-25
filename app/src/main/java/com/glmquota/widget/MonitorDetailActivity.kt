@@ -5,10 +5,17 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,15 +41,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.glmquota.widget.adapter.SourceRegistry
 import com.glmquota.widget.data.MetricType
 import com.glmquota.widget.data.MonitorRepository
 import com.glmquota.widget.data.MonitorStatusEntity
@@ -50,32 +60,42 @@ import com.glmquota.widget.data.RefreshEngine
 import com.glmquota.widget.data.TrendMath
 import com.glmquota.widget.ui.LocalQBColors
 import com.glmquota.widget.ui.QB
+import com.glmquota.widget.ui.QBColors
 import com.glmquota.widget.ui.QBFluid
 import com.glmquota.widget.ui.QBMotion
 import com.glmquota.widget.ui.QBState
 import com.glmquota.widget.ui.QBTheme
 import com.glmquota.widget.ui.components.QBBrandBadge
 import com.glmquota.widget.ui.components.QBDangerButton
+import com.glmquota.widget.ui.components.QBElevatedCard
 import com.glmquota.widget.ui.components.QBFluidBar
 import com.glmquota.widget.ui.components.QBFluidLevel
 import com.glmquota.widget.ui.components.QBFluidRing
 import com.glmquota.widget.ui.components.QBForecastSpark
 import com.glmquota.widget.ui.components.QBHeatCalendar
+import com.glmquota.widget.ui.components.QBIcon
+import com.glmquota.widget.ui.components.QBIconButton
 import com.glmquota.widget.ui.components.QBMetricRow
+import com.glmquota.widget.ui.components.QBMoneyText
 import com.glmquota.widget.ui.components.QBPrimaryButton
+import com.glmquota.widget.ui.components.QBSecondaryButton
 import com.glmquota.widget.ui.components.QBSectionCard
 import com.glmquota.widget.ui.components.QBSparkline
+import com.glmquota.widget.ui.components.QBStatTile
+import com.glmquota.widget.ui.components.QBStatusChip
+import com.glmquota.widget.ui.components.QBTopBar
+import com.glmquota.widget.ui.components.qbPressable
 import com.glmquota.widget.ui.rememberReducedMotion
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * 监控详情（v1.20 · 全量 Compose）：
- *  - 实例头（品牌标 + 名称 + 状态点）+ 主指标 Hero（金额条 / 百分比圆环）+ 指标明细
- *    + 24h 趋势 + 刷新历史；
- *  - 动作：刷新 / 重命名 / 启停 / 删除 / 预警线，全部 Compose 内联对话框，不再使用 Toast；
- *  - 返回上一页带页面切换动画。
+ * 监控详情（v1.36 · Design System v3）：
+ *  - 统一 QBTopBar（返回 + 刷新矢量按钮）；
+ *  - 品牌微光浮层头卡 + 4 枚清晰图标操作砖（编辑 / 预警线 / 启停 / 删除）；
+ *  - 主指标 Hero（余额型遵循实例真实币种 + 液面水位 + 3 格燃尽指标；额度型液态圆环 + 双窗口条）；
+ *  - 指标明细 / 24h 走势 / 30天热力日历与预测 / 时间轴刷新历史。
  */
 class MonitorDetailActivity : ComponentActivity() {
 
@@ -101,7 +121,6 @@ class MonitorDetailActivity : ComponentActivity() {
     }
 }
 
-/** 页面单帧渲染所需数据（render() 一次取全，Compose 只做展示）。 */
 private data class DetailState(
     val exists: Boolean,
     val instance: com.glmquota.widget.data.MonitorInstanceEntity? = null,
@@ -109,11 +128,11 @@ private data class DetailState(
     val status: com.glmquota.widget.data.MonitorStatusEntity? = null,
     val burn: TrendMath.Burn? = null,
     val maxBalance: Double? = null,
-    val trendStat: Triple<Int, Double, Double>? = null, // 24h：条数 / 均值 / 最低
-    val trendSeries: List<Float> = emptyList(), // 24h pct 序列，供走势图
-    val heat: List<TrendMath.HeatDay> = emptyList(), // v1.33 近 30 天热力日历
-    val spike: TrendMath.Spike? = null, // v1.33 异常消耗提醒
-    val forecast: TrendMath.Forecast? = null, // v1.33 线性回归预测线
+    val trendStat: Triple<Int, Double, Double>? = null,
+    val trendSeries: List<Float> = emptyList(),
+    val heat: List<TrendMath.HeatDay> = emptyList(),
+    val spike: TrendMath.Spike? = null,
+    val forecast: TrendMath.Forecast? = null,
     val history: List<com.glmquota.widget.data.MonitorHistoryEntity> = emptyList(),
 )
 
@@ -156,7 +175,6 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
         } else null
         val trendSeries = daySamples.map { it.toFloat() }
         val trend30 = MonitorRepository.trendOf(ctx, id, now - TrendMath.DAY_MS * 30)
-        // v1.34：余量型（QUOTA）的日历热力用「周窗口剩余百分比」日差，不再用 5 小时窗口的 pct。
         val heatSamples = if (primary?.type == MetricType.AMOUNT) {
             trend30.map { TrendMath.Sample(it.time, it.value ?: 0.0) }
         } else {
@@ -207,18 +225,47 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
     val phase = status?.phase ?: MonitorStatusEntity.PHASE_IDLE
     val primary = snap?.primary()
     val low = inst.lowThreshold
+    val platformName = SourceRegistry.byId(inst.sourceId)?.displayName ?: inst.sourceId
 
-    val dotColor = when {
-        phase == MonitorStatusEntity.PHASE_FAIL -> qb.err
-        snap == null -> qb.muted
-        primaryRemainingPct(primary)?.let { it < low } == true -> qb.warn
-        else -> qb.success
+    val chipState = when {
+        !inst.enabled -> QBState.FAIL
+        refreshing || phase == MonitorStatusEntity.PHASE_RUNNING -> QBState.RUNNING
+        phase == MonitorStatusEntity.PHASE_FAIL -> QBState.WARN
+        primary?.type == MetricType.AMOUNT && primary.currentValue < 0 -> QBState.DEBT
+        primary?.type == MetricType.AMOUNT && primary.currentValue < low -> QBState.LOW
+        primaryRemainingPct(primary)?.let { it < low } == true -> QBState.LOW
+        else -> QBState.OK
+    }
+    val chipLabel = when {
+        !inst.enabled -> "已停用"
+        refreshing || phase == MonitorStatusEntity.PHASE_RUNNING -> "刷新中"
+        phase == MonitorStatusEntity.PHASE_FAIL -> "异常"
+        primary?.type == MetricType.AMOUNT && primary.currentValue < 0 -> "欠费"
+        primary?.type == MetricType.AMOUNT && primary.currentValue < low -> "偏低"
+        primaryRemainingPct(primary)?.let { it < low } == true -> "偏低"
+        else -> "正常"
     }
     val statusLine = when (phase) {
         MonitorStatusEntity.PHASE_RUNNING -> stringResource(R.string.home_state_running)
         MonitorStatusEntity.PHASE_FAIL -> "异常：" + (status?.lastError?.ifBlank { null } ?: "刷新失败")
-        MonitorStatusEntity.PHASE_OK -> "正常 · 上次刷新 " + QuotaFormat.clock(status?.lastAttemptAt ?: 0L)
+        MonitorStatusEntity.PHASE_OK -> "上次刷新 " + QuotaFormat.clock(status?.lastAttemptAt ?: 0L)
         else -> stringResource(R.string.home_note_wait)
+    }
+
+    val spinAngle = if (refreshing && !reduced) {
+        val t = rememberInfiniteTransition(label = "detailSpin")
+        val a by t.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(900, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "detailSpinDeg",
+        )
+        a
+    } else {
+        0f
     }
 
     Column(
@@ -229,80 +276,97 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
             .verticalScroll(rememberScrollState())
             .padding(horizontal = QB.Space.s5),
     ) {
-        Spacer(Modifier.height(QB.Space.s3 + QB.Space.s2))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(QB.Radius.small))
-                    .background(qb.tile)
-                    .clickable { onClose() }
-                    .padding(horizontal = QB.Space.s3, vertical = QB.Space.s2),
-            ) { Text(stringResource(R.string.action_back), color = qb.muted, fontSize = QB.Type.body) }
-            Spacer(Modifier.width(QB.Space.s3))
-            Text(
-                stringResource(R.string.detail_title),
-                color = qb.ink,
-                fontSize = QB.Type.title,
-                fontWeight = FontWeight.Bold,
-            )
-        }
+        Spacer(Modifier.height(QB.Space.s4))
+        QBTopBar(
+            title = stringResource(R.string.detail_title),
+            onBack = onClose,
+            trailing = {
+                QBIconButton(
+                    icon = R.drawable.ic_qb_refresh,
+                    onClick = { refresh() },
+                    enabled = !refreshing,
+                    tint = qb.btnInk,
+                    containerColor = qb.btn,
+                    modifier = Modifier.rotate(spinAngle),
+                    contentDescription = stringResource(R.string.action_refresh_now),
+                )
+            },
+        )
         Spacer(Modifier.height(QB.Space.s4))
 
-        // ── 实例头 ────────────────────────────────────────────────
-        QBSectionCard {
+        // ── 实例头卡（品牌微光 + 快捷操作图标砖） ────────────────────
+        QBElevatedCard(glowColor = QB.Brand.fg(inst.sourceId)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                QBBrandBadge(inst.sourceId, size = 40.dp)
+                QBBrandBadge(inst.sourceId, size = 44.dp)
                 Spacer(Modifier.width(QB.Space.s3))
                 Column(Modifier.weight(1f)) {
-                    Text(inst.name, color = qb.ink, fontSize = QB.Type.section, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        inst.name,
+                        color = qb.ink,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     Spacer(Modifier.height(2.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
-                        Spacer(Modifier.width(QB.Space.s1))
-                        Text(statusLine, color = qb.muted, fontSize = QB.Type.caption)
-                    }
+                    Text(
+                        "$platformName · $statusLine",
+                        color = if (phase == MonitorStatusEntity.PHASE_FAIL) qb.err else qb.muted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                Text(
-                    if (snap == null || snap.fetchedAt <= 0) "" else "数据更新于 " + QuotaFormat.dateTime(snap.fetchedAt),
-                    color = qb.caption,
-                    fontSize = QB.Type.caption,
-                )
+                Spacer(Modifier.width(QB.Space.s2))
+                QBStatusChip(state = chipState, label = chipLabel)
             }
-            Spacer(Modifier.height(QB.Space.s3))
-            Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(QB.Space.s2)) {
-                ActionPill(stringResource(R.string.action_refresh_now), qb.btn, qb.btnInk, Modifier.weight(1f), enabled = !refreshing) { refresh() }
-                ActionPill(stringResource(R.string.action_edit), qb.tile, qb.ink, Modifier.weight(1f)) { showRename = true }
-                ActionPill(
-                    if (inst.enabled) "停用" else "启用",
-                    qb.tile,
-                    qb.ink,
-                    Modifier.weight(1f),
+
+            Spacer(Modifier.height(QB.Space.s4))
+            Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                DetailActionTile(
+                    icon = R.drawable.ic_qb_edit,
+                    label = stringResource(R.string.action_edit),
+                    modifier = Modifier.weight(1f),
+                ) { showRename = true }
+                DetailActionTile(
+                    icon = R.drawable.ic_qb_bell,
+                    label = if (primary?.type == MetricType.AMOUNT) {
+                        "预警 ${QuotaFormat.moneyUnit(primary.unit, low.toDouble())}"
+                    } else {
+                        "预警 $low%"
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { showThreshold = true }
+                DetailActionTile(
+                    icon = R.drawable.ic_qb_power,
+                    label = if (inst.enabled) "停用" else "启用",
+                    tint = if (inst.enabled) qb.ink else qb.success,
+                    modifier = Modifier.weight(1f),
                 ) {
                     MonitorRepository.setEnabled(ctx, inst.id, !inst.enabled)
                     render()
                 }
-                ActionPill(stringResource(R.string.action_delete), qb.errSoft, qb.err, Modifier.weight(1f)) { showDelete = true }
-            }
-            Spacer(Modifier.height(QB.Space.s2))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(QB.Radius.input))
-                    .background(qb.tile)
-                    .clickable { showThreshold = true }
-                    .padding(horizontal = QB.Space.s3, vertical = QB.Space.s2),
-            ) {
-                Text(thresholdLine(primary?.type, low), color = qb.muted, fontSize = QB.Type.caption)
-                Spacer(Modifier.weight(1f))
-                Text("›", color = qb.caption, fontSize = 16.sp)
+                DetailActionTile(
+                    icon = R.drawable.ic_qb_trash,
+                    label = stringResource(R.string.action_delete),
+                    tint = qb.err,
+                    bg = qb.errSoft,
+                    modifier = Modifier.weight(1f),
+                ) { showDelete = true }
             }
         }
         Spacer(Modifier.height(QB.Space.s4))
 
         // ── 主指标 Hero ───────────────────────────────────────────
         if (primary != null && primary.type == MetricType.AMOUNT) {
-            AmountHero(state = state, cur = primary.currentValue, low = low, reduced = reduced)
+            AmountHero(
+                state = state,
+                cur = primary.currentValue,
+                unit = primary.unit,
+                low = low,
+                reduced = reduced,
+                refreshing = refreshing,
+            )
         } else {
             PercentHero(
                 primary = primary,
@@ -318,32 +382,29 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
         QBSectionCard(title = stringResource(R.string.detail_metrics_title)) {
             val metrics = snap?.metrics() ?: emptyList()
             if (metrics.isEmpty()) {
-                Text("尚未获取到数据，点击上方「立即刷新」。", color = qb.muted, fontSize = QB.Type.caption)
+                Text("尚未获取到数据，点击右上角按钮立即刷新。", color = qb.muted, fontSize = QB.Type.caption)
             } else {
-                metrics.forEach { m ->
+                metrics.forEachIndexed { idx, m ->
                     val valueText = if (m.type == MetricType.AMOUNT) {
-                        val unit = m.unit.uppercase(Locale.US)
-                        if (unit == "CNY" || unit.isEmpty()) {
-                            QuotaFormat.moneyYuan(m.currentValue)
-                        } else {
-                            QuotaFormat.moneyUnit(m.unit, m.currentValue) + "（${m.currentValue}）"
-                        }
+                        QuotaFormat.moneyUnit(m.unit, m.currentValue)
                     } else {
                         (m.remainingPercent?.roundToInt()?.toString() ?: "—") + "%" +
-                            " · 剩余 " + QuotaFormat.number(m.currentValue.toLong()) +
+                            " · " + QuotaFormat.number(m.currentValue.toLong()) +
                             " / " + QuotaFormat.number(m.totalValue.toLong())
                     }
                     QBMetricRow(
                         label = m.label.ifBlank { m.id.removeSuffix("_main") },
                         value = valueText,
+                        secondary = if (m.resetAt > 0) QuotaFormat.resetText(m.resetAt) else null,
                         valueTone = metricTone(qb, m, low),
                     )
-                    if (m.resetAt > 0) {
-                        Text(
-                            QuotaFormat.resetText(m.resetAt),
-                            color = qb.caption,
-                            fontSize = QB.Type.caption,
-                            modifier = Modifier.padding(start = QB.Space.s1),
+                    if (idx < metrics.lastIndex) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp)
+                                .height(1.dp)
+                                .background(qb.stroke),
                         )
                     }
                 }
@@ -360,62 +421,109 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
             } else {
                 QBSparkline(
                     points = series,
-                    stroke = qb.btn,
+                    stroke = QBFluid.healthy.end,
                     fill = true,
-                    modifier = Modifier.height(56.dp),
+                    modifier = Modifier.height(64.dp),
                 )
-                Spacer(Modifier.height(QB.Space.s2))
-                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    QBTrendChip(String.format(Locale.US, "低 %.0f%%", stat.third), qb.warn)
-                    QBTrendChip(String.format(Locale.US, "均 %.1f%%", stat.second), qb.ink)
-                    QBTrendChip(String.format(Locale.US, "现 %.0f%%", series.last()), qb.btn)
+                Spacer(Modifier.height(QB.Space.s3))
+                Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                    QBStatTile(
+                        label = "24h 最低",
+                        value = String.format(Locale.US, "%.0f%%", stat.third),
+                        valueTone = qb.warn,
+                        modifier = Modifier.weight(1f),
+                    )
+                    QBStatTile(
+                        label = "24h 均值",
+                        value = String.format(Locale.US, "%.1f%%", stat.second),
+                        modifier = Modifier.weight(1f),
+                    )
+                    QBStatTile(
+                        label = "当前余量",
+                        value = String.format(Locale.US, "%.0f%%", series.last()),
+                        valueTone = qb.success,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
-                Spacer(Modifier.height(QB.Space.s2))
-                Text(
-                    stringResource(
-                        R.string.detail_trend_stat,
-                        stat.first.toString(),
-                        String.format(Locale.US, "%.1f", stat.second),
-                        String.format(Locale.US, "%.1f", stat.third),
-                    ),
-                    color = qb.muted,
-                    fontSize = QB.Type.caption,
-                )
             }
         }
         Spacer(Modifier.height(QB.Space.s4))
 
-        // ── 数据洞察（v1.33）──────────────────────────────────────
-        InsightSection(state = state, isAmount = primary?.type == MetricType.AMOUNT, low = low)
+        // ── 数据洞察（异常消耗 / 30 天热力日历 / 预测线） ───────────
+        InsightSection(
+            state = state,
+            isAmount = primary?.type == MetricType.AMOUNT,
+            unit = primary?.unit,
+            low = low,
+        )
         Spacer(Modifier.height(QB.Space.s4))
 
-        // ── 刷新历史 ──────────────────────────────────────────────
+        // ── 刷新历史时间轴 ────────────────────────────────────────
         QBSectionCard(title = stringResource(R.string.detail_history_title)) {
             if (state.history.isEmpty()) {
                 Text(stringResource(R.string.detail_history_empty), color = qb.muted, fontSize = QB.Type.caption)
             } else {
-                state.history.forEach { h ->
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = QB.Space.s1)) {
-                        Text(QuotaFormat.clock(h.time), color = qb.muted, fontSize = QB.Type.caption, modifier = Modifier.width(44.dp))
-                        Text(h.source, color = qb.caption, fontSize = QB.Type.caption, modifier = Modifier.width(52.dp))
-                        Text(
-                            if (h.ok) "✓" else "✗",
-                            color = if (h.ok) qb.success else qb.err,
-                            fontSize = QB.Type.caption,
-                            modifier = Modifier.width(20.dp),
-                        )
-                        Text(
-                            h.message.ifBlank { if (h.ok) "成功" else "失败" },
-                            color = qb.caption,
-                            fontSize = QB.Type.caption,
-                            maxLines = 1,
-                            modifier = Modifier.weight(1f),
-                        )
+                state.history.forEachIndexed { idx, h ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.width(16.dp),
+                        ) {
+                            Spacer(Modifier.height(5.dp))
+                            Box(
+                                Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (h.ok) qb.success else qb.err),
+                            )
+                            if (idx < state.history.lastIndex) {
+                                Box(
+                                    Modifier
+                                        .padding(vertical = 3.dp)
+                                        .width(1.dp)
+                                        .height(18.dp)
+                                        .background(qb.stroke),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(QB.Space.s2))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(bottom = if (idx < state.history.lastIndex) 10.dp else 0.dp),
+                        ) {
+                            Text(
+                                QuotaFormat.clock(h.time),
+                                style = QB.Type.numeric(12.sp),
+                                color = qb.ink,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.width(46.dp),
+                            )
+                            Text(
+                                h.source,
+                                color = qb.muted,
+                                fontSize = 11.sp,
+                                modifier = Modifier.width(50.dp),
+                                maxLines = 1,
+                            )
+                            Text(
+                                h.message.ifBlank { if (h.ok) "刷新成功" else "刷新失败" },
+                                color = if (h.ok) qb.secondary else qb.err,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }
         }
-        Spacer(Modifier.height(36.dp))
+        Spacer(Modifier.height(40.dp))
     }
 
     // ── 对话框 ────────────────────────────────────────────────────
@@ -432,7 +540,7 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
     }
     if (showThreshold) {
         QBInputDialog(
-            title = thresholdLine(primary?.type, low),
+            title = thresholdLine(primary?.type, primary?.unit, low),
             initial = low.toString(),
             numeric = true,
             onDismiss = { showThreshold = false },
@@ -455,15 +563,48 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
     }
 }
 
+@Composable
+private fun DetailActionTile(
+    @DrawableRes icon: Int,
+    label: String,
+    modifier: Modifier = Modifier,
+    tint: Color? = null,
+    bg: Color? = null,
+    onClick: () -> Unit,
+) {
+    val qb = LocalQBColors.current
+    val fg = tint ?: qb.ink
+    val container = bg ?: qb.tile
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(container)
+            .qbPressable(haptic = true, onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+    ) {
+        QBIcon(id = icon, tint = fg, size = 17.dp)
+        Spacer(Modifier.height(5.dp))
+        Text(
+            label,
+            color = fg,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 private fun primaryRemainingPct(primary: com.glmquota.widget.data.MonitorMetric?): Double? =
     primary?.takeIf { it.type != MetricType.AMOUNT }?.remainingPercent
 
-private fun thresholdLine(type: MetricType?, low: Int): String = when (type) {
-    MetricType.AMOUNT -> "余额预警线：" + QuotaFormat.moneyYuan(low.toDouble()) + "（低于此值黄色提醒）"
-    else -> "低量阈值：$low%（低于此值黄色提醒）"
+private fun thresholdLine(type: MetricType?, unit: String?, low: Int): String = when (type) {
+    MetricType.AMOUNT -> "余额预警线：" + QuotaFormat.moneyUnit(unit, low.toDouble())
+    else -> "低量阈值：$low%"
 }
 
-private fun metricTone(qb: com.glmquota.widget.ui.QBColors, m: com.glmquota.widget.data.MonitorMetric, low: Int): Color? =
+private fun metricTone(qb: QBColors, m: com.glmquota.widget.data.MonitorMetric, low: Int): Color? =
     when {
         m.type == MetricType.AMOUNT && m.currentValue < 0 -> qb.err
         m.type == MetricType.AMOUNT && m.currentValue < low -> qb.warn
@@ -471,13 +612,13 @@ private fun metricTone(qb: com.glmquota.widget.ui.QBColors, m: com.glmquota.widg
         else -> null
     }
 
-// ── 数据洞察（v1.33）：异常消耗 / 热力日历 / 预测线 ──────────────────────────
+// ── 数据洞察 ────────────────────────────────────────────────────────────────
 
 @Composable
-private fun InsightSection(state: DetailState, isAmount: Boolean, low: Int) {
+private fun InsightSection(state: DetailState, isAmount: Boolean, unit: String?, low: Int) {
     val qb = LocalQBColors.current
     val fmt: (Double) -> String =
-        if (isAmount) { v -> QuotaFormat.moneyYuan(v) } else { v -> String.format(Locale.US, "%.1f%%", v) }
+        if (isAmount) { v -> QuotaFormat.moneyUnit(unit, v) } else { v -> String.format(Locale.US, "%.1f%%", v) }
     QBSectionCard(title = stringResource(R.string.detail_insight_title)) {
         val sp = state.spike
         if (sp != null) {
@@ -486,7 +627,8 @@ private fun InsightSection(state: DetailState, isAmount: Boolean, low: Int) {
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(QB.Radius.input))
                     .background(qb.warnSoft)
-                    .padding(horizontal = QB.Space.s3, vertical = QB.Space.s2),
+                    .border(1.dp, qb.warn.copy(alpha = 0.25f), RoundedCornerShape(QB.Radius.input))
+                    .padding(horizontal = QB.Space.s3, vertical = 10.dp),
             ) {
                 Text(
                     stringResource(
@@ -496,7 +638,8 @@ private fun InsightSection(state: DetailState, isAmount: Boolean, low: Int) {
                         String.format(Locale.US, "%.1f", sp.ratio),
                     ),
                     color = qb.warn,
-                    fontSize = QB.Type.caption,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
                 )
             }
             Spacer(Modifier.height(QB.Space.s3))
@@ -506,8 +649,8 @@ private fun InsightSection(state: DetailState, isAmount: Boolean, low: Int) {
         if (total > 0.0) {
             Text(
                 stringResource(R.string.detail_heat_summary, fmt(total), fmt(top)),
-                color = qb.muted,
-                fontSize = QB.Type.caption,
+                color = qb.secondary,
+                fontSize = 12.sp,
             )
             Spacer(Modifier.height(QB.Space.s2))
         }
@@ -516,13 +659,18 @@ private fun InsightSection(state: DetailState, isAmount: Boolean, low: Int) {
         if (f != null) {
             Spacer(Modifier.height(QB.Space.s3))
             if (f.daysToThreshold <= 0.0) {
-                Text(stringResource(R.string.detail_forecast_reached), color = qb.warn, fontSize = QB.Type.caption)
+                Text(
+                    stringResource(R.string.detail_forecast_reached),
+                    color = qb.warn,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
             } else {
                 if (isAmount) {
                     val spark = state.burn?.spark?.map { it.value.toFloat() } ?: emptyList()
                     if (spark.size >= 2) {
                         QBForecastSpark(points = spark, threshold = low.toFloat())
-                        Spacer(Modifier.height(QB.Space.s1))
+                        Spacer(Modifier.height(QB.Space.s2))
                     }
                 }
                 Text(
@@ -532,76 +680,97 @@ private fun InsightSection(state: DetailState, isAmount: Boolean, low: Int) {
                         QuotaFormat.dateTime(f.atTime),
                     ),
                     color = qb.ink,
-                    fontSize = QB.Type.caption,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
                 )
             }
         } else if (total > 0.0) {
             Spacer(Modifier.height(QB.Space.s2))
-            Text(stringResource(R.string.detail_forecast_none), color = qb.muted, fontSize = QB.Type.caption)
+            Text(stringResource(R.string.detail_forecast_none), color = qb.muted, fontSize = 12.sp)
         }
     }
 }
 
-// ── Hero：金额型 ────────────────────────────────────────────────────────────
+// ── Hero：金额型（修复币种硬编码） ──────────────────────────────────────────
 
 @Composable
-private fun AmountHero(state: DetailState, cur: Double, low: Int, reduced: Boolean) {
+private fun AmountHero(
+    state: DetailState,
+    cur: Double,
+    unit: String?,
+    low: Int,
+    reduced: Boolean,
+    refreshing: Boolean,
+) {
     val qb = LocalQBColors.current
+    val sym = QuotaFormat.currencySymbol(unit)
+    val leftDays = state.burn?.daysLeft(cur, low.toDouble())
     QBSectionCard(title = stringResource(R.string.home_cap_balance)) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            if (cur < 0) {
-                Text("−", color = qb.ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.width(2.dp))
-            }
-            Text(
-                QuotaFormat.moneyUnit("CNY", abs(cur)),
-                style = QB.Type.numeric(QB.Type.title),
-                color = qb.ink,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-        Spacer(Modifier.height(QB.Space.s2))
-        val maxBal = state.maxBalance
+        QBMoneyText(
+            symbol = sym,
+            amount = abs(cur),
+            negative = cur < 0,
+            size = 34.sp,
+            color = if (cur < 0) qb.err else qb.ink,
+        )
         Spacer(Modifier.height(QB.Space.s3))
         QBFluidLevel(
             level = QBFluid.amountLevel(cur, low.toDouble()),
             tone = QBFluid.toneFor(
-                daysLeft = state.burn?.daysLeft(cur, low.toDouble()),
+                daysLeft = leftDays,
                 threshold = low.toFloat(),
                 negative = cur < 0,
             ),
             warningLine = QBFluid.warningLine(low.toDouble(), cur),
-            height = 64.dp,
+            warningLabel = "预警线 ${QuotaFormat.moneyUnit(unit, low.toDouble())}",
+            height = 68.dp,
             reduced = reduced,
+            refreshing = refreshing,
         )
+        val maxBal = state.maxBalance
         Spacer(Modifier.height(QB.Space.s2))
         Text(
             if (maxBal != null && maxBal > 0) {
-                "峰值 " + QuotaFormat.moneyYuan(maxBal) + " · 预警线 " + QuotaFormat.moneyYuan(low.toDouble())
+                "30 日峰值 ${QuotaFormat.moneyUnit(unit, maxBal)} · 预警线 ${QuotaFormat.moneyUnit(unit, low.toDouble())}"
             } else {
-                "预警线 " + QuotaFormat.moneyYuan(low.toDouble())
+                "预警线 ${QuotaFormat.moneyUnit(unit, low.toDouble())}"
             },
             color = qb.caption,
-            fontSize = QB.Type.caption,
+            fontSize = 11.sp,
         )
+        Spacer(Modifier.height(QB.Space.s3))
+        Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+            QBStatTile(
+                label = "今日消耗",
+                value = state.burn?.todaySpend?.let { "−${QuotaFormat.moneyUnit(unit, it)}" } ?: "—",
+                modifier = Modifier.weight(1f),
+            )
+            QBStatTile(
+                label = "7日日均",
+                value = state.burn?.avgDailySpend?.let { "−${QuotaFormat.moneyUnit(unit, it)}" } ?: "—",
+                modifier = Modifier.weight(1f),
+            )
+            QBStatTile(
+                label = "预计可用",
+                value = leftDays?.let { TrendMath.daysLabel(it) } ?: "—",
+                valueTone = when {
+                    leftDays == null -> qb.ink
+                    leftDays <= 3.0 -> qb.err
+                    leftDays <= 7.0 -> qb.warn
+                    else -> qb.success
+                },
+                modifier = Modifier.weight(1f),
+            )
+        }
         val spark = state.burn?.spark?.map { it.value.toFloat() } ?: emptyList()
         if (spark.size >= 2) {
             Spacer(Modifier.height(QB.Space.s3))
-            QBSparkline(points = spark, stroke = if (cur < low) qb.warn else qb.btn, fill = true)
-            Spacer(Modifier.height(QB.Space.s2))
-            state.burn?.todaySpend?.let {
-                QBMetricRow(label = stringResource(R.string.home_burn_today, QuotaFormat.moneyYuan(it)), value = "")
-            }
-            state.burn?.avgDailySpend?.let {
-                QBMetricRow(label = stringResource(R.string.home_burn_avg, QuotaFormat.moneyYuan(it)), value = "")
-            }
-            state.burn?.daysLeft(cur, low.toDouble())?.let {
-                QBMetricRow(
-                    label = stringResource(R.string.home_burn_left, TrendMath.daysLabel(it)),
-                    value = "",
-                    valueTone = if (it <= 7.0) qb.warn else qb.success,
-                )
-            }
+            QBSparkline(
+                points = spark,
+                stroke = if (cur < low) qb.warn else QBFluid.healthy.end,
+                fill = true,
+                modifier = Modifier.height(52.dp),
+            )
         }
     }
 }
@@ -626,8 +795,8 @@ private fun PercentHero(
                     percent = primaryRemainingPct(primary)?.toFloat(),
                     threshold = low.toFloat(),
                 ),
-                size = 84.dp,
-                stroke = 8.dp,
+                size = 96.dp,
+                stroke = 9.dp,
                 reduced = reduced,
             )
             Spacer(Modifier.width(QB.Space.s4))
@@ -648,8 +817,8 @@ private fun PercentHero(
                             " · 剩余 " + QuotaFormat.number(it.currentValue.toLong()) +
                             " / " + QuotaFormat.number(it.totalValue.toLong())
                     } ?: stringResource(R.string.home_note_wait),
-                    color = qb.muted,
-                    fontSize = QB.Type.caption,
+                    color = qb.secondary,
+                    fontSize = 12.sp,
                 )
                 second?.let {
                     Spacer(Modifier.height(QB.Space.s3))
@@ -657,18 +826,19 @@ private fun PercentHero(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
                                 it.label.ifBlank { it.id.removeSuffix("_main") },
                                 color = qb.ink,
-                                fontSize = QB.Type.caption,
-                                fontWeight = FontWeight.Medium,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
                             )
                             Text(
                                 (it.remainingPercent?.roundToInt()?.toString() ?: "—") + "%",
+                                style = QB.Type.numeric(12.sp),
                                 color = if ((it.remainingPercent ?: 100.0) < low) qb.warn else qb.ink,
-                                fontSize = QB.Type.caption,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Bold,
                             )
                         }
                         Spacer(Modifier.height(QB.Space.s1))
@@ -688,33 +858,7 @@ private fun PercentHero(
     }
 }
 
-// ── 通用小件 ────────────────────────────────────────────────────────────────
-
-@Composable
-private fun ActionPill(text: String, bg: Color, fg: Color, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(QB.Radius.button))
-            .background(bg)
-            .clickable(enabled = enabled) { onClick() }
-            .padding(vertical = QB.Space.s2),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text, color = if (enabled) fg else fg.copy(alpha = 0.45f), fontSize = QB.Type.caption, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-private fun QBTrendChip(text: String, color: Color) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(QB.Radius.small))
-            .background(color.copy(alpha = 0.12f))
-            .padding(horizontal = QB.Space.s2, vertical = QB.Space.s1),
-    ) {
-        Text(text, color = color, fontSize = QB.Type.caption, fontWeight = FontWeight.SemiBold)
-    }
-}
+// ── 对话框 ──────────────────────────────────────────────────────────────────
 
 @Composable
 private fun QBInputDialog(
@@ -727,52 +871,43 @@ private fun QBInputDialog(
     val qb = LocalQBColors.current
     var value by remember { mutableStateOf(initial) }
     Dialog(onDismissRequest = onDismiss) {
+        val shape = RoundedCornerShape(QB.Radius.xl)
         Column(
             modifier = Modifier
-                .clip(RoundedCornerShape(QB.Radius.card))
-                .background(qb.surface)
-                .padding(QB.Space.s4),
+                .clip(shape)
+                .background(qb.surfaceElevated)
+                .border(1.dp, qb.stroke, shape)
+                .padding(QB.Space.s5),
         ) {
-            Text(title, color = qb.ink, fontSize = QB.Type.section, fontWeight = FontWeight.SemiBold)
+            Text(title, color = qb.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(QB.Space.s3))
             BasicTextField(
                 value = value,
                 onValueChange = { if (!numeric || it.isEmpty() || it.matches(Regex("-?\\d*"))) value = it },
                 singleLine = true,
-                textStyle = TextStyle(color = qb.ink, fontSize = QB.Type.body),
-                cursorBrush = SolidColor(qb.btn),
+                textStyle = TextStyle(color = qb.ink, fontSize = 15.sp, fontFeatureSettings = "tnum"),
+                cursorBrush = SolidColor(qb.brand),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(QB.Radius.input))
                     .background(qb.inputBg)
-                    .padding(horizontal = QB.Space.s3, vertical = QB.Space.s3),
+                    .border(1.dp, qb.stroke, RoundedCornerShape(QB.Radius.input))
+                    .padding(horizontal = QB.Space.s3, vertical = 14.dp),
             )
-            Spacer(Modifier.height(QB.Space.s3))
-            Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(QB.Space.s2)) {
-                Box(Modifier.weight(1f)) {
-                    QBSecondaryButtonPill(stringResource(R.string.action_cancel)) { onDismiss() }
-                }
-                Box(Modifier.weight(1f)) {
-                    QBPrimaryButton(stringResource(R.string.action_verify_and_save)) { onConfirm(value) }
-                }
+            Spacer(Modifier.height(QB.Space.s4))
+            Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                QBSecondaryButton(
+                    text = stringResource(R.string.action_cancel),
+                    modifier = Modifier.weight(1f),
+                    height = 44.dp,
+                ) { onDismiss() }
+                QBPrimaryButton(
+                    text = stringResource(R.string.action_verify_and_save),
+                    modifier = Modifier.weight(1f),
+                    height = 44.dp,
+                ) { onConfirm(value) }
             }
         }
-    }
-}
-
-@Composable
-private fun QBSecondaryButtonPill(text: String, onClick: () -> Unit) {
-    val qb = LocalQBColors.current
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(QB.Radius.button))
-            .background(qb.tile)
-            .clickable { onClick() }
-            .padding(vertical = QB.Space.s3),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text, color = qb.ink, fontSize = QB.Type.section, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -780,23 +915,29 @@ private fun QBSecondaryButtonPill(text: String, onClick: () -> Unit) {
 private fun QBConfirmDialog(title: String, body: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     val qb = LocalQBColors.current
     Dialog(onDismissRequest = onDismiss) {
+        val shape = RoundedCornerShape(QB.Radius.xl)
         Column(
             modifier = Modifier
-                .clip(RoundedCornerShape(QB.Radius.card))
-                .background(qb.surface)
-                .padding(QB.Space.s4),
+                .clip(shape)
+                .background(qb.surfaceElevated)
+                .border(1.dp, qb.stroke, shape)
+                .padding(QB.Space.s5),
         ) {
-            Text(title, color = qb.ink, fontSize = QB.Type.section, fontWeight = FontWeight.SemiBold)
+            Text(title, color = qb.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(QB.Space.s2))
-            Text(body, color = qb.muted, fontSize = QB.Type.caption, lineHeight = 17.sp)
-            Spacer(Modifier.height(QB.Space.s3))
-            Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(QB.Space.s2)) {
-                Box(Modifier.weight(1f)) {
-                    QBSecondaryButtonPill(stringResource(R.string.action_cancel)) { onDismiss() }
-                }
-                Box(Modifier.weight(1f)) {
-                    QBDangerButton(stringResource(R.string.action_confirm)) { onConfirm() }
-                }
+            Text(body, color = qb.secondary, fontSize = 13.sp, lineHeight = 19.sp)
+            Spacer(Modifier.height(QB.Space.s4))
+            Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                QBSecondaryButton(
+                    text = stringResource(R.string.action_cancel),
+                    modifier = Modifier.weight(1f),
+                    height = 44.dp,
+                ) { onDismiss() }
+                QBDangerButton(
+                    text = stringResource(R.string.action_confirm),
+                    modifier = Modifier.weight(1f),
+                    height = 44.dp,
+                ) { onConfirm() }
             }
         }
     }
