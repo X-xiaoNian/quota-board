@@ -26,8 +26,9 @@
 | ink / secondary / muted / caption | 文字四阶 | #0F172A / #475569 / #64748B / #8594A9 | #F1F5F9 / #CBD5E1 / #94A3B8 / #64748B |
 | stroke | 标准描边 / 分割线 | #E3E9F2 | #232C3B |
 | glassTop / glassBottom | 玻璃浮层 1dp 垂直高光边 | #FFFFFF@90% → #D6E0EE@60% | #FFFFFF@18% → #FFFFFF@3% |
-| btn / btnInk | 主动作按钮 / 选中胶囊 | #0F172A / #FFFFFF | #38BDF8 / #082032 |
-| brand / brandSoft | 品牌强调 / 软底 | #2563EB / #E8F0FE | #38BDF8 / #12263A |
+| btn / btnInk | 主动作按钮（默认晴海清青，随 5 套预设切换） | #0EA5E9 / #FFFFFF | #38BDF8 / #062030 |
+| chipSelectedBg / Border / Ink | 浅色柔和选中胶囊 / 顶栏强调图标底 | #E0F2FE / #7DD3FC / #0369A1 | #0F2B3D / #38BDF8@55% / #38BDF8 |
+| brand / brandSoft | 品牌强调 / 软底（支持 5 套预设：晴海清青 / 青翠森语 / 星际钴蓝 / 暮光紫藤 / 暖阳陶土） | #0284C7 / #E0F2FE | #38BDF8 / #0F2B3D |
 | success / successSoft | ok 翡翠绿 / 软底 | #059669 / #E6F7F1 | #34D399 / #102924 |
 | warn / warnSoft | low 琥珀橙 / 软底 | #B45309 / #FEF5E7 | #FBBF24 / #2D2312 |
 | err / errSoft | warn 珊瑚红 / 软底 | #DC2626 / #FEECEE | #FB7185 / #30181D |

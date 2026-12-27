@@ -138,6 +138,7 @@ fun QBIconButton(
     enabled: Boolean = true,
     tint: Color? = null,
     containerColor: Color? = null,
+    borderColor: Color? = null,
     size: Dp = 38.dp,
     iconSize: Dp = 18.dp,
     contentDescription: String? = null,
@@ -145,13 +146,14 @@ fun QBIconButton(
     val qb = LocalQBColors.current
     val bg = containerColor ?: qb.surface
     val fg = tint ?: if (enabled) qb.ink else qb.caption
+    val strokeColor = borderColor ?: qb.stroke
     val shape = RoundedCornerShape(12.dp)
     Box(
         modifier = modifier
             .size(size)
             .clip(shape)
             .background(bg)
-            .border(1.dp, qb.stroke, shape)
+            .border(1.dp, strokeColor, shape)
             .qbPressable(enabled = enabled, haptic = true, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

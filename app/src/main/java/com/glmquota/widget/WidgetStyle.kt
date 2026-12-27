@@ -24,6 +24,7 @@ object WidgetStyle {
 
     private const val KEY_THEME = "widget_theme"
     private const val KEY_OPACITY = "widget_opacity"
+    private const val KEY_PRESET = "app_theme_preset"
 
     private var wallpaperChecked = false
     private var wallpaperDarkValue = false
@@ -56,6 +57,17 @@ object WidgetStyle {
         context.applicationContext
             .getSharedPreferences("glm_quota_prefs", Context.MODE_PRIVATE)
             .edit().putInt(KEY_OPACITY, value.coerceIn(60, 100)).apply()
+    }
+
+    fun preset(context: Context): String =
+        context.applicationContext
+            .getSharedPreferences("glm_quota_prefs", Context.MODE_PRIVATE)
+            .getString(KEY_PRESET, "ocean") ?: "ocean"
+
+    fun setPreset(context: Context, presetId: String) {
+        context.applicationContext
+            .getSharedPreferences("glm_quota_prefs", Context.MODE_PRIVATE)
+            .edit().putString(KEY_PRESET, presetId).apply()
     }
 
     fun isDark(context: Context): Boolean = when (theme(context)) {
@@ -155,7 +167,14 @@ object WidgetStyle {
         line = c("#232C3B"),
     )
 
-    fun palette(context: Context): Palette = if (isDark(context)) DARK else LIGHT
+    fun palette(context: Context): Palette {
+        val dark = isDark(context)
+        val base = if (dark) DARK else LIGHT
+        val p = com.glmquota.widget.ui.QBThemePreset.byId(preset(context))
+        val accentHex = if (dark) p.widgetAccentDarkHex else p.widgetAccentLightHex
+        val ac = c(accentHex)
+        return base.copy(accent = ac, accent2 = ac)
+    }
 
     /** 主题 + 透明度对应的玻璃背景 drawable。 */
     fun backgroundRes(context: Context): Int {

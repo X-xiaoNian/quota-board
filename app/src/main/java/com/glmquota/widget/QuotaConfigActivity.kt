@@ -580,8 +580,9 @@ private fun HomeHeader(
                 QBIconButton(
                     icon = R.drawable.ic_qb_add,
                     onClick = onAdd,
-                    tint = qb.btnInk,
-                    containerColor = qb.btn,
+                    tint = qb.chipSelectedInk,
+                    containerColor = qb.chipSelectedBg,
+                    borderColor = qb.chipSelectedBorder,
                     contentDescription = stringResource(R.string.action_add_monitor),
                 )
                 QBIconButton(
@@ -696,17 +697,17 @@ private fun SwitchChips(
             val selected = row.instance.id == selectedId
             val shape = RoundedCornerShape(50)
             val bgColor by animateColorAsState(
-                targetValue = if (selected) qb.btn else qb.surface,
+                targetValue = if (selected) qb.chipSelectedBg else qb.surface,
                 animationSpec = if (reduced) snap() else QBMotion.easeStandard(),
                 label = "chipBg",
             )
             val borderColor by animateColorAsState(
-                targetValue = if (selected) Color.Transparent else qb.stroke,
+                targetValue = if (selected) qb.chipSelectedBorder else qb.stroke,
                 animationSpec = if (reduced) snap() else QBMotion.easeStandard(),
                 label = "chipBorder",
             )
             val textColor by animateColorAsState(
-                targetValue = if (selected) qb.btnInk else qb.secondary,
+                targetValue = if (selected) qb.chipSelectedInk else qb.secondary,
                 animationSpec = if (reduced) snap() else QBMotion.easeStandard(),
                 label = "chipText",
             )
@@ -715,7 +716,7 @@ private fun SwitchChips(
                 modifier = Modifier
                     .clip(shape)
                     .background(bgColor)
-                    .border(width = 1.dp, color = borderColor, shape = shape)
+                    .border(width = if (selected) 1.2.dp else 1.dp, color = borderColor, shape = shape)
                     .qbPressable(haptic = true) { onPick(row.instance.id) }
                     .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
             ) {

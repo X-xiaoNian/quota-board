@@ -23,6 +23,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +33,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,8 +65,10 @@ import com.glmquota.widget.ui.QBFluid
 import com.glmquota.widget.ui.QBMotion
 import com.glmquota.widget.ui.QBState
 import com.glmquota.widget.ui.QBTheme
+import com.glmquota.widget.ui.QBThemePreset
 import com.glmquota.widget.ui.QBThemeState
 import com.glmquota.widget.ui.components.QBDangerButton
+import com.glmquota.widget.ui.components.QBIcon
 import com.glmquota.widget.ui.components.QBInlineNotice
 import com.glmquota.widget.ui.components.QBPrimaryButton
 import com.glmquota.widget.ui.components.QBSecondaryButton
@@ -129,6 +134,7 @@ private fun SettingsScreen(resumeTick: Int, onBack: () -> Unit) {
             },
         )
     }
+    var selectedPreset by remember { mutableStateOf(QBThemePreset.byId(WidgetStyle.preset(ctx))) }
     var refreshing by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var smoothMotion by remember { mutableStateOf(!QBMotion.reduced(ctx)) }
@@ -211,7 +217,22 @@ private fun SettingsScreen(resumeTick: Int, onBack: () -> Unit) {
 
         // ── 外观与小组件玻璃预览 ────────────────────────────────────
         QBSectionCard(title = "应用与小组件外观") {
-            WidgetGlassPreview(themeIndex = themeIdx.value, opacityIndex = opacityIdx.value)
+            WidgetGlassPreview(
+                themeIndex = themeIdx.value,
+                opacityIndex = opacityIdx.value,
+                preset = selectedPreset,
+            )
+            Spacer(Modifier.height(QB.Space.s4))
+            Text("主题色系预设", color = qb.secondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(QB.Space.s2))
+            ThemePresetPicker(selected = selectedPreset) { next ->
+                if (next != selectedPreset) {
+                    selectedPreset = next
+                    WidgetStyle.setPreset(ctx, next.id)
+                    QBThemeState.notifyChanged()
+                    WidgetUpdater.updateAll(ctx)
+                }
+            }
             Spacer(Modifier.height(QB.Space.s4))
             Text(stringResource(R.string.appearance_theme), color = qb.secondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(QB.Space.s2))
@@ -360,9 +381,61 @@ private fun SettingsScreen(resumeTick: Int, onBack: () -> Unit) {
     }
 }
 
+/** 5 套可视化主题色系预设选择器：渐变色球 + 名称 + 选中高亮描边。 */
+@Composable
+private fun ThemePresetPicker(
+    selected: QBThemePreset,
+    onSelect: (QBThemePreset) -> Unit,
+) {
+    val qb = LocalQBColors.current
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(QB.Space.s2),
+        contentPadding = PaddingValues(vertical = 2.dp),
+    ) {
+        items(QBThemePreset.entries, key = { it.id }) { preset ->
+            val isPicked = preset == selected
+            val shape = RoundedCornerShape(14.dp)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .width(74.dp)
+                    .clip(shape)
+                    .background(if (isPicked) qb.chipSelectedBg else qb.tile)
+                    .border(
+                        width = if (isPicked) 1.5.dp else 1.dp,
+                        color = if (isPicked) qb.chipSelectedBorder else Color.Transparent,
+                        shape = shape,
+                    )
+                    .clickable { onSelect(preset) }
+                    .padding(vertical = 10.dp, horizontal = 6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(preset.swatchStart, preset.swatchEnd))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isPicked) {
+                        QBIcon(id = R.drawable.ic_qb_check, tint = Color.White, size = 14.dp)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    preset.label,
+                    color = if (isPicked) qb.chipSelectedInk else qb.secondary,
+                    fontSize = 11.sp,
+                    fontWeight = if (isPicked) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
 /** 桌面 4×2 小组件实时玻璃质感微缩预览。 */
 @Composable
-private fun WidgetGlassPreview(themeIndex: Int, opacityIndex: Int) {
+private fun WidgetGlassPreview(themeIndex: Int, opacityIndex: Int, preset: QBThemePreset) {
     val systemDark = isSystemInDarkTheme()
     val previewDark = when (themeIndex) {
         1 -> false
@@ -375,15 +448,22 @@ private fun WidgetGlassPreview(themeIndex: Int, opacityIndex: Int) {
         else -> 0.94f
     }
     val wallBrush = if (previewDark) {
-        Brush.linearGradient(listOf(Color(0xFF0E172A), Color(0xFF1E293B), Color(0xFF134E4A)))
+        Brush.linearGradient(listOf(Color(0xFF0E172A), preset.swatchStart.copy(alpha = 0.35f), Color(0xFF0F172A)))
     } else {
-        Brush.linearGradient(listOf(Color(0xFFBAE6FD), Color(0xFFDDD6FE), Color(0xFFA7F3D0)))
+        Brush.linearGradient(
+            listOf(
+                preset.swatchStart.copy(alpha = 0.24f),
+                preset.swatchEnd.copy(alpha = 0.20f),
+                Color(0xFFE0E7FF),
+            )
+        )
     }
     val cardBg = (if (previewDark) Color(0xFF121821) else Color(0xFFFFFFFF)).copy(alpha = cardAlpha)
     val cardStroke = if (previewDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.85f)
     val ink = if (previewDark) Color(0xFFF1F5F9) else Color(0xFF0F172A)
     val muted = if (previewDark) Color(0xFF94A3B8) else Color(0xFF64748B)
     val track = if (previewDark) Color(0xFF1E293B) else Color(0xFFE2E8F0)
+    val barBrush = Brush.horizontalGradient(listOf(preset.swatchStart, preset.swatchEnd))
 
     Box(
         modifier = Modifier
@@ -405,12 +485,12 @@ private fun WidgetGlassPreview(themeIndex: Int, opacityIndex: Int) {
                     Modifier
                         .size(18.dp)
                         .clip(CircleShape)
-                        .background(QB.Brand.glm),
+                        .background(preset.swatchStart),
                 )
                 Spacer(Modifier.width(6.dp))
                 Text("GLM Coding Plan", color = ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
-                Text("● 正常", color = QBFluid.healthy.end, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                Text("● 正常", color = preset.swatchEnd, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -428,7 +508,7 @@ private fun WidgetGlassPreview(themeIndex: Int, opacityIndex: Int) {
                                 .fillMaxWidth(0.82f)
                                 .height(5.dp)
                                 .clip(RoundedCornerShape(3.dp))
-                                .background(Brush.horizontalGradient(listOf(QBFluid.healthy.start, QBFluid.healthy.end))),
+                                .background(barBrush),
                         )
                     }
                     Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(track)) {
@@ -437,7 +517,7 @@ private fun WidgetGlassPreview(themeIndex: Int, opacityIndex: Int) {
                                 .fillMaxWidth(0.64f)
                                 .height(5.dp)
                                 .clip(RoundedCornerShape(3.dp))
-                                .background(Brush.horizontalGradient(listOf(QBFluid.healthy.start, QBFluid.healthy.end))),
+                                .background(barBrush),
                         )
                     }
                     Text("5h 82% · 周 64%", color = muted, fontSize = 10.sp)

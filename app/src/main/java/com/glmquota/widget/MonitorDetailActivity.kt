@@ -304,8 +304,9 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
                     icon = R.drawable.ic_qb_refresh,
                     onClick = { refresh() },
                     enabled = !refreshing,
-                    tint = qb.btnInk,
-                    containerColor = qb.btn,
+                    tint = qb.chipSelectedInk,
+                    containerColor = qb.chipSelectedBg,
+                    borderColor = qb.chipSelectedBorder,
                     modifier = Modifier.rotate(spin.value % 360f),
                     contentDescription = stringResource(R.string.action_refresh_now),
                 )

@@ -17,16 +17,69 @@ import androidx.core.view.WindowCompat
 import com.glmquota.widget.WidgetStyle
 
 /**
- * QB 设计系统 v3（Porcelain & Obsidian · 精密流体仪表盘）。
- *
- * 彻底统一应用内 Compose、Fluid Glass 液态可视化与 4×2 桌面小组件三套视觉语言：
- *  - 浅色：冷瓷白画布 #F3F6FA · 纯白承载面 #FFFFFF · 极简墨黑主按钮 #0F172A；
- *  - 深色：深曜石画布 #0A0E14 · 靛灰玻璃面 #121821 · 冰青主按钮 #38BDF8；
- *  - 主题三档（跟随系统 / 浅色 / 深色）同时驱动 App 本体与桌面小组件，改设置立即生效。
+ * 5 套和谐主题色系预设（v1.39）：
+ * 浅色模式彻底告别突兀的深黑按钮与深黑选中块，全站采用通透明亮、同色系呼应的配色方案；
+ * 深色模式自动降刺眼饱和度、提可读明度，与深色画布自然融合。
  */
+enum class QBThemePreset(
+    val id: String,
+    val label: String,
+    val swatchStart: Color,
+    val swatchEnd: Color,
+    val widgetAccentLightHex: String,
+    val widgetAccentDarkHex: String,
+) {
+    OCEAN(
+        id = "ocean",
+        label = "晴海清青",
+        swatchStart = Color(0xFF0EA5E9),
+        swatchEnd = Color(0xFF10B981),
+        widgetAccentLightHex = "#0EA5E9",
+        widgetAccentDarkHex = "#38BDF8",
+    ),
+    EMERALD(
+        id = "emerald",
+        label = "青翠森语",
+        swatchStart = Color(0xFF10B981),
+        swatchEnd = Color(0xFF059669),
+        widgetAccentLightHex = "#059669",
+        widgetAccentDarkHex = "#34D399",
+    ),
+    COBALT(
+        id = "cobalt",
+        label = "星际钴蓝",
+        swatchStart = Color(0xFF2563EB),
+        swatchEnd = Color(0xFF3B82F6),
+        widgetAccentLightHex = "#2563EB",
+        widgetAccentDarkHex = "#60A5FA",
+    ),
+    IRIS(
+        id = "iris",
+        label = "暮光紫藤",
+        swatchStart = Color(0xFF7C3AED),
+        swatchEnd = Color(0xFFA855F7),
+        widgetAccentLightHex = "#7C3AED",
+        widgetAccentDarkHex = "#A78BFA",
+    ),
+    AMBER(
+        id = "amber",
+        label = "暖阳陶土",
+        swatchStart = Color(0xFFD97706),
+        swatchEnd = Color(0xFFF59E0B),
+        widgetAccentLightHex = "#D97706",
+        widgetAccentDarkHex = "#FBBF24",
+    );
+
+    companion object {
+        fun byId(id: String?): QBThemePreset =
+            entries.firstOrNull { it.id == id } ?: OCEAN
+    }
+}
+
 @Immutable
 data class QBColors(
     val isDark: Boolean,
+    val preset: QBThemePreset,
     val bg: Color,
     val surface: Color,
     val surfaceElevated: Color,
@@ -44,6 +97,10 @@ data class QBColors(
     val btnInk: Color,
     val brand: Color,
     val brandSoft: Color,
+    // 选中态柔和胶囊（浅色明亮通透不突兀，深色柔光清晰）
+    val chipSelectedBg: Color,
+    val chipSelectedBorder: Color,
+    val chipSelectedInk: Color,
     val success: Color,
     val successSoft: Color,
     val warn: Color,
@@ -59,77 +116,228 @@ data class QBColors(
     val decoAlt: Color,
 )
 
-private val LightQB = QBColors(
-    isDark = false,
-    bg = Color(0xFFF3F6FA),
-    surface = Color(0xFFFFFFFF),
-    surfaceElevated = Color(0xFFFFFFFF),
-    ink = Color(0xFF0F172A),
-    secondary = Color(0xFF475569),
-    muted = Color(0xFF64748B),
-    caption = Color(0xFF8594A9),
-    stroke = Color(0xFFE3E9F2),
-    glassTop = Color(0xE6FFFFFF),
-    glassBottom = Color(0x99D6E0EE),
-    glassShadow = Color(0x140F2942),
-    tile = Color(0xFFEDF1F7),
-    inputBg = Color(0xFFEDF1F7),
-    btn = Color(0xFF0F172A),
-    btnInk = Color(0xFFFFFFFF),
-    brand = Color(0xFF2563EB),
-    brandSoft = Color(0xFFE8F0FE),
-    success = Color(0xFF059669),
-    successSoft = Color(0xFFE6F7F1),
-    warn = Color(0xFFB45309),
-    warnSoft = Color(0xFFFEF5E7),
-    err = Color(0xFFDC2626),
-    errSoft = Color(0xFFFEECEE),
-    debt = Color(0xFF991B1B),
-    debtSoft = Color(0xFFFDE2E2),
-    fail = Color(0xFF64748B),
-    failSoft = Color(0xFFF1F5F9),
-    runSoft = Color(0xFFE0F2FE),
-    deco = Color(0xFFE6F7F1),
-    decoAlt = Color(0xFFE8F0FE),
-)
+fun qbColorsOf(preset: QBThemePreset, dark: Boolean): QBColors =
+    if (dark) darkPalette(preset) else lightPalette(preset)
 
-private val DarkQB = QBColors(
-    isDark = true,
-    bg = Color(0xFF0A0E14),
-    surface = Color(0xFF121821),
-    surfaceElevated = Color(0xFF171F2B),
-    ink = Color(0xFFF1F5F9),
-    secondary = Color(0xFFCBD5E1),
-    muted = Color(0xFF94A3B8),
-    caption = Color(0xFF64748B),
-    stroke = Color(0xFF232C3B),
-    glassTop = Color(0x2EFFFFFF),
-    glassBottom = Color(0x08FFFFFF),
-    glassShadow = Color(0x73000000),
-    tile = Color(0xFF1C2432),
-    inputBg = Color(0xFF1C2432),
-    btn = Color(0xFF38BDF8),
-    btnInk = Color(0xFF082032),
-    brand = Color(0xFF38BDF8),
-    brandSoft = Color(0xFF12263A),
-    success = Color(0xFF34D399),
-    successSoft = Color(0xFF102924),
-    warn = Color(0xFFFBBF24),
-    warnSoft = Color(0xFF2D2312),
-    err = Color(0xFFFB7185),
-    errSoft = Color(0xFF30181D),
-    debt = Color(0xFFF87171),
-    debtSoft = Color(0xFF3B161C),
-    fail = Color(0xFF94A3B8),
-    failSoft = Color(0xFF1E2530),
-    runSoft = Color(0xFF0E2838),
-    deco = Color(0xFF102924),
-    decoAlt = Color(0xFF12263A),
-)
+private fun lightPalette(preset: QBThemePreset): QBColors {
+    val bg: Color
+    val stroke: Color
+    val tile: Color
+    val btn: Color
+    val brand: Color
+    val brandSoft: Color
+    val chipBg: Color
+    val chipBorder: Color
+    val chipInk: Color
 
-val LocalQBColors = staticCompositionLocalOf { LightQB }
+    when (preset) {
+        QBThemePreset.OCEAN -> {
+            bg = Color(0xFFF2F7FB)
+            stroke = Color(0xFFDFEAEF)
+            tile = Color(0xFFE9F1F6)
+            btn = Color(0xFF0EA5E9)
+            brand = Color(0xFF0284C7)
+            brandSoft = Color(0xFFE0F2FE)
+            chipBg = Color(0xFFE0F2FE)
+            chipBorder = Color(0xFF7DD3FC)
+            chipInk = Color(0xFF0369A1)
+        }
+        QBThemePreset.EMERALD -> {
+            bg = Color(0xFFF2F8F5)
+            stroke = Color(0xFFDCECE4)
+            tile = Color(0xFFE8F3ED)
+            btn = Color(0xFF10B981)
+            brand = Color(0xFF059669)
+            brandSoft = Color(0xFFD1FAE5)
+            chipBg = Color(0xFFD1FAE5)
+            chipBorder = Color(0xFF6EE7B7)
+            chipInk = Color(0xFF047857)
+        }
+        QBThemePreset.COBALT -> {
+            bg = Color(0xFFF3F6FA)
+            stroke = Color(0xFFE2E8F2)
+            tile = Color(0xFFECF0F7)
+            btn = Color(0xFF2563EB)
+            brand = Color(0xFF2563EB)
+            brandSoft = Color(0xFFDBEAFE)
+            chipBg = Color(0xFFDBEAFE)
+            chipBorder = Color(0xFF93C5FD)
+            chipInk = Color(0xFF1D4ED8)
+        }
+        QBThemePreset.IRIS -> {
+            bg = Color(0xFFF6F4FB)
+            stroke = Color(0xFFE7E2F2)
+            tile = Color(0xFFEFECF7)
+            btn = Color(0xFF7C3AED)
+            brand = Color(0xFF7C3AED)
+            brandSoft = Color(0xFFEDE9FE)
+            chipBg = Color(0xFFEDE9FE)
+            chipBorder = Color(0xFFC4B5FD)
+            chipInk = Color(0xFF6D28D9)
+        }
+        QBThemePreset.AMBER -> {
+            bg = Color(0xFFFAF7F2)
+            stroke = Color(0xFFEEE6DA)
+            tile = Color(0xFFF3ECE2)
+            btn = Color(0xFFD97706)
+            brand = Color(0xFFB45309)
+            brandSoft = Color(0xFFFEF3C7)
+            chipBg = Color(0xFFFEF3C7)
+            chipBorder = Color(0xFFFCD34D)
+            chipInk = Color(0xFFB45309)
+        }
+    }
 
-/** 主题响应式触发器：设置页修改外观主题后调用 notifyChanged()，全站 Activity 即时重绘。 */
+    return QBColors(
+        isDark = false,
+        preset = preset,
+        bg = bg,
+        surface = Color(0xFFFFFFFF),
+        surfaceElevated = Color(0xFFFFFFFF),
+        ink = Color(0xFF0F172A),
+        secondary = Color(0xFF475569),
+        muted = Color(0xFF64748B),
+        caption = Color(0xFF8594A9),
+        stroke = stroke,
+        glassTop = Color(0xE6FFFFFF),
+        glassBottom = Color(0x99D6E0EE),
+        glassShadow = Color(0x140F2942),
+        tile = tile,
+        inputBg = tile,
+        btn = btn,
+        btnInk = Color(0xFFFFFFFF),
+        brand = brand,
+        brandSoft = brandSoft,
+        chipSelectedBg = chipBg,
+        chipSelectedBorder = chipBorder,
+        chipSelectedInk = chipInk,
+        success = Color(0xFF059669),
+        successSoft = Color(0xFFE6F7F1),
+        warn = Color(0xFFB45309),
+        warnSoft = Color(0xFFFEF5E7),
+        err = Color(0xFFDC2626),
+        errSoft = Color(0xFFFEECEE),
+        debt = Color(0xFF991B1B),
+        debtSoft = Color(0xFFFDE2E2),
+        fail = Color(0xFF64748B),
+        failSoft = Color(0xFFF1F5F9),
+        runSoft = brandSoft,
+        deco = Color(0xFFE6F7F1),
+        decoAlt = brandSoft,
+    )
+}
+
+private fun darkPalette(preset: QBThemePreset): QBColors {
+    val bg: Color
+    val surface: Color
+    val elevated: Color
+    val stroke: Color
+    val tile: Color
+    val btn: Color
+    val btnInk: Color
+    val brandSoft: Color
+    val chipBorder: Color
+
+    when (preset) {
+        QBThemePreset.OCEAN -> {
+            bg = Color(0xFF091018)
+            surface = Color(0xFF111A24)
+            elevated = Color(0xFF16212E)
+            stroke = Color(0xFF213040)
+            tile = Color(0xFF1A2634)
+            btn = Color(0xFF38BDF8)
+            btnInk = Color(0xFF062030)
+            brandSoft = Color(0xFF0F2B3D)
+            chipBorder = Color(0xFF38BDF8)
+        }
+        QBThemePreset.EMERALD -> {
+            bg = Color(0xFF091310)
+            surface = Color(0xFF111E19)
+            elevated = Color(0xFF162721)
+            stroke = Color(0xFF21362E)
+            tile = Color(0xFF1A2C25)
+            btn = Color(0xFF34D399)
+            btnInk = Color(0xFF052B1E)
+            brandSoft = Color(0xFF102E24)
+            chipBorder = Color(0xFF34D399)
+        }
+        QBThemePreset.COBALT -> {
+            bg = Color(0xFF0A0E17)
+            surface = Color(0xFF121826)
+            elevated = Color(0xFF172033)
+            stroke = Color(0xFF232E45)
+            tile = Color(0xFF1C2538)
+            btn = Color(0xFF60A5FA)
+            btnInk = Color(0xFF091B36)
+            brandSoft = Color(0xFF142744)
+            chipBorder = Color(0xFF60A5FA)
+        }
+        QBThemePreset.IRIS -> {
+            bg = Color(0xFF0E0B16)
+            surface = Color(0xFF171324)
+            elevated = Color(0xFF1F1A30)
+            stroke = Color(0xFF2D2642)
+            tile = Color(0xFF241E36)
+            btn = Color(0xFFA78BFA)
+            btnInk = Color(0xFF1E1038)
+            brandSoft = Color(0xFF251B42)
+            chipBorder = Color(0xFFA78BFA)
+        }
+        QBThemePreset.AMBER -> {
+            bg = Color(0xFF14110D)
+            surface = Color(0xFF1D1812)
+            elevated = Color(0xFF262018)
+            stroke = Color(0xFF362D22)
+            tile = Color(0xFF2B241B)
+            btn = Color(0xFFFBBF24)
+            btnInk = Color(0xFF2A1804)
+            brandSoft = Color(0xFF332612)
+            chipBorder = Color(0xFFFBBF24)
+        }
+    }
+
+    return QBColors(
+        isDark = true,
+        preset = preset,
+        bg = bg,
+        surface = surface,
+        surfaceElevated = elevated,
+        ink = Color(0xFFF1F5F9),
+        secondary = Color(0xFFCBD5E1),
+        muted = Color(0xFF94A3B8),
+        caption = Color(0xFF64748B),
+        stroke = stroke,
+        glassTop = Color(0x2EFFFFFF),
+        glassBottom = Color(0x08FFFFFF),
+        glassShadow = Color(0x73000000),
+        tile = tile,
+        inputBg = tile,
+        btn = btn,
+        btnInk = btnInk,
+        brand = btn,
+        brandSoft = brandSoft,
+        chipSelectedBg = brandSoft,
+        chipSelectedBorder = chipBorder.copy(alpha = 0.55f),
+        chipSelectedInk = btn,
+        success = Color(0xFF34D399),
+        successSoft = Color(0xFF102924),
+        warn = Color(0xFFFBBF24),
+        warnSoft = Color(0xFF2D2312),
+        err = Color(0xFFFB7185),
+        errSoft = Color(0xFF30181D),
+        debt = Color(0xFFF87171),
+        debtSoft = Color(0xFF3B161C),
+        fail = Color(0xFF94A3B8),
+        failSoft = Color(0xFF1E2530),
+        runSoft = brandSoft,
+        deco = Color(0xFF102924),
+        decoAlt = brandSoft,
+    )
+}
+
+val LocalQBColors = staticCompositionLocalOf { lightPalette(QBThemePreset.OCEAN) }
+
+/** 主题响应式触发器：设置页修改深浅模式或主题预设后调用 notifyChanged()，全站即时重绘。 */
 object QBThemeState {
     var version by mutableIntStateOf(0)
         private set
@@ -139,20 +347,19 @@ object QBThemeState {
     }
 }
 
-/** 用法：QBTheme { … }；同步读取设置页主题偏好（跟随系统 / 浅色 / 深色）并适配系统栏图标亮暗。 */
 @Composable
 fun QBTheme(content: @Composable () -> Unit) {
     val ctx = LocalContext.current
     val systemDark = isSystemInDarkTheme()
-    // 订阅全局版本变化，确保从设置页切主题后各页面立即可见
     val ver = QBThemeState.version
     val pref = if (ver >= 0) WidgetStyle.theme(ctx) else WidgetStyle.THEME_AUTO
+    val preset = if (ver >= 0) QBThemePreset.byId(WidgetStyle.preset(ctx)) else QBThemePreset.OCEAN
     val dark = when (pref) {
         WidgetStyle.THEME_DARK -> true
         WidgetStyle.THEME_LIGHT -> false
         else -> systemDark
     }
-    val c = if (dark) DarkQB else LightQB
+    val c = qbColorsOf(preset, dark)
 
     val view = LocalView.current
     if (!view.isInEditMode) {
