@@ -77,7 +77,9 @@ import com.glmquota.widget.ui.components.QBPrimaryButton
 import com.glmquota.widget.ui.components.QBSectionCard
 import com.glmquota.widget.ui.components.QBStatusChip
 import com.glmquota.widget.ui.components.QBTopBar
+import com.glmquota.widget.ui.components.qbErrorShake
 import com.glmquota.widget.ui.components.qbPressable
+import com.glmquota.widget.ui.rememberReducedMotion
 import kotlin.math.floor
 
 /**
@@ -448,6 +450,7 @@ private fun StepKey(st: WizardState) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .qbErrorShake(msg, rememberReducedMotion())
                         .clip(RoundedCornerShape(QB.Radius.input))
                         .background(qb.errSoft)
                         .border(1.dp, qb.err.copy(alpha = 0.25f), RoundedCornerShape(QB.Radius.input))

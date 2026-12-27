@@ -20,6 +20,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,7 +64,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -185,8 +191,10 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
     var burnRank by remember { mutableStateOf<List<BurnRank>>(emptyList()) }
     var spendSummaries by remember { mutableStateOf<List<CurrencySpendSummary>>(emptyList()) }
     var refreshingAll by remember { mutableStateOf(false) }
+    var flashTick by remember { mutableStateOf(0) }
     var notice by remember { mutableStateOf<String?>(null) }
     val syncingText = stringResource(R.string.home_sync_running)
+    val haptics = LocalHapticFeedback.current
 
     fun computeBurnMap(list: List<MonitorRepository.HomeRow>): Map<String, TrendMath.Burn> {
         val now = System.currentTimeMillis()
@@ -293,12 +301,14 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
     fun postRefreshOutcome(outcome: RefreshEngine.Outcome) {
         refreshingAll = false
         notice = outcome.message
+        flashTick += 1
         load()
         main.postDelayed({ notice = null }, 4000L)
     }
 
     fun refreshAll() {
         if (refreshingAll) return
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         refreshingAll = true
         notice = syncingText
         Thread {
@@ -410,7 +420,8 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
 
                 Spacer(Modifier.height(QB.Space.s3))
 
-                // 支持手势左右滑动切换的 Hero 卡片区域
+                // 支持手势左右滑动切换 + 3D 景深视差的 Hero 卡片区域
+                val parallaxMaxPx = with(LocalDensity.current) { 20.dp.toPx() }
                 HorizontalPager(
                     state = pagerState,
                     contentPadding = PaddingValues(horizontal = QB.Space.s5),
@@ -423,21 +434,42 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
                     val row = rows[page]
                     val isAmount = row.snapshot?.primary()?.type == MetricType.AMOUNT
                     val isRefreshingRow = refreshingAll || row.status?.phase == MonitorStatusEntity.PHASE_RUNNING
-                    if (isAmount) {
-                        HeroBalanceCard(
-                            row = row,
-                            burn = burnMap[row.instance.id],
-                            reduced = reduced,
-                            refreshing = isRefreshingRow,
-                            onOpenDetail = { openDetail(ctx, row.instance.id) },
-                            onRefresh = { refreshOne(row.instance.id) },
-                        )
-                    } else {
-                        HeroQuotaCard(
-                            row = row,
-                            reduced = reduced,
-                            onOpenDetail = { openDetail(ctx, row.instance.id) },
-                        )
+                    val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                    val absOff = abs(pageOffset).coerceIn(0f, 1f)
+                    val cardScale = if (reduced) 1f else 1f - absOff * 0.055f
+                    val cardAlpha = if (reduced) 1f else 1f - absOff * 0.24f
+                    val parallaxPx = if (reduced) 0f else pageOffset * parallaxMaxPx
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                scaleX = cardScale
+                                scaleY = cardScale
+                                alpha = cardAlpha
+                            },
+                    ) {
+                        if (isAmount) {
+                            HeroBalanceCard(
+                                row = row,
+                                burn = burnMap[row.instance.id],
+                                reduced = reduced,
+                                refreshing = isRefreshingRow,
+                                flashKey = flashTick,
+                                parallaxX = parallaxPx,
+                                onOpenDetail = { openDetail(ctx, row.instance.id) },
+                                onRefresh = { refreshOne(row.instance.id) },
+                            )
+                        } else {
+                            HeroQuotaCard(
+                                row = row,
+                                reduced = reduced,
+                                refreshing = isRefreshingRow,
+                                flashKey = flashTick,
+                                parallaxX = parallaxPx,
+                                onOpenDetail = { openDetail(ctx, row.instance.id) },
+                            )
+                        }
                     }
                 }
 
@@ -770,6 +802,9 @@ private fun SectionTitle(text: String, count: Int) {
 private fun HeroQuotaCard(
     row: MonitorRepository.HomeRow,
     reduced: Boolean,
+    refreshing: Boolean,
+    flashKey: Int,
+    parallaxX: Float,
     onOpenDetail: () -> Unit,
 ) {
     val qb = LocalQBColors.current
@@ -798,6 +833,9 @@ private fun HeroQuotaCard(
 
     QBElevatedCard(
         glowColor = QB.Brand.fg(inst.sourceId),
+        refreshing = refreshing,
+        flashKey = flashKey,
+        parallaxX = parallaxX,
         modifier = Modifier.qbPressable { onOpenDetail() },
     ) {
         Column(modifier = Modifier.alpha(if (state == HeroState.DISABLED) 0.58f else 1f)) {
@@ -959,6 +997,8 @@ private fun HeroBalanceCard(
     burn: TrendMath.Burn?,
     reduced: Boolean,
     refreshing: Boolean,
+    flashKey: Int,
+    parallaxX: Float,
     onOpenDetail: () -> Unit,
     onRefresh: () -> Unit,
 ) {
@@ -989,6 +1029,9 @@ private fun HeroBalanceCard(
 
     QBElevatedCard(
         glowColor = QB.Brand.fg(inst.sourceId),
+        refreshing = refreshing,
+        flashKey = flashKey,
+        parallaxX = parallaxX,
         modifier = Modifier.qbPressable { onOpenDetail() },
     ) {
         Column(modifier = Modifier.alpha(if (state == HeroState.DISABLED) 0.58f else 1f)) {
@@ -1263,11 +1306,25 @@ private fun InstanceRow(
         else -> stringResource(R.string.home_note_wait)
     }
 
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val rowBg by animateColorAsState(
+        targetValue = if (pressed) qb.tile.copy(alpha = 0.6f) else Color.Transparent,
+        animationSpec = if (reduced) snap() else QBMotion.easeStandard(),
+        label = "rowPressBg",
+    )
+    val chevronDx by animateDpAsState(
+        targetValue = if (pressed && !reduced) 3.dp else 0.dp,
+        animationSpec = if (reduced) snap() else QBMotion.springSnappy(),
+        label = "rowChevronDx",
+    )
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onOpen() }
+            .background(rowBg)
+            .clickable(interactionSource = interaction, indication = null) { onOpen() }
             .padding(horizontal = QB.Space.s4, vertical = 14.dp)
             .alpha(if (inst.enabled) 1f else 0.55f),
     ) {
@@ -1330,7 +1387,12 @@ private fun InstanceRow(
             }
         }
         Spacer(Modifier.width(6.dp))
-        QBIcon(id = R.drawable.ic_qb_chevron_right, tint = qb.caption, size = 16.dp)
+        QBIcon(
+            id = R.drawable.ic_qb_chevron_right,
+            tint = if (pressed) qb.brand else qb.caption,
+            size = 16.dp,
+            modifier = Modifier.graphicsLayer { translationX = chevronDx.toPx() },
+        )
     }
 }
 

@@ -2,7 +2,8 @@
 
 记录 quota-board 的全部版本迭代。新条目追加在最上方；当前版本号见 `app/build.gradle.kts` 的 `versionCode` / `versionName`。发布新版本时同步更新本文件。
 
-- 1.39（2026-12-27）· versionCode 41 ← 当前
+- 1.40（2026-12-27）· versionCode 42 ← 当前
+- 1.39（2026-12-27）· versionCode 41
 - 1.38（2026-12-27）· versionCode 40
 - 1.37（2026-12-25）· versionCode 39
 - 1.36（2026-12-25）· versionCode 38
@@ -33,6 +34,15 @@
 - v1–v8 内部迭代（2026-12-19）
 
 ---
+
+## 1.40（2026-12-27）
+
+### App 本体流光、动效与微交互全面升级（Luminescence & Kinetic Motion）
+
+- **流光光影引擎（`QBLuminescence.kt`）**：Hero 浮层卡接入 1dp 液态极光流光边框（常态 8.2s 慢流转 / 刷新态 1.6s 充能扫描）、双核慢漂移极光氛围光（右上平台品牌色 + 左下主题预设色）与刷新完成 750ms 斜向玻璃高光脉冲扫过。
+- **流体组件立体升级（`QBFluidViz.kt`）**：余额液面波浪顶沿新增 1.25dp 液面反光高光边（Meniscus Highlight）与液内慢升微气泡；能量条内增 4.4s 柔和丝绸流光带；液态圆环进度弧末端新增柔和发光端头（Glow Cap）。
+- **动能数据与微交互**：大金额与大百分比升级为逐位纵滑翻滚数字（`QBRollingText` Odometer）；首页 `HorizontalPager` Hero 接入 3D 跟手景深视差（缩放 / 透明度 / 极光错位）；监控列表行按压柔亮且右侧尖角轻向右移引导；预警/偏低/欠费/刷新中状态胶囊接入 2.2s 呼吸脉冲圆点（`QBPulseDot`）；验证 Key 失败接入 320ms 水平阻尼微震 + 触觉反馈（`qbErrorShake`）。
+- **主题全域水彩变色 & 独立流光开关**：`QBTheme` 核心色板接入 `animateColorAsState`，切预设与深浅模式如水彩晕染平滑过渡；设置页「动效与光影」卡片新增独立的「流光氛围」开关。
 
 ## 1.39（2026-12-27）
 

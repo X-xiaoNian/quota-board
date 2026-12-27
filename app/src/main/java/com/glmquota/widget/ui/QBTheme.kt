@@ -1,6 +1,9 @@
 package com.glmquota.widget.ui
 
 import android.app.Activity
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -359,7 +362,29 @@ fun QBTheme(content: @Composable () -> Unit) {
         WidgetStyle.THEME_LIGHT -> false
         else -> systemDark
     }
-    val c = qbColorsOf(preset, dark)
+    val target = qbColorsOf(preset, dark)
+    val reduced = rememberReducedMotion()
+    val animSpec = if (reduced) snap<Color>() else tween<Color>(340, easing = QBMotion.EaseSmooth)
+
+    val c = target.copy(
+        bg = animateColorAsState(target.bg, animSpec, label = "tBg").value,
+        surface = animateColorAsState(target.surface, animSpec, label = "tSurface").value,
+        surfaceElevated = animateColorAsState(target.surfaceElevated, animSpec, label = "tElev").value,
+        ink = animateColorAsState(target.ink, animSpec, label = "tInk").value,
+        secondary = animateColorAsState(target.secondary, animSpec, label = "tSec").value,
+        muted = animateColorAsState(target.muted, animSpec, label = "tMuted").value,
+        stroke = animateColorAsState(target.stroke, animSpec, label = "tStroke").value,
+        tile = animateColorAsState(target.tile, animSpec, label = "tTile").value,
+        inputBg = animateColorAsState(target.inputBg, animSpec, label = "tInput").value,
+        btn = animateColorAsState(target.btn, animSpec, label = "tBtn").value,
+        btnInk = animateColorAsState(target.btnInk, animSpec, label = "tBtnInk").value,
+        brand = animateColorAsState(target.brand, animSpec, label = "tBrand").value,
+        brandSoft = animateColorAsState(target.brandSoft, animSpec, label = "tBrandSoft").value,
+        chipSelectedBg = animateColorAsState(target.chipSelectedBg, animSpec, label = "tChipBg").value,
+        chipSelectedBorder = animateColorAsState(target.chipSelectedBorder, animSpec, label = "tChipBd").value,
+        chipSelectedInk = animateColorAsState(target.chipSelectedInk, animSpec, label = "tChipInk").value,
+        runSoft = animateColorAsState(target.runSoft, animSpec, label = "tRunSoft").value,
+    )
 
     val view = LocalView.current
     if (!view.isInEditMode) {

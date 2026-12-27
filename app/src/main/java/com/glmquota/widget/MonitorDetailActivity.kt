@@ -91,6 +91,7 @@ import com.glmquota.widget.ui.components.QBSparkline
 import com.glmquota.widget.ui.components.QBStatTile
 import com.glmquota.widget.ui.components.QBStatusChip
 import com.glmquota.widget.ui.components.QBTopBar
+import com.glmquota.widget.ui.components.qbErrorShake
 import com.glmquota.widget.ui.components.qbPressable
 import com.glmquota.widget.ui.qbEnterReveal
 import com.glmquota.widget.ui.rememberReducedMotion
@@ -153,6 +154,7 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
 
     var state by remember { mutableStateOf(DetailState(exists = monitorId != null)) }
     var refreshing by remember { mutableStateOf(false) }
+    var flashTick by remember { mutableStateOf(0) }
     var showRename by remember { mutableStateOf(false) }
     var showThreshold by remember { mutableStateOf(false) }
     var showReplaceKey by remember { mutableStateOf(false) }
@@ -222,6 +224,7 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
             RefreshEngine.manualRefreshOne(ctx, id)
             (ctx as? Activity)?.runOnUiThread {
                 refreshing = false
+                flashTick += 1
                 render()
             }
         }.start()
@@ -314,9 +317,11 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
         )
         Spacer(Modifier.height(QB.Space.s4))
 
-        // ── 实例头卡（品牌微光 + 快捷操作图标砖） ────────────────────
+        // ── 实例头卡（品牌微光 + 极光流光 + 快捷操作图标砖） ─────────
         QBElevatedCard(
             glowColor = QB.Brand.fg(inst.sourceId),
+            refreshing = refreshing,
+            flashKey = flashTick,
             modifier = Modifier.qbEnterReveal(index = 0, reduced = reduced),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1126,7 +1131,13 @@ private fun QBReplaceKeyDialog(
             }
             error?.let { msg ->
                 Spacer(Modifier.height(QB.Space.s2))
-                Text(msg, color = qb.err, fontSize = 12.sp, lineHeight = 17.sp)
+                Text(
+                    msg,
+                    color = qb.err,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    modifier = Modifier.qbErrorShake(msg, rememberReducedMotion()),
+                )
             }
             Spacer(Modifier.height(QB.Space.s4))
             Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {

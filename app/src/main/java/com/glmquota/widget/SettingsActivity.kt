@@ -138,6 +138,7 @@ private fun SettingsScreen(resumeTick: Int, onBack: () -> Unit) {
     var refreshing by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var smoothMotion by remember { mutableStateOf(!QBMotion.reduced(ctx)) }
+    var luminescenceOn by remember { mutableStateOf(QBMotion.luminescence(ctx)) }
     var dataNotice by remember { mutableStateOf<String?>(null) }
     var clearArmed by remember { mutableStateOf(false) }
 
@@ -285,8 +286,8 @@ private fun SettingsScreen(resumeTick: Int, onBack: () -> Unit) {
         BackgroundHealthCard(resumeTick = resumeTick)
         Spacer(Modifier.height(QB.Space.s4))
 
-        // ── 动效 ───────────────────────────────────────────────────
-        QBSectionCard(title = stringResource(R.string.settings_section_motion)) {
+        // ── 动效与光影 ─────────────────────────────────────────────
+        QBSectionCard(title = "动效与光影") {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth(),
@@ -299,12 +300,46 @@ private fun SettingsScreen(resumeTick: Int, onBack: () -> Unit) {
                         fontWeight = FontWeight.Medium,
                     )
                     Spacer(Modifier.height(2.dp))
-                    Text(stringResource(R.string.settings_motion_hint), color = qb.muted, fontSize = 12.sp)
+                    Text("数字滚轮、弹簧过渡、3D 视差与页面微浮现", color = qb.muted, fontSize = 12.sp)
                 }
                 Spacer(Modifier.width(QB.Space.s3))
                 QBToggle(checked = smoothMotion) { next ->
                     smoothMotion = next
                     QBMotion.setReduced(ctx, !next)
+                    if (!next) {
+                        luminescenceOn = false
+                    } else {
+                        luminescenceOn = QBMotion.luminescence(ctx)
+                    }
+                }
+            }
+            Box(Modifier.fillMaxWidth().padding(vertical = 10.dp).height(1.dp).background(qb.stroke))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "流光氛围",
+                        color = if (smoothMotion) qb.ink else qb.muted,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "Hero 极光流光边框、双核光晕、液面反光与微气泡",
+                        color = qb.muted,
+                        fontSize = 12.sp,
+                    )
+                }
+                Spacer(Modifier.width(QB.Space.s3))
+                QBToggle(checked = smoothMotion && luminescenceOn) { next ->
+                    if (!smoothMotion && next) {
+                        smoothMotion = true
+                        QBMotion.setReduced(ctx, false)
+                    }
+                    luminescenceOn = next
+                    QBMotion.setLuminescence(ctx, next)
                 }
             }
         }

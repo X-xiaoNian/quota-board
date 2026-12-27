@@ -59,6 +59,7 @@ import com.glmquota.widget.ui.LocalQBColors
 import com.glmquota.widget.ui.QB
 import com.glmquota.widget.ui.QBMotion
 import com.glmquota.widget.ui.QBState
+import com.glmquota.widget.ui.rememberLuminescenceEnabled
 import com.glmquota.widget.ui.rememberReducedMotion
 import com.glmquota.widget.ui.stateTone
 import java.util.Locale
@@ -247,23 +248,22 @@ fun QBSectionCard(
 }
 
 /**
- * 玻璃浮层主卡（L2）：顶部 1dp 玻璃高光描边 + 轻弥散阴影 + 可选右上品牌径向环境光晕。
- * 用于首页 Hero 主卡与详情页核心指标卡，拉开与普通卡片的景深层次。
+ * 玻璃浮层主卡（L2 · v1.40 极光流光版）：
+ * 顶部 1dp 玻璃高光描边 + 可选 1dp 极光流光边框 + 双核极光氛围光 + 刷新完成斜向扫光脉冲。
  */
 @Composable
 fun QBElevatedCard(
     modifier: Modifier = Modifier,
     glowColor: Color? = null,
     radius: Dp = QB.Radius.hero,
+    refreshing: Boolean = false,
+    flashKey: Int = 0,
+    parallaxX: Float = 0f,
+    auroraEnabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val qb = LocalQBColors.current
-    val reduced = rememberReducedMotion()
-    val animatedGlow by animateColorAsState(
-        targetValue = glowColor ?: Color.Transparent,
-        animationSpec = if (reduced) snap() else QBMotion.easeStandard(),
-        label = "elevatedGlow",
-    )
+    val luminescence = rememberLuminescenceEnabled() && auroraEnabled
     val shape = RoundedCornerShape(radius)
     val shadowMod = if (!qb.isDark) {
         Modifier.shadow(
@@ -285,34 +285,39 @@ fun QBElevatedCard(
                 width = 1.dp,
                 brush = Brush.verticalGradient(listOf(qb.glassTop, qb.glassBottom)),
                 shape = shape,
+            )
+            .qbAuroraBorder(
+                radius = radius,
+                accentA = glowColor ?: qb.preset.swatchStart,
+                accentB = qb.preset.swatchEnd,
+                refreshing = refreshing,
+                enabled = luminescence,
             ),
     ) {
-        if (animatedGlow != Color.Transparent) {
-            Canvas(Modifier.matchParentSize()) {
-                val center = Offset(size.width * 0.92f, size.height * 0.08f)
-                val r = size.width * 0.65f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            animatedGlow.copy(alpha = if (qb.isDark) 0.18f else 0.11f),
-                            Color.Transparent,
-                        ),
-                        center = center,
-                        radius = r,
-                    ),
-                    radius = r,
-                    center = center,
-                )
-            }
+        if (glowColor != null) {
+            QBAuroraGlow(
+                brandColor = glowColor,
+                themeColor = qb.preset.swatchStart,
+                refreshing = refreshing,
+                enabled = luminescence,
+                parallaxX = parallaxX,
+                modifier = Modifier.matchParentSize(),
+            )
         }
         Column(modifier = Modifier.padding(QB.Space.s4), content = content)
+        QBGlassFlashOverlay(
+            triggerKey = flashKey,
+            enabled = luminescence,
+            modifier = Modifier.matchParentSize(),
+        )
     }
 }
 
 // ── 数据排版 ────────────────────────────────────────────────────────────────
 
 /**
- * 金融级金额排版：货币符号缩至主字号 ~62% 基线对齐，小数位轻微降对比度，全位 tabular-nums。
+ * 金融级金额排版（v1.40 滚轮数字版）：
+ * 货币符号缩至主字号 ~60% 基线对齐，整数与小数位采用逐位纵滑滚轮（QBRollingText），全位 tabular-nums。
  */
 @Composable
 fun QBMoneyText(
@@ -324,6 +329,7 @@ fun QBMoneyText(
     color: Color? = null,
 ) {
     val qb = LocalQBColors.current
+    val reduced = rememberReducedMotion()
     val fg = color ?: qb.ink
     val formatted = String.format(Locale.US, "%,.2f", kotlin.math.abs(amount))
     val dot = formatted.indexOf('.')
@@ -349,19 +355,22 @@ fun QBMoneyText(
             modifier = Modifier.padding(bottom = 3.dp),
         )
         Spacer(Modifier.width(3.dp))
-        Text(
-            intPart,
+        QBRollingText(
+            text = intPart,
             style = QB.Type.numeric(size),
             color = fg,
             fontWeight = FontWeight.Bold,
             letterSpacing = (-0.6).sp,
+            reduced = reduced,
         )
         if (fracPart.isNotEmpty()) {
-            Text(
-                fracPart,
+            QBRollingText(
+                text = fracPart,
                 style = QB.Type.numeric(size * 0.74f),
                 color = fg.copy(alpha = 0.72f),
                 fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.3).sp,
+                reduced = reduced,
                 modifier = Modifier.padding(bottom = 2.dp),
             )
         }
@@ -427,7 +436,7 @@ fun QBMetricRow(
 
 // ── 状态与品牌 ──────────────────────────────────────────────────────────────
 
-/** 状态胶囊：六态语气软底 + 微状态点 + 前景文字，可选右侧动作（如“重试”）。 */
+/** 状态胶囊：六态语气软底 + 脉冲呼吸状态点（偏低/预警/欠费/刷新中）+ 前景文字。 */
 @Composable
 fun QBStatusChip(
     state: QBState,
@@ -437,21 +446,18 @@ fun QBStatusChip(
     onAction: (() -> Unit)? = null,
 ) {
     val tone = LocalQBColors.current.stateTone(state)
+    val reduced = rememberReducedMotion()
+    val pulse = state == QBState.LOW || state == QBState.WARN || state == QBState.DEBT || state == QBState.RUNNING
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(tone.soft)
             .border(0.75.dp, tone.ring, RoundedCornerShape(50))
-            .padding(horizontal = 9.dp, vertical = 4.dp),
+            .padding(start = 6.dp, end = 9.dp, top = 3.dp, bottom = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(tone.fg),
-        )
-        Spacer(Modifier.width(5.dp))
+        QBPulseDot(color = tone.fg, active = pulse, size = 6.dp, reduced = reduced)
+        Spacer(Modifier.width(3.dp))
         Text(label, color = tone.fg, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         if (actionLabel != null && onAction != null) {
             Spacer(Modifier.width(QB.Space.s2))

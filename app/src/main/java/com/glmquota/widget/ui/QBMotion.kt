@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -61,6 +62,10 @@ object QBMotion {
 
     private const val PREFS = "glm_quota_prefs"
     private const val KEY = "motion_reduce"
+    private const val KEY_LUMINESCENCE = "motion_luminescence"
+
+    var motionStateVersion by mutableIntStateOf(0)
+        private set
 
     fun reduced(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -80,6 +85,20 @@ object QBMotion {
     fun setReduced(context: Context, value: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY, value).apply()
+        motionStateVersion += 1
+    }
+
+    /** 流光氛围开关（默认开启；关闭流畅动效时自动禁用）。 */
+    fun luminescence(context: Context): Boolean {
+        if (reduced(context)) return false
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_LUMINESCENCE, true)
+    }
+
+    fun setLuminescence(context: Context, value: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_LUMINESCENCE, value).apply()
+        motionStateVersion += 1
     }
 
     fun openWithTransition(activity: Activity) {
@@ -111,7 +130,16 @@ object QBMotion {
 @Composable
 fun rememberReducedMotion(): Boolean {
     val ctx = LocalContext.current
-    return remember { QBMotion.reduced(ctx) }
+    val v = QBMotion.motionStateVersion
+    return remember(v) { QBMotion.reduced(ctx) }
+}
+
+/** 响应式读取「流光氛围」是否开启（减少动效开启时恒为 false）。 */
+@Composable
+fun rememberLuminescenceEnabled(): Boolean {
+    val ctx = LocalContext.current
+    val v = QBMotion.motionStateVersion
+    return remember(v) { QBMotion.luminescence(ctx) }
 }
 
 /** 精密缓动浮点插值：减少动效时瞬时落位，否则采用 EaseOutExpo。 */
