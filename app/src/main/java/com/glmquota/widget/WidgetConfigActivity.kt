@@ -55,6 +55,7 @@ import com.glmquota.widget.ui.components.QBElevatedCard
 import com.glmquota.widget.ui.components.QBIcon
 import com.glmquota.widget.ui.components.QBPrimaryButton
 import com.glmquota.widget.ui.components.QBSectionCard
+import com.glmquota.widget.ui.components.QBSegmented
 import com.glmquota.widget.ui.components.QBToggle
 import com.glmquota.widget.ui.components.QBTopBar
 import kotlin.math.roundToInt
@@ -108,6 +109,7 @@ private fun ConfigScreen(appWidgetId: Int, onClose: () -> Unit) {
         )
     }
     var autoRotate by rememberSaveable { mutableStateOf(WidgetPrefs.autoRotate(ctx, appWidgetId)) }
+    var overviewMode by rememberSaveable { mutableStateOf(WidgetPrefs.overviewMode(ctx, appWidgetId)) }
 
     LaunchedEffect(invalid) { if (invalid) onClose() }
     if (invalid) {
@@ -124,6 +126,7 @@ private fun ConfigScreen(appWidgetId: Int, onClose: () -> Unit) {
         }
         MonitorRepository.saveBinding(ctx, binding)
         WidgetPrefs.setAutoRotate(ctx, appWidgetId, autoRotate)
+        WidgetPrefs.setOverviewMode(ctx, appWidgetId, overviewMode && ids.size >= 2)
         RefreshScheduler.ensureScheduled(ctx)
         WidgetUpdater.updateAll(ctx)
         onClose()
@@ -148,7 +151,11 @@ private fun ConfigScreen(appWidgetId: Int, onClose: () -> Unit) {
         Spacer(Modifier.height(QB.Space.s4))
 
         // 实时预览卡
-        BindingPreviewCard(pickedRows = pickedRows, autoRotate = autoRotate)
+        BindingPreviewCard(
+            pickedRows = pickedRows,
+            autoRotate = autoRotate,
+            overviewMode = overviewMode && pickedRows.size >= 2,
+        )
         Spacer(Modifier.height(QB.Space.s4))
 
         QBSectionCard(title = "选择要展示的监控") {
@@ -221,15 +228,31 @@ private fun ConfigScreen(appWidgetId: Int, onClose: () -> Unit) {
         }
         Spacer(Modifier.height(QB.Space.s4))
 
-        QBSectionCard(title = "多实例轮换") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("自动轮换", color = qb.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Spacer(Modifier.height(2.dp))
-                    Text("勾选多个实例时，定时与点击左右边缘均可切换", color = qb.muted, fontSize = 12.sp)
+        if (selected.size >= 2) {
+            QBSectionCard(title = "多实例展示模式") {
+                QBSegmented(
+                    options = listOf("单页轮播", "同屏总览（4行）"),
+                    selectedIndex = if (overviewMode) 1 else 0,
+                ) { idx -> overviewMode = idx == 1 }
+                Spacer(Modifier.height(QB.Space.s2))
+                Text(
+                    if (overviewMode) "一屏同时显示最多 4 个监控余量/余额，点击任意行直达详情。"
+                    else "一页展示 1 个完整圆环/余额大卡，支持定时自动轮换或点击边缘翻页。",
+                    color = qb.muted,
+                    fontSize = 11.sp,
+                )
+                if (!overviewMode || selected.size > 4) {
+                    Spacer(Modifier.height(QB.Space.s3))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("自动轮换", color = qb.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Spacer(Modifier.height(2.dp))
+                            Text("定时自动切换到下一页", color = qb.muted, fontSize = 12.sp)
+                        }
+                        Spacer(Modifier.width(QB.Space.s3))
+                        QBToggle(checked = autoRotate) { autoRotate = it }
+                    }
                 }
-                Spacer(Modifier.width(QB.Space.s3))
-                QBToggle(checked = autoRotate) { autoRotate = it }
             }
         }
         Spacer(Modifier.height(QB.Space.s5))
@@ -242,6 +265,7 @@ private fun ConfigScreen(appWidgetId: Int, onClose: () -> Unit) {
 private fun BindingPreviewCard(
     pickedRows: List<MonitorRepository.HomeRow>,
     autoRotate: Boolean,
+    overviewMode: Boolean,
 ) {
     val qb = LocalQBColors.current
     val first = pickedRows.firstOrNull()
@@ -256,6 +280,46 @@ private fun BindingPreviewCard(
             Text("4×2 预览", color = qb.muted, fontSize = 11.sp)
             Spacer(Modifier.height(4.dp))
             Text("请至少勾选 1 个监控实例", color = qb.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        } else if (overviewMode) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("余量看板 · 同屏总览", color = qb.ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                Text("${pickedRows.size} 项同屏", color = qb.brand, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.height(QB.Space.s2))
+            pickedRows.take(4).forEachIndexed { idx, row ->
+                val p = row.snapshot?.primary()
+                val valText = when {
+                    p == null -> "—"
+                    p.type == MetricType.AMOUNT -> QuotaFormat.moneyUnit(p.unit, p.currentValue)
+                    else -> "${p.remainingPercent?.roundToInt() ?: 0}%"
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                ) {
+                    QBBrandBadge(row.instance.sourceId, size = 18.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        row.instance.name,
+                        color = qb.ink,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        valText,
+                        style = QB.Type.numeric(12.sp),
+                        color = qb.success,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                if (idx < pickedRows.take(4).lastIndex) {
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(qb.stroke))
+                }
+            }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 QBBrandBadge(first.instance.sourceId, size = 24.dp)

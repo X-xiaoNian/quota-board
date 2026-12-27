@@ -61,8 +61,34 @@ object WidgetPrefs {
         sp(context).edit().putBoolean(autoKey(appWidgetId), on).apply()
     }
 
-    /** 删除组件时清理它的分页与轮播状态。 */
+    // ── v1.38 同屏总览模式：多实例绑定时同屏展示最多 4 行主力实例 ──
+
+    private fun overviewKey(appWidgetId: Int) = "widget_overview_$appWidgetId"
+
+    fun overviewMode(context: Context, appWidgetId: Int): Boolean =
+        sp(context).getBoolean(overviewKey(appWidgetId), false)
+
+    fun setOverviewMode(context: Context, appWidgetId: Int, on: Boolean) {
+        sp(context).edit().putBoolean(overviewKey(appWidgetId), on).apply()
+    }
+
+    // ── v1.38 后台周期刷新时间（供设置页健康诊断展示） ──
+
+    private const val KEY_LAST_BG_REFRESH = "last_bg_refresh_at"
+
+    fun lastBgRefreshAt(context: Context): Long =
+        sp(context).getLong(KEY_LAST_BG_REFRESH, 0L)
+
+    fun markBgRefreshNow(context: Context) {
+        sp(context).edit().putLong(KEY_LAST_BG_REFRESH, System.currentTimeMillis()).apply()
+    }
+
+    /** 删除组件时清理它的分页、轮播与展示模式状态。 */
     fun clearWidgetState(context: Context, appWidgetId: Int) {
-        sp(context).edit().remove(pageKey(appWidgetId)).remove(autoKey(appWidgetId)).apply()
+        sp(context).edit()
+            .remove(pageKey(appWidgetId))
+            .remove(autoKey(appWidgetId))
+            .remove(overviewKey(appWidgetId))
+            .apply()
     }
 }

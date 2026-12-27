@@ -126,8 +126,14 @@ object WidgetRenderer {
     private fun boundMonitors(context: Context, appWidgetId: Int): List<MonitorInstanceEntity> =
         instanceIds(context, appWidgetId).mapNotNull { MonitorRepository.monitor(context, it) }
 
-    internal fun pageCount(context: Context, appWidgetId: Int): Int =
-        boundMonitors(context, appWidgetId).size.coerceAtLeast(1)
+    internal fun pageCount(context: Context, appWidgetId: Int): Int {
+        val count = boundMonitors(context, appWidgetId).size.coerceAtLeast(1)
+        return if (WidgetPrefs.overviewMode(context, appWidgetId) && count >= 2) {
+            (count + 3) / 4
+        } else {
+            count
+        }
+    }
 
     private fun pageIndex(context: Context, appWidgetId: Int): Int =
         WidgetPrefs.pageIndex(context, appWidgetId).coerceIn(0, pageCount(context, appWidgetId) - 1)
@@ -239,6 +245,10 @@ object WidgetRenderer {
         refreshing: Boolean = false,
         notice: String? = null,
     ): RemoteViews {
+        val bound = boundMonitors(context, appWidgetId)
+        if (WidgetPrefs.overviewMode(context, appWidgetId) && bound.size >= 2) {
+            return buildOverviewLarge(context, appWidgetId, bound, refreshing, notice)
+        }
         val s = single(context, appWidgetId, refreshing, notice)
         if (s.primary?.isBalance == true) return buildBillingLarge(context, appWidgetId, s)
         val pal = WidgetStyle.palette(context)
@@ -436,6 +446,103 @@ object WidgetRenderer {
             ),
         )
         rv.setTextColor(R.id.tv_bl_status, if (low || s.err.isNotEmpty()) pal.warn else pal.good)
+        return rv
+    }
+
+    // ------------------------------------------------------------------
+    // 4×2 大尺寸（多实例同屏总览：一屏最多 4 行，点击任意行直达详情）
+    // ------------------------------------------------------------------
+
+    private fun buildOverviewLarge(
+        context: Context,
+        appWidgetId: Int,
+        monitors: List<MonitorInstanceEntity>,
+        refreshing: Boolean,
+        notice: String?,
+    ): RemoteViews {
+        val pal = WidgetStyle.palette(context)
+        val density = context.resources.displayMetrics.density
+        val rv = RemoteViews(context.packageName, R.layout.widget_overview_large)
+        WidgetStyle.applyBackground(rv, context, R.id.ov_root)
+
+        rv.setTextColor(R.id.tv_ov_title, pal.text)
+        rv.setInt(R.id.btn_ov_refresh, "setBackgroundResource", WidgetStyle.chipRes(context))
+        rv.setOnClickPendingIntent(R.id.ov_root, configPendingIntent(context, appWidgetId))
+        rv.setOnClickPendingIntent(R.id.btn_ov_refresh, refreshPendingIntent(context, appWidgetId))
+        applyNavPendingIntents(rv, context, appWidgetId)
+
+        val totalPages = pageCount(context, appWidgetId)
+        val page = pageIndex(context, appWidgetId)
+        val slice = monitors.drop(page * 4).take(4)
+        val now = System.currentTimeMillis()
+
+        val rowIds = intArrayOf(R.id.row_ov_0, R.id.row_ov_1, R.id.row_ov_2, R.id.row_ov_3)
+        val lineIds = intArrayOf(0, R.id.line_ov_1, R.id.line_ov_2, R.id.line_ov_3)
+        val markIds = intArrayOf(R.id.iv_ov_mark_0, R.id.iv_ov_mark_1, R.id.iv_ov_mark_2, R.id.iv_ov_mark_3)
+        val nameIds = intArrayOf(R.id.tv_ov_name_0, R.id.tv_ov_name_1, R.id.tv_ov_name_2, R.id.tv_ov_name_3)
+        val subIds = intArrayOf(R.id.tv_ov_sub_0, R.id.tv_ov_sub_1, R.id.tv_ov_sub_2, R.id.tv_ov_sub_3)
+        val valIds = intArrayOf(R.id.tv_ov_val_0, R.id.tv_ov_val_1, R.id.tv_ov_val_2, R.id.tv_ov_val_3)
+
+        var latestFetch = 0L
+        var anyFail = false
+        for (i in 0 until 4) {
+            val inst = slice.getOrNull(i)
+            if (inst == null) {
+                rv.setViewVisibility(rowIds[i], View.GONE)
+                if (lineIds[i] != 0) rv.setViewVisibility(lineIds[i], View.GONE)
+                continue
+            }
+            rv.setViewVisibility(rowIds[i], View.VISIBLE)
+            if (lineIds[i] != 0) {
+                rv.setViewVisibility(lineIds[i], View.VISIBLE)
+                rv.setInt(lineIds[i], "setBackgroundColor", pal.line)
+            }
+            val snap = MonitorRepository.snapshot(context, inst.id)
+            val st = MonitorRepository.status(context, inst.id)
+            if (snap != null && snap.fetchedAt > latestFetch) latestFetch = snap.fetchedAt
+            if (st?.phase == MonitorStatusEntity.PHASE_FAIL) anyFail = true
+
+            val primary = metricVM(snap?.primary(), now)
+            val secondary = metricVM(snap?.second(), now)
+            val threshold = inst.lowThreshold
+            val subText = when {
+                st?.phase == MonitorStatusEntity.PHASE_FAIL -> "异常"
+                primary == null -> "待刷新"
+                primary.isBalance -> {
+                    val burn = balanceBurn(context, inst, now)
+                    burn?.daysLeft(primary.amountValue, threshold.toDouble())?.let { TrendMath.daysLabel(it) } ?: ""
+                }
+                else -> secondary?.pct?.let { "周 $it%" } ?: ""
+            }
+            val valText = when {
+                primary == null -> "—"
+                primary.isBalance && primary.amountValue < 0 ->
+                    "−" + QuotaFormat.moneyUnit(primary.unit, kotlin.math.abs(primary.amountValue))
+                else -> primary.compact
+            }
+
+            rv.setImageViewBitmap(markIds[i], brandBadgeBitmap(context, inst.sourceId, (20 * density).toInt()))
+            rv.setTextViewText(nameIds[i], inst.name)
+            rv.setTextColor(nameIds[i], pal.text)
+            rv.setTextViewText(subIds[i], subText)
+            rv.setTextColor(subIds[i], if (st?.phase == MonitorStatusEntity.PHASE_FAIL) pal.error else pal.muted)
+            rv.setTextViewText(valIds[i], valText)
+            rv.setTextColor(valIds[i], vmColor(context, primary, threshold))
+            rv.setOnClickPendingIntent(rowIds[i], detailPendingIntent(context, appWidgetId * 10 + i, inst.id))
+        }
+
+        val pageTag = if (totalPages > 1) " · ${page + 1}/$totalPages" else ""
+        val statusWord = when {
+            refreshing -> "刷新中…"
+            notice != null -> notice
+            anyFail -> "部分异常"
+            else -> "共 ${monitors.size} 项正常"
+        }
+        rv.setTextViewText(
+            R.id.tv_ov_status,
+            "● $statusWord$pageTag · ${QuotaFormat.clock(latestFetch)}",
+        )
+        rv.setTextColor(R.id.tv_ov_status, if (anyFail) pal.warn else pal.good)
         return rv
     }
 

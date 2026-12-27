@@ -1,6 +1,8 @@
 package com.glmquota.widget
 
 import android.app.Activity
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -11,6 +13,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,13 +48,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.glmquota.widget.adapter.AdapterResult
+import com.glmquota.widget.adapter.MonitorAdapterRegistry
 import com.glmquota.widget.adapter.SourceRegistry
 import com.glmquota.widget.data.MetricType
+import com.glmquota.widget.data.MonitorDatabase
 import com.glmquota.widget.data.MonitorRepository
+import com.glmquota.widget.data.MonitorSnapshotEntity
 import com.glmquota.widget.data.MonitorStatusEntity
 import com.glmquota.widget.data.RefreshEngine
 import com.glmquota.widget.data.TrendMath
@@ -72,6 +81,7 @@ import com.glmquota.widget.ui.components.QBForecastSpark
 import com.glmquota.widget.ui.components.QBHeatCalendar
 import com.glmquota.widget.ui.components.QBIcon
 import com.glmquota.widget.ui.components.QBIconButton
+import com.glmquota.widget.ui.components.QBInlineNotice
 import com.glmquota.widget.ui.components.QBMetricRow
 import com.glmquota.widget.ui.components.QBMoneyText
 import com.glmquota.widget.ui.components.QBPrimaryButton
@@ -132,6 +142,7 @@ private data class DetailState(
     val spike: TrendMath.Spike? = null,
     val forecast: TrendMath.Forecast? = null,
     val history: List<com.glmquota.widget.data.MonitorHistoryEntity> = emptyList(),
+    val isTopPinned: Boolean = false,
 )
 
 @Composable
@@ -144,7 +155,9 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
     var refreshing by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf(false) }
     var showThreshold by remember { mutableStateOf(false) }
+    var showReplaceKey by remember { mutableStateOf(false) }
     var showDelete by remember { mutableStateOf(false) }
+    var actionNotice by remember { mutableStateOf<String?>(null) }
 
     fun render() {
         val id = monitorId ?: return
@@ -182,6 +195,8 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
         val heat = TrendMath.heat(heatSamples, now, 30)
         val spike = TrendMath.spike(heatSamples, now)
         val forecast = TrendMath.forecast(heatSamples, now, inst.lowThreshold.toDouble())
+        val allMonitors = MonitorRepository.monitors(ctx)
+        val isTop = allMonitors.firstOrNull()?.id == id
         state = DetailState(
             exists = true,
             instance = inst,
@@ -195,6 +210,7 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
             spike = spike,
             forecast = forecast,
             history = MonitorRepository.historyOf(ctx, id, 20),
+            isTopPinned = isTop,
         )
     }
 
@@ -344,14 +360,10 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
                     modifier = Modifier.weight(1f),
                 ) { showThreshold = true }
                 DetailActionTile(
-                    icon = R.drawable.ic_qb_power,
-                    label = if (inst.enabled) "停用" else "启用",
-                    tint = if (inst.enabled) qb.ink else qb.success,
+                    icon = R.drawable.ic_qb_key,
+                    label = "换 Key",
                     modifier = Modifier.weight(1f),
-                ) {
-                    MonitorRepository.setEnabled(ctx, inst.id, !inst.enabled)
-                    render()
-                }
+                ) { showReplaceKey = true }
                 DetailActionTile(
                     icon = R.drawable.ic_qb_trash,
                     label = stringResource(R.string.action_delete),
@@ -359,6 +371,68 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
                     bg = qb.errSoft,
                     modifier = Modifier.weight(1f),
                 ) { showDelete = true }
+            }
+            Spacer(Modifier.height(QB.Space.s2))
+            Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (state.isTopPinned) qb.brandSoft else qb.tile)
+                        .qbPressable(enabled = !state.isTopPinned, haptic = true) {
+                            MonitorRepository.pinMonitorToTop(ctx, inst.id)
+                            WidgetUpdater.updateAll(ctx)
+                            actionNotice = "已置顶为首位监控"
+                            render()
+                        }
+                        .padding(vertical = 8.dp),
+                ) {
+                    QBIcon(
+                        id = R.drawable.ic_qb_pin,
+                        tint = if (state.isTopPinned) qb.brand else qb.secondary,
+                        size = 14.dp,
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        if (state.isTopPinned) "已置顶首位" else "置顶到首位",
+                        color = if (state.isTopPinned) qb.brand else qb.ink,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(qb.tile)
+                        .qbPressable(haptic = true) {
+                            MonitorRepository.setEnabled(ctx, inst.id, !inst.enabled)
+                            WidgetUpdater.updateAll(ctx)
+                            render()
+                        }
+                        .padding(vertical = 8.dp),
+                ) {
+                    QBIcon(
+                        id = R.drawable.ic_qb_power,
+                        tint = if (inst.enabled) qb.secondary else qb.success,
+                        size = 14.dp,
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        if (inst.enabled) "暂停监控" else "恢复监控",
+                        color = if (inst.enabled) qb.ink else qb.success,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+            actionNotice?.let { msg ->
+                Spacer(Modifier.height(QB.Space.s2))
+                QBInlineNotice(msg)
             }
         }
         Spacer(Modifier.height(QB.Space.s4))
@@ -555,6 +629,26 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
             showThreshold = false
             render()
         }
+    }
+    if (showReplaceKey) {
+        QBReplaceKeyDialog(
+            sourceId = inst.sourceId,
+            currentHost = inst.host,
+            onDismiss = { showReplaceKey = false },
+            onSaved = { newKey, newHost, succ ->
+                MonitorRepository.updateCredentials(ctx, inst.id, newKey, newHost)
+                try {
+                    MonitorDatabase.dao(ctx).upsertSnapshot(
+                        MonitorSnapshotEntity.of(inst.id, succ.level, succ.metrics, System.currentTimeMillis()),
+                    )
+                } catch (_: Throwable) {
+                }
+                WidgetUpdater.updateAll(ctx)
+                showReplaceKey = false
+                actionNotice = "API Key 已更新并验证通过，历史数据完整保留"
+                render()
+            },
+        )
     }
     if (showDelete) {
         QBConfirmDialog(
@@ -912,6 +1006,161 @@ private fun QBInputDialog(
                     modifier = Modifier.weight(1f),
                     height = 44.dp,
                 ) { onConfirm(value) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QBReplaceKeyDialog(
+    sourceId: String,
+    currentHost: String,
+    onDismiss: () -> Unit,
+    onSaved: (String, String?, AdapterResult.Success) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val qb = LocalQBColors.current
+    val spec = SourceRegistry.byId(sourceId) ?: SourceRegistry.all.first()
+    val adapter = MonitorAdapterRegistry.require(sourceId)
+    var key by remember { mutableStateOf("") }
+    var host by remember { mutableStateOf(currentHost) }
+    var visible by remember { mutableStateOf(false) }
+    var verifying by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    Dialog(onDismissRequest = { if (!verifying) onDismiss() }) {
+        val shape = RoundedCornerShape(QB.Radius.xl)
+        Column(
+            modifier = Modifier
+                .clip(shape)
+                .background(qb.surfaceElevated)
+                .border(1.dp, qb.stroke, shape)
+                .padding(QB.Space.s5),
+        ) {
+            Text("更换 ${spec.displayName} API Key", color = qb.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "验证通过后替换密钥，30 天趋势与热力日历完整保留。",
+                color = qb.muted,
+                fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(QB.Space.s3))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(QB.Radius.input))
+                    .background(qb.inputBg)
+                    .border(1.dp, qb.stroke, RoundedCornerShape(QB.Radius.input))
+                    .padding(horizontal = QB.Space.s3, vertical = 12.dp),
+            ) {
+                BasicTextField(
+                    value = key,
+                    onValueChange = { key = it; error = null },
+                    singleLine = true,
+                    visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                    textStyle = TextStyle(color = qb.ink, fontSize = 14.sp),
+                    cursorBrush = SolidColor(qb.brand),
+                    decorationBox = { inner ->
+                        if (key.isEmpty()) Text(spec.keyHint, color = qb.caption, fontSize = 13.sp)
+                        inner()
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { visible = !visible }
+                        .padding(4.dp),
+                ) {
+                    QBIcon(
+                        id = if (visible) R.drawable.ic_qb_eye_off else R.drawable.ic_qb_eye,
+                        tint = qb.muted,
+                        size = 16.dp,
+                    )
+                }
+            }
+            Spacer(Modifier.height(QB.Space.s2))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.weight(1f))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(qb.brandSoft)
+                        .clickable {
+                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            val raw = cm?.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                            val extracted = spec.keyPattern?.find(raw)?.value ?: raw.trim()
+                            if (extracted.isNotBlank()) {
+                                key = extracted
+                                error = null
+                            }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    QBIcon(id = R.drawable.ic_qb_paste, tint = qb.brand, size = 13.dp)
+                    Spacer(Modifier.width(4.dp))
+                    Text("从剪贴板粘贴", color = qb.brand, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (spec.supportsCustomHost) {
+                Spacer(Modifier.height(QB.Space.s2))
+                Text("API Host（可选）", color = qb.muted, fontSize = 11.sp)
+                Spacer(Modifier.height(4.dp))
+                BasicTextField(
+                    value = host,
+                    onValueChange = { host = it; error = null },
+                    singleLine = true,
+                    textStyle = TextStyle(color = qb.ink, fontSize = 13.sp),
+                    cursorBrush = SolidColor(qb.brand),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(QB.Radius.input))
+                        .background(qb.inputBg)
+                        .border(1.dp, qb.stroke, RoundedCornerShape(QB.Radius.input))
+                        .padding(horizontal = QB.Space.s3, vertical = 10.dp),
+                )
+            }
+            error?.let { msg ->
+                Spacer(Modifier.height(QB.Space.s2))
+                Text(msg, color = qb.err, fontSize = 12.sp, lineHeight = 17.sp)
+            }
+            Spacer(Modifier.height(QB.Space.s4))
+            Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                QBSecondaryButton(
+                    text = stringResource(R.string.action_cancel),
+                    enabled = !verifying,
+                    modifier = Modifier.weight(1f),
+                    height = 44.dp,
+                ) { onDismiss() }
+                QBPrimaryButton(
+                    text = if (verifying) "验证中…" else "验证并保存",
+                    enabled = key.isNotBlank() && !verifying,
+                    modifier = Modifier.weight(1f),
+                    height = 44.dp,
+                ) {
+                    verifying = true
+                    error = null
+                    val k = key.trim()
+                    val h = host.trim().ifBlank { adapter.defaultHost() }
+                    Thread {
+                        val res = adapter.fetch(k, h)
+                        (ctx as? Activity)?.runOnUiThread {
+                            verifying = false
+                            when (res) {
+                                is AdapterResult.Success -> onSaved(k, if (spec.supportsCustomHost) h else null, res)
+                                is AdapterResult.Failure -> error = when (res.kind) {
+                                    "AUTH" -> "Key 无效，请确认已复制完整且未撤销。"
+                                    "RATE" -> "请求过于频繁，请稍后再试。"
+                                    "NETWORK" -> "无法连接 $h，请检查网络。"
+                                    else -> res.message
+                                }
+                            }
+                        }
+                    }.start()
+                }
             }
         }
     }

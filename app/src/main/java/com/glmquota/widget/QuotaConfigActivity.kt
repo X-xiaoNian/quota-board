@@ -11,11 +11,10 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -27,6 +26,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,19 +34,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -91,6 +99,8 @@ import com.glmquota.widget.ui.components.qbPressable
 import com.glmquota.widget.ui.qbAnimatedFloat
 import com.glmquota.widget.ui.qbEnterReveal
 import com.glmquota.widget.ui.rememberReducedMotion
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -159,11 +169,13 @@ private fun heroQBState(state: HeroState): QBState = when (state) {
     HeroState.WAIT, HeroState.DISABLED -> QBState.FAIL
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
     val ctx = LocalContext.current
     val qb = LocalQBColors.current
     val reduced = rememberReducedMotion()
+    val scope = rememberCoroutineScope()
     val main = remember { Handler(Looper.getMainLooper()) }
     val prefs = remember { ctx.getSharedPreferences("glm_quota_prefs", Context.MODE_PRIVATE) }
 
@@ -171,6 +183,7 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
     var selectedId by remember { mutableStateOf<String?>(null) }
     var burnMap by remember { mutableStateOf<Map<String, TrendMath.Burn>>(emptyMap()) }
     var burnRank by remember { mutableStateOf<List<BurnRank>>(emptyList()) }
+    var spendSummaries by remember { mutableStateOf<List<CurrencySpendSummary>>(emptyList()) }
     var refreshingAll by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     val syncingText = stringResource(R.string.home_sync_running)
@@ -187,6 +200,43 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
             TrendMath.burn(samples, now)?.let { map[row.instance.id] = it }
         }
         return map
+    }
+
+    fun computeSpendSummaries(list: List<MonitorRepository.HomeRow>): List<CurrencySpendSummary> {
+        val now = System.currentTimeMillis()
+        val s1 = now - TrendMath.DAY_MS
+        val s7 = now - TrendMath.DAY_MS * 7
+        val s30 = now - TrendMath.DAY_MS * 30
+        val byCurrency = LinkedHashMap<String, MutableList<AccountSpendSlice>>()
+        val totals = LinkedHashMap<String, Triple<Double, Double, Double>>() // (today, d7, d30)
+
+        list.forEach { row ->
+            val primary = row.snapshot?.primary() ?: return@forEach
+            if (primary.type != MetricType.AMOUNT) return@forEach
+            val samples = MonitorRepository.trendOf(ctx, row.instance.id, s30)
+                .mapNotNull { e -> e.value?.let { TrendMath.Sample(e.time, it) } }
+            if (samples.size < 2) return@forEach
+            val d1 = TrendMath.spentSince(samples, s1)
+            val d7 = TrendMath.spentSince(samples, s7)
+            val d30 = TrendMath.spentSince(samples, s30)
+            if (d1 <= 0.0 && d7 <= 0.0 && d30 <= 0.0) return@forEach
+            val curKey = primary.unit.uppercase(Locale.US).ifBlank { "CNY" }
+            val prev = totals[curKey] ?: Triple(0.0, 0.0, 0.0)
+            totals[curKey] = Triple(prev.first + d1, prev.second + d7, prev.third + d30)
+            byCurrency.getOrPut(curKey) { ArrayList() }.add(
+                AccountSpendSlice(
+                    id = row.instance.id,
+                    sourceId = row.instance.sourceId,
+                    name = row.instance.name,
+                    spend30 = d30,
+                )
+            )
+        }
+        return totals.entries.mapNotNull { (unit, t) ->
+            val slices = byCurrency[unit]?.filter { it.spend30 > 0.0 }?.sortedByDescending { it.spend30 }.orEmpty()
+            if (t.third <= 0.0) null
+            else CurrencySpendSummary(unit = unit, today = t.first, week = t.second, month = t.third, slices = slices)
+        }
     }
 
     fun computeBurnRank(list: List<MonitorRepository.HomeRow>): List<BurnRank> {
@@ -232,6 +282,7 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
         selectedId = sel?.instance?.id
         burnMap = computeBurnMap(loaded)
         burnRank = computeBurnRank(loaded)
+        spendSummaries = computeSpendSummaries(loaded)
     }
 
     fun pick(id: String) {
@@ -269,113 +320,168 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
     LaunchedEffect(Unit) { load() }
     registerReload { load() }
 
-    val selRow = rows.firstOrNull { it.instance.id == selectedId } ?: rows.firstOrNull()
     val fails = rows.count { it.status?.phase == MonitorStatusEntity.PHASE_FAIL }
     val running = refreshingAll || rows.any { it.status?.phase == MonitorStatusEntity.PHASE_RUNNING }
     val attention = rows.count { needsAttention(it) }
+    val chipListState = rememberLazyListState()
 
-    Column(
+    PullToRefreshBox(
+        isRefreshing = refreshingAll,
+        onRefresh = { refreshAll() },
         modifier = Modifier
             .fillMaxSize()
             .background(qb.bg)
-            .systemBarsPadding()
-            .verticalScroll(rememberScrollState()),
+            .systemBarsPadding(),
     ) {
-        Column(modifier = Modifier.padding(horizontal = QB.Space.s5)) {
-            Spacer(Modifier.height(QB.Space.s4))
-            HomeHeader(
-                total = rows.size,
-                attention = attention,
-                running = running,
-                fails = fails,
-                refreshing = refreshingAll,
-                reduced = reduced,
-                onAdd = { openAdd(ctx) },
-                onRefresh = { refreshAll() },
-                onSettings = { openSettings(ctx) },
-            )
-            notice?.let {
-                Spacer(Modifier.height(QB.Space.s3))
-                QBInlineNotice(it)
-            }
-        }
-
-        if (rows.isEmpty()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+        ) {
             Column(modifier = Modifier.padding(horizontal = QB.Space.s5)) {
-                Spacer(Modifier.height(QB.Space.s5))
-                EmptyHomeCard(onAdd = { openAdd(ctx) })
-            }
-        } else {
-            if (rows.size > 1) {
-                Spacer(Modifier.height(QB.Space.s3))
-                SwitchChips(rows = rows, selectedId = selectedId ?: "", onPick = { pick(it) })
+                Spacer(Modifier.height(QB.Space.s4))
+                HomeHeader(
+                    total = rows.size,
+                    attention = attention,
+                    running = running,
+                    fails = fails,
+                    refreshing = refreshingAll,
+                    reduced = reduced,
+                    onAdd = { openAdd(ctx) },
+                    onRefresh = { refreshAll() },
+                    onSettings = { openSettings(ctx) },
+                )
+                notice?.let {
+                    Spacer(Modifier.height(QB.Space.s3))
+                    QBInlineNotice(it)
+                }
             }
 
-            Column(modifier = Modifier.padding(horizontal = QB.Space.s5)) {
-                Spacer(Modifier.height(QB.Space.s3))
-                selRow?.let { row ->
-                    // 同类型（额度↔额度 / 余额↔余额）原地平滑变形，绝不整卡乱飞；
-                    // 仅跨类型（额度↔余额）时以 220ms 轻淡入 + 弹簧高度衔接。
-                    val isAmount = row.snapshot?.primary()?.type == MetricType.AMOUNT
-                    val isRefreshingRow = refreshingAll || row.status?.phase == MonitorStatusEntity.PHASE_RUNNING
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .qbEnterReveal(index = 0, reduced = reduced)
-                            .animateContentSize(
-                                animationSpec = if (reduced) snap() else QBMotion.springFluid(),
-                            ),
-                    ) {
-                        Crossfade(
-                            targetState = isAmount,
-                            animationSpec = if (reduced) snap() else tween(220, easing = QBMotion.EaseSmooth),
-                            label = "heroModeCrossfade",
-                        ) { amountMode ->
-                            if (amountMode) {
-                                HeroBalanceCard(
-                                    row = row,
-                                    burn = burnMap[row.instance.id],
-                                    reduced = reduced,
-                                    refreshing = isRefreshingRow,
-                                    onOpenDetail = { openDetail(ctx, row.instance.id) },
-                                    onRefresh = { refreshOne(row.instance.id) },
-                                )
-                            } else {
-                                HeroQuotaCard(
-                                    row = row,
-                                    reduced = reduced,
-                                    onOpenDetail = { openDetail(ctx, row.instance.id) },
-                                )
+            if (rows.isEmpty()) {
+                Column(modifier = Modifier.padding(horizontal = QB.Space.s5)) {
+                    Spacer(Modifier.height(QB.Space.s5))
+                    EmptyHomeCard(onAdd = { openAdd(ctx) })
+                }
+            } else {
+                val pagerState = rememberPagerState(
+                    initialPage = rows.indexOfFirst { it.instance.id == selectedId }.coerceAtLeast(0),
+                    pageCount = { rows.size },
+                )
+                // 左右滑 Hero 卡片时，自动同步选中胶囊与持久化
+                LaunchedEffect(pagerState, rows) {
+                    snapshotFlow { pagerState.settledPage }
+                        .distinctUntilChanged()
+                        .collect { page ->
+                            val row = rows.getOrNull(page) ?: return@collect
+                            if (row.instance.id != selectedId) {
+                                pick(row.instance.id)
+                            }
+                            if (rows.size > 1) {
+                                chipListState.animateScrollToItem(page)
                             }
                         }
+                }
+                // 数据重载（如置顶排序变更）时，对齐 Pager 页码
+                LaunchedEffect(selectedId, rows) {
+                    val idx = rows.indexOfFirst { it.instance.id == selectedId }
+                    if (idx >= 0 && idx != pagerState.currentPage) {
+                        pagerState.scrollToPage(idx)
                     }
                 }
 
-                Spacer(Modifier.height(QB.Space.s5))
-                Box(Modifier.qbEnterReveal(index = 1, reduced = reduced)) {
-                    SectionTitle(stringResource(R.string.home_section_main), rows.size)
-                }
-                Spacer(Modifier.height(QB.Space.s2))
-
-                // 全平台一览分组卡片（每行直出核心数值，细线分隔）
-                Box(Modifier.qbEnterReveal(index = 2, reduced = reduced)) {
-                    InstanceGroupCard(
+                if (rows.size > 1) {
+                    Spacer(Modifier.height(QB.Space.s3))
+                    SwitchChips(
                         rows = rows,
-                        burnMap = burnMap,
-                        reduced = reduced,
-                        onOpen = { openDetail(ctx, it) },
+                        selectedId = selectedId ?: "",
+                        listState = chipListState,
+                        onPick = { id ->
+                            pick(id)
+                            val idx = rows.indexOfFirst { it.instance.id == id }
+                            if (idx >= 0) {
+                                scope.launch {
+                                    if (reduced) pagerState.scrollToPage(idx)
+                                    else pagerState.animateScrollToPage(idx)
+                                }
+                            }
+                        },
                     )
                 }
 
-                if (burnRank.isNotEmpty()) {
-                    Spacer(Modifier.height(QB.Space.s5))
-                    Box(Modifier.qbEnterReveal(index = 3, reduced = reduced)) {
-                        BurnRankCard(items = burnRank, onOpen = { openDetail(ctx, it) })
+                Spacer(Modifier.height(QB.Space.s3))
+
+                // 支持手势左右滑动切换的 Hero 卡片区域
+                HorizontalPager(
+                    state = pagerState,
+                    contentPadding = PaddingValues(horizontal = QB.Space.s5),
+                    pageSpacing = QB.Space.s3,
+                    verticalAlignment = Alignment.Top,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .qbEnterReveal(index = 0, reduced = reduced),
+                ) { page ->
+                    val row = rows[page]
+                    val isAmount = row.snapshot?.primary()?.type == MetricType.AMOUNT
+                    val isRefreshingRow = refreshingAll || row.status?.phase == MonitorStatusEntity.PHASE_RUNNING
+                    if (isAmount) {
+                        HeroBalanceCard(
+                            row = row,
+                            burn = burnMap[row.instance.id],
+                            reduced = reduced,
+                            refreshing = isRefreshingRow,
+                            onOpenDetail = { openDetail(ctx, row.instance.id) },
+                            onRefresh = { refreshOne(row.instance.id) },
+                        )
+                    } else {
+                        HeroQuotaCard(
+                            row = row,
+                            reduced = reduced,
+                            onOpenDetail = { openDetail(ctx, row.instance.id) },
+                        )
+                    }
+                }
+
+                // 多实例极简胶囊页码指示点
+                if (rows.size > 1) {
+                    Spacer(Modifier.height(10.dp))
+                    PagerDots(count = rows.size, current = pagerState.currentPage, reduced = reduced)
+                }
+
+                Column(modifier = Modifier.padding(horizontal = QB.Space.s5)) {
+                    Spacer(Modifier.height(QB.Space.s4))
+                    Box(Modifier.qbEnterReveal(index = 1, reduced = reduced)) {
+                        SectionTitle(stringResource(R.string.home_section_main), rows.size)
+                    }
+                    Spacer(Modifier.height(QB.Space.s2))
+
+                    // 全平台一览分组卡片（每行直出核心数值，细线分隔）
+                    Box(Modifier.qbEnterReveal(index = 2, reduced = reduced)) {
+                        InstanceGroupCard(
+                            rows = rows,
+                            burnMap = burnMap,
+                            reduced = reduced,
+                            onOpen = { openDetail(ctx, it) },
+                        )
+                    }
+
+                    // 多平台总消耗账单汇总（今日 / 7日 / 30日 + 占比分布条）
+                    if (spendSummaries.isNotEmpty()) {
+                        Spacer(Modifier.height(QB.Space.s5))
+                        Box(Modifier.qbEnterReveal(index = 3, reduced = reduced)) {
+                            SpendSummaryCard(summaries = spendSummaries, onOpen = { openDetail(ctx, it) })
+                        }
+                    }
+
+                    if (burnRank.isNotEmpty()) {
+                        Spacer(Modifier.height(QB.Space.s5))
+                        Box(Modifier.qbEnterReveal(index = 4, reduced = reduced)) {
+                            BurnRankCard(items = burnRank, onOpen = { openDetail(ctx, it) })
+                        }
                     }
                 }
             }
+            Spacer(Modifier.height(40.dp))
         }
-        Spacer(Modifier.height(40.dp))
     }
 }
 
@@ -576,15 +682,17 @@ private fun EmptyHomeCard(onAdd: () -> Unit) {
 private fun SwitchChips(
     rows: List<MonitorRepository.HomeRow>,
     selectedId: String,
+    listState: LazyListState,
     onPick: (String) -> Unit,
 ) {
     val qb = LocalQBColors.current
     val reduced = rememberReducedMotion()
     LazyRow(
+        state = listState,
         contentPadding = PaddingValues(horizontal = QB.Space.s5),
         horizontalArrangement = Arrangement.spacedBy(QB.Space.s2),
     ) {
-        items(rows, key = { it.instance.id }) { row ->
+        itemsIndexed(rows, key = { _, it -> it.instance.id }) { _, row ->
             val selected = row.instance.id == selectedId
             val shape = RoundedCornerShape(50)
             val bgColor by animateColorAsState(
@@ -1338,6 +1446,158 @@ private fun BurnRankGroup(items: List<BurnRank>, onOpen: (String) -> Unit) {
                 color = qb.ink,
                 fontWeight = FontWeight.SemiBold,
             )
+        }
+    }
+}
+
+// ── Hero 页码胶囊指示点 ─────────────────────────────────────────────────────
+
+@Composable
+private fun PagerDots(count: Int, current: Int, reduced: Boolean) {
+    val qb = LocalQBColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(count) { i ->
+            val active = i == current
+            val w by animateDpAsState(
+                targetValue = if (active) 16.dp else 5.dp,
+                animationSpec = if (reduced) snap() else QBMotion.springSnappy(),
+                label = "pagerDotW",
+            )
+            val color by animateColorAsState(
+                targetValue = if (active) qb.btn else qb.caption.copy(alpha = 0.45f),
+                animationSpec = if (reduced) snap() else QBMotion.easeStandard(),
+                label = "pagerDotC",
+            )
+            Box(
+                Modifier
+                    .padding(horizontal = 3.dp)
+                    .width(w)
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(color),
+            )
+        }
+    }
+}
+
+// ── 多平台总消耗账单汇总（v1.38） ───────────────────────────────────────────
+
+private data class AccountSpendSlice(
+    val id: String,
+    val sourceId: String,
+    val name: String,
+    val spend30: Double,
+)
+
+private data class CurrencySpendSummary(
+    val unit: String,
+    val today: Double,
+    val week: Double,
+    val month: Double,
+    val slices: List<AccountSpendSlice>,
+)
+
+@Composable
+private fun SpendSummaryCard(
+    summaries: List<CurrencySpendSummary>,
+    onOpen: (String) -> Unit,
+) {
+    val qb = LocalQBColors.current
+    QBSectionCard(title = "多平台花费汇总") {
+        summaries.forEachIndexed { idx, s ->
+            if (idx > 0) {
+                Spacer(Modifier.height(QB.Space.s4))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(qb.stroke))
+                Spacer(Modifier.height(QB.Space.s3))
+            }
+            if (summaries.size > 1) {
+                Text(
+                    "币种 · ${s.unit}",
+                    color = qb.muted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(QB.Space.s2))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                QBStatTile(
+                    label = "今日总计",
+                    value = QuotaFormat.moneyUnit(s.unit, s.today),
+                    modifier = Modifier.weight(1f),
+                )
+                QBStatTile(
+                    label = "近 7 日",
+                    value = QuotaFormat.moneyUnit(s.unit, s.week),
+                    modifier = Modifier.weight(1f),
+                )
+                QBStatTile(
+                    label = "近 30 日",
+                    value = QuotaFormat.moneyUnit(s.unit, s.month),
+                    valueTone = qb.brand,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (s.slices.isNotEmpty() && s.month > 0.0) {
+                Spacer(Modifier.height(QB.Space.s3))
+                // 30 日各账号占比彩条
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(qb.tile),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    s.slices.forEach { sl ->
+                        val frac = (sl.spend30 / s.month).toFloat().coerceAtLeast(0.04f)
+                        Box(
+                            Modifier
+                                .weight(frac)
+                                .fillMaxHeight()
+                                .background(QB.Brand.fg(sl.sourceId)),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(QB.Space.s2))
+                s.slices.take(5).forEach { sl ->
+                    val pct = (sl.spend30 / s.month * 100.0).roundToInt()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onOpen(sl.id) }
+                            .padding(vertical = 4.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(QB.Brand.fg(sl.sourceId)),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            sl.name,
+                            color = qb.ink,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            "${QuotaFormat.moneyUnit(s.unit, sl.spend30)} · $pct%",
+                            style = QB.Type.numeric(12.sp),
+                            color = qb.secondary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
         }
     }
 }

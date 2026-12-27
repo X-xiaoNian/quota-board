@@ -1,11 +1,16 @@
 package com.glmquota.widget
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -13,6 +18,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +39,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -53,6 +60,7 @@ import com.glmquota.widget.ui.LocalQBColors
 import com.glmquota.widget.ui.QB
 import com.glmquota.widget.ui.QBFluid
 import com.glmquota.widget.ui.QBMotion
+import com.glmquota.widget.ui.QBState
 import com.glmquota.widget.ui.QBTheme
 import com.glmquota.widget.ui.QBThemeState
 import com.glmquota.widget.ui.components.QBDangerButton
@@ -61,6 +69,7 @@ import com.glmquota.widget.ui.components.QBPrimaryButton
 import com.glmquota.widget.ui.components.QBSecondaryButton
 import com.glmquota.widget.ui.components.QBSectionCard
 import com.glmquota.widget.ui.components.QBSegmented
+import com.glmquota.widget.ui.components.QBStatusChip
 import com.glmquota.widget.ui.components.QBToggle
 import com.glmquota.widget.ui.components.QBTopBar
 
@@ -72,12 +81,15 @@ import com.glmquota.widget.ui.components.QBTopBar
  */
 class SettingsActivity : ComponentActivity() {
 
+    private var resumeTick by mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             QBTheme {
                 SettingsScreen(
+                    resumeTick = resumeTick,
                     onBack = {
                         finish()
                         QBMotion.closeWithTransition(this)
@@ -86,10 +98,15 @@ class SettingsActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        resumeTick += 1
+    }
 }
 
 @Composable
-private fun SettingsScreen(onBack: () -> Unit) {
+private fun SettingsScreen(resumeTick: Int, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val qb = LocalQBColors.current
     val main = remember { Handler(Looper.getMainLooper()) }
@@ -241,6 +258,10 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 QBInlineNotice(it)
             }
         }
+        Spacer(Modifier.height(QB.Space.s4))
+
+        // ── 后台保活与刷新健康检查（vivo / OriginOS 适配） ───────────
+        BackgroundHealthCard(resumeTick = resumeTick)
         Spacer(Modifier.height(QB.Space.s4))
 
         // ── 动效 ───────────────────────────────────────────────────
@@ -465,4 +486,131 @@ private fun setWidgetOpacity(ctx: Context, index: Int) {
     if (WidgetStyle.opacity(ctx) == value) return
     WidgetStyle.setOpacity(ctx, value)
     WidgetUpdater.updateAll(ctx)
+}
+
+/** 后台保活与刷新健康诊断卡：检测通知权限、电池优化白名单、最近后台周期触发时间。 */
+@Composable
+private fun BackgroundHealthCard(resumeTick: Int) {
+    val ctx = LocalContext.current
+    val qb = LocalQBColors.current
+
+    val notifGranted = remember(resumeTick) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+    val batteryIgnored = remember(resumeTick) {
+        try {
+            val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.isIgnoringBatteryOptimizations(ctx.packageName) ?: false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+    val lastBgAt = remember(resumeTick) { WidgetPrefs.lastBgRefreshAt(ctx) }
+    val allHealthy = notifGranted && batteryIgnored
+
+    QBSectionCard(
+        title = "后台保活与刷新诊断",
+        action = {
+            QBStatusChip(
+                state = if (allHealthy) QBState.OK else QBState.LOW,
+                label = if (allHealthy) "配置良好" else "建议优化",
+            )
+        },
+    ) {
+        HealthCheckRow(
+            title = "预警通知权限",
+            detail = if (notifGranted) "已允许，低余量与异常将及时提醒" else "未授权，低余量无法弹出系统通知",
+            ok = notifGranted,
+            actionLabel = if (notifGranted) null else "去开启",
+            onAction = { openNotificationSettings(ctx) },
+        )
+        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp).height(1.dp).background(qb.stroke))
+        HealthCheckRow(
+            title = "电池后台白名单",
+            detail = if (batteryIgnored) "已忽略电池优化，小组件可按期自动刷新" else "建议设为不限制，避免 vivo 后台冻结小组件",
+            ok = batteryIgnored,
+            actionLabel = if (batteryIgnored) null else "去放行",
+            onAction = { openBatterySettings(ctx) },
+        )
+        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp).height(1.dp).background(qb.stroke))
+        HealthCheckRow(
+            title = "后台周期任务（15 分钟）",
+            detail = if (lastBgAt > 0L) "最近触发：${QuotaFormat.dateTime(lastBgAt)}" else "已注册 WorkManager，等待系统首次调度",
+            ok = lastBgAt > 0L,
+            actionLabel = null,
+            onAction = {},
+        )
+    }
+}
+
+@Composable
+private fun HealthCheckRow(
+    title: String,
+    detail: String,
+    ok: Boolean,
+    actionLabel: String?,
+    onAction: () -> Unit,
+) {
+    val qb = LocalQBColors.current
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Box(
+            Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(if (ok) qb.success else qb.warn),
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = qb.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(2.dp))
+            Text(detail, color = qb.muted, fontSize = 11.sp, lineHeight = 15.sp)
+        }
+        if (actionLabel != null) {
+            Spacer(Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(qb.brandSoft)
+                    .clickable { onAction() }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+                Text(actionLabel, color = qb.brand, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+private fun openNotificationSettings(ctx: Context) {
+    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+        putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+    }
+    try {
+        ctx.startActivity(intent)
+    } catch (_: Throwable) {
+        openAppDetails(ctx)
+    }
+}
+
+private fun openBatterySettings(ctx: Context) {
+    val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+    try {
+        ctx.startActivity(intent)
+    } catch (_: Throwable) {
+        openAppDetails(ctx)
+    }
+}
+
+private fun openAppDetails(ctx: Context) {
+    try {
+        ctx.startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", ctx.packageName, null)
+            }
+        )
+    } catch (_: Throwable) {
+    }
 }

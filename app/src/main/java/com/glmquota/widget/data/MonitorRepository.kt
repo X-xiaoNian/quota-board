@@ -379,6 +379,35 @@ object MonitorRepository {
         dao.upsertMonitor(e.copy(apiKeyEnc = KeyCrypto.encrypt(apiKey.trim()), updatedAt = System.currentTimeMillis()))
     }
 
+    /** 原地更新 API Key 与可选 Host，完整保留 30 天趋势、刷新历史与小组件绑定。 */
+    fun updateCredentials(context: Context, id: String, apiKey: String, host: String? = null) {
+        val dao = MonitorDatabase.dao(context)
+        val e = dao.monitor(id) ?: return
+        val fallback = MonitorAdapterRegistry.require(e.sourceId).defaultHost()
+        val resolvedHost = if (host != null) host.trim().ifBlank { fallback } else e.host
+        dao.upsertMonitor(
+            e.copy(
+                apiKeyEnc = KeyCrypto.encrypt(apiKey.trim()),
+                host = resolvedHost,
+                updatedAt = System.currentTimeMillis(),
+            )
+        )
+    }
+
+    /** 置顶实例：将其 sortOrder 置为最前并规整其余实例顺序。 */
+    fun pinMonitorToTop(context: Context, id: String) {
+        val dao = MonitorDatabase.dao(context)
+        val list = dao.listMonitors()
+        val target = list.firstOrNull { it.id == id } ?: return
+        val ordered = listOf(target) + list.filter { it.id != id }
+        val now = System.currentTimeMillis()
+        ordered.forEachIndexed { idx, item ->
+            if (item.sortOrder != idx) {
+                dao.upsertMonitor(item.copy(sortOrder = idx, updatedAt = now))
+            }
+        }
+    }
+
     fun setHost(context: Context, id: String, host: String) {
         val dao = MonitorDatabase.dao(context)
         val e = dao.monitor(id) ?: return
