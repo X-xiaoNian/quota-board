@@ -57,8 +57,8 @@ jobs:
             echo "keyPassword=$KEY_PASSWORD"
           } > keystore.properties
 
-      - name: Build signed release APK
-        run: gradle assembleRelease --no-daemon --stacktrace
+      - name: Run unit tests and build signed release APK
+        run: gradle testDebugUnitTest assembleRelease --no-daemon --stacktrace
 
       - name: Verify APK signature
         run: |
@@ -87,3 +87,7 @@ jobs:
             --title "quota-board $GITHUB_REF_NAME" \
             --generate-notes \
             release-assets/*
+
+      - name: Clean up temporary signing files
+        if: always()
+        run: rm -f release.keystore keystore.properties
