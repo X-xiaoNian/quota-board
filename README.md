@@ -161,6 +161,7 @@ pwsh -ExecutionPolicy Bypass -File .\build.ps1
 - README 只描述「当前状态」：功能、架构、构建、使用。历史演进一律看 CHANGELOG，不要写回 README。
 - 视觉与交互规范见 [docs/DESIGN.md](docs/DESIGN.md)；规范与实现的偏差以代码为准，改版后同步更新该文档。
 - 安装包按版本归档到 `dist\`，命名 `quota-board-<version>.apk`。
+- 发布自动化：推 `v*` tag 触发 `.github/workflows/release.yml`。Actions Secrets 里的 `KEYSTORE_BASE64`（release.keystore 的 Base64）、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD` 还原签名配置 → `gradle assembleRelease` → apksigner 验签 → 创建 GitHub Release 并上传 `quota-board-<version>.apk`、mapping 与 SHA256SUMS；tag 必须与 `versionName` 一致。
 
 ## 已知限制与不确定项
 
