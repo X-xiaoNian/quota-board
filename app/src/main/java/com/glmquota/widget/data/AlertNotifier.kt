@@ -83,8 +83,15 @@ object AlertNotifier {
         }
     }
 
-    /** 刷新失败通知：上一轮已失败则不重发（连续失败靠 2h 冷却兜底）。 */
-    fun evaluateFail(context: Context, inst: MonitorInstanceEntity, prevPhase: Int, message: String) {
+    /** 刷新失败通知：网络不通畅（NETWORK）静默失败；上一轮已失败则不重发（连续失败靠 2h 冷却兜底）。 */
+    fun evaluateFail(
+        context: Context,
+        inst: MonitorInstanceEntity,
+        prevPhase: Int,
+        kind: String,
+        message: String,
+    ) {
+        if (!NotifierPolicy.shouldNotifyFailure(kind)) return
         ensureChannel(context)
         val now = System.currentTimeMillis()
         if (NotifierPolicy.isQuietHour(now)) return

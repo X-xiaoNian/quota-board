@@ -160,7 +160,7 @@ object RefreshEngine {
                         ok = false, message = "${result.kind}：${result.message}",
                     )
                 )
-                AlertNotifier.evaluateFail(context, m, prev.phase, result.message)
+                AlertNotifier.evaluateFail(context, m, prev.phase, result.kind, result.message)
                 Outcome(false, result.message)
             }
         }

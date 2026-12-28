@@ -40,4 +40,7 @@ object NotifierPolicy {
         "warn" -> new == "error"
         else -> false
     }
+
+    /** 刷新失败是否需要发通知栏提醒：网络不通畅（NETWORK）静默失败不打扰。 */
+    fun shouldNotifyFailure(kind: String): Boolean = !kind.equals("NETWORK", ignoreCase = true)
 }

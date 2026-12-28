@@ -50,4 +50,14 @@ class NotifierPolicyTest {
         assertFalse(NotifierPolicy.worsened("error", "warn")) // 恢复不打扰
         assertFalse(NotifierPolicy.worsened(null, "error")) // 无旧态不视为跨越
     }
+
+    @Test
+    fun `网络失败静默不通知`() {
+        assertFalse(NotifierPolicy.shouldNotifyFailure("NETWORK"))
+        assertFalse(NotifierPolicy.shouldNotifyFailure("network"))
+        assertTrue(NotifierPolicy.shouldNotifyFailure("AUTH"))
+        assertTrue(NotifierPolicy.shouldNotifyFailure("HTTP"))
+        assertTrue(NotifierPolicy.shouldNotifyFailure("API"))
+        assertTrue(NotifierPolicy.shouldNotifyFailure("PARSE"))
+    }
 }
