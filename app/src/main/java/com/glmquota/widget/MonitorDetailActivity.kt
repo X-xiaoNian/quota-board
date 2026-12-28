@@ -264,8 +264,9 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
         !inst.enabled -> QBState.FAIL
         refreshing || phase == MonitorStatusEntity.PHASE_RUNNING -> QBState.RUNNING
         phase == MonitorStatusEntity.PHASE_FAIL -> QBState.WARN
-        isServer && serverLoadState == QBFluid.FluidState.ALERT -> QBState.LOW
-        isServer && serverLoadState == QBFluid.FluidState.CAUTION -> QBState.WARN
+        isServer && serverLoadState == QBFluid.FluidState.ALERT -> QBState.WARN
+        isServer && serverLoadState == QBFluid.FluidState.CAUTION -> QBState.LOW
+        isServer -> QBState.OK
         primary?.type == MetricType.AMOUNT && primary.currentValue < 0 -> QBState.DEBT
         primary?.type == MetricType.AMOUNT && primary.currentValue < low -> QBState.LOW
         primaryRemainingPct(primary)?.let { it < low } == true -> QBState.LOW
@@ -477,7 +478,7 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
 
         // ── 主指标 Hero ───────────────────────────────────────────
         if (isServer) {
-            ServerHero(metrics = serverMetrics, status = status, phase = phase, reduced = reduced)
+            ServerHero(metrics = serverMetrics, status = status, phase = phase, low = low, reduced = reduced)
         } else if (primary != null && primary.type == MetricType.AMOUNT) {
             AmountHero(
                 state = state,
@@ -762,9 +763,17 @@ private fun metricTone(qb: QBColors, m: com.glmquota.widget.data.MonitorMetric, 
     when {
         m.type == MetricType.AMOUNT && m.currentValue < 0 -> qb.err
         m.type == MetricType.AMOUNT && m.currentValue < low -> qb.warn
-        // 服务器：占用反向语义 —— ≥ 80% 红、≥ 阈值（默认 80）黄
-        isServer && m.remainingPercent != null && m.remainingPercent >= 80.0 -> qb.err
-        isServer && m.remainingPercent != null && m.remainingPercent >= low -> qb.warn
+        // 服务器：占用反向语义 —— 达到高危线红、达到预警线黄、其余正常（绝不落入余量型 < low 分支）
+        isServer -> {
+            val pct = m.remainingPercent
+            val errLine = maxOf(low + 10, 90).coerceAtMost(95).toDouble()
+            when {
+                pct == null -> null
+                pct >= errLine -> qb.err
+                pct >= low.toDouble() -> qb.warn
+                else -> null
+            }
+        }
         m.remainingPercent != null && m.remainingPercent < low -> qb.warn
         else -> null
     }
@@ -778,11 +787,7 @@ private fun metricValueText(m: com.glmquota.widget.data.MonitorMetric): String =
             append("%")
             if (m.totalValue > 0.0) {
                 append(" · ")
-                append(QuotaFormat.number(m.currentValue.toLong()))
-                append(" / ")
-                append(QuotaFormat.number(m.totalValue.toLong()))
-                append(" ")
-                append(m.unit)
+                append(formatServerQuantity(m.currentValue, m.totalValue, m.unit))
             }
         }
     m.id == ServerAgentAdapter.METRIC_NET ->
@@ -800,6 +805,7 @@ private fun ServerHero(
     metrics: List<com.glmquota.widget.data.MonitorMetric>,
     status: MonitorStatusEntity?,
     phase: Int,
+    low: Int,
     reduced: Boolean,
 ) {
     val qb = LocalQBColors.current
@@ -819,16 +825,16 @@ private fun ServerHero(
         Column {
             Text("核心负载", color = qb.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(QB.Space.s3))
-            ServerLoadBar("内存", mem, low = 80, failed = failed, showQuantity = true, reduced = reduced)
+            ServerLoadBar("内存", mem, low = low, failed = failed, showQuantity = true, reduced = reduced)
             swap?.let {
                 Spacer(Modifier.height(QB.Space.s2))
-                ServerLoadBar("Swap", it, low = 80, failed = failed, showQuantity = true, reduced = reduced)
+                ServerLoadBar("Swap", it, low = low, failed = failed, showQuantity = true, reduced = reduced)
             }
             Spacer(Modifier.height(QB.Space.s2))
-            ServerLoadBar("CPU", cpu, low = 80, failed = failed, showQuantity = false, reduced = reduced)
+            ServerLoadBar("CPU", cpu, low = low, failed = failed, showQuantity = false, reduced = reduced)
             disk?.let {
                 Spacer(Modifier.height(QB.Space.s2))
-                ServerLoadBar("磁盘 /", it, low = 80, failed = failed, showQuantity = true, reduced = reduced)
+                ServerLoadBar("磁盘 /", it, low = low, failed = failed, showQuantity = true, reduced = reduced)
             }
             Spacer(Modifier.height(QB.Space.s4))
             Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
@@ -853,9 +859,7 @@ private fun ServerHero(
 
 private fun serverQuantity(m: com.glmquota.widget.data.MonitorMetric?): String = when {
     m == null -> "—"
-    m.totalValue > 0.0 ->
-        QuotaFormat.number(m.currentValue.toLong()) + " / " +
-            QuotaFormat.number(m.totalValue.toLong()) + " " + m.unit
+    m.totalValue > 0.0 -> formatServerQuantity(m.currentValue, m.totalValue, m.unit)
     m.currentValue > 0.0 -> QuotaFormat.number(m.currentValue.toLong()) + " " + m.unit
     else -> "—"
 }

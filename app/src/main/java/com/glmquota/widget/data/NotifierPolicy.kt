@@ -46,11 +46,14 @@ object NotifierPolicy {
     fun shouldNotifyFailure(kind: String, serverNode: Boolean = false): Boolean =
         serverNode || !kind.equals("NETWORK", ignoreCase = true)
 
-    /** 负载告警态（USAGE_PERCENT 反向语义）：≥80 error（过高）/ ≥threshold warn / else ok。
-     *  error 线固定 80%（与 QBFluid.LOAD_ALERT_AT 对齐），warn 线用实例 lowThreshold（默认 80）。 */
-    fun loadState(usage: Double, threshold: Double): String = when {
-        usage >= 80.0 -> "error"
-        usage >= threshold -> "warn"
-        else -> "ok"
+    /** 负载告警态（USAGE_PERCENT 反向语义）：达到用户阈值 warn；达到高危线（max(threshold+10, 90)，封顶 95%）error。 */
+    fun loadState(usage: Double, threshold: Double): String {
+        val warnLine = threshold.coerceIn(1.0, 95.0)
+        val errLine = maxOf(warnLine + 10.0, 90.0).coerceAtMost(95.0)
+        return when {
+            usage >= errLine -> "error"
+            usage >= warnLine -> "warn"
+            else -> "ok"
+        }
     }
 }

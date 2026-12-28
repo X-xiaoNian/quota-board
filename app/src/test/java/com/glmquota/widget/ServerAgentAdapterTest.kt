@@ -139,8 +139,22 @@ class ServerAgentAdapterTest {
         assertEquals("http://10.0.0.8:19876/agent/metrics", adapter.normalizeEndpoint("http://10.0.0.8:19876/agent/metrics"))
         assertEquals("", adapter.normalizeEndpoint("   "))
     }
-}
 
-/** 与被测实现解包的本地辅助：主指标应回退第一个指标。 */
-private fun MonitorMetric_primaryOf(metrics: List<com.glmquota.widget.data.MonitorMetric>): com.glmquota.widget.data.MonitorMetric? =
-    metrics.firstOrNull { it.id.endsWith("_main") } ?: metrics.firstOrNull()
+    @Test
+    fun `NotifierPolicy_loadState_尊重用户阈值且区分warn与error`() {
+        // 默认阈值 80%：80–89 warn，≥90 error
+        assertEquals("ok", com.glmquota.widget.data.NotifierPolicy.loadState(79.9, 80.0))
+        assertEquals("warn", com.glmquota.widget.data.NotifierPolicy.loadState(80.0, 80.0))
+        assertEquals("warn", com.glmquota.widget.data.NotifierPolicy.loadState(89.9, 80.0))
+        assertEquals("error", com.glmquota.widget.data.NotifierPolicy.loadState(90.0, 80.0))
+
+        // 自定义阈值 90%：85% 不误报，90–94 warn，≥95 error
+        assertEquals("ok", com.glmquota.widget.data.NotifierPolicy.loadState(85.0, 90.0))
+        assertEquals("warn", com.glmquota.widget.data.NotifierPolicy.loadState(90.0, 90.0))
+        assertEquals("error", com.glmquota.widget.data.NotifierPolicy.loadState(95.0, 90.0))
+
+        // 服务器节点 NETWORK 失败应允许通知（配合连续失败防抖）；AI 订阅保持静默
+        assertTrue(com.glmquota.widget.data.NotifierPolicy.shouldNotifyFailure("NETWORK", serverNode = true))
+        assertTrue(!com.glmquota.widget.data.NotifierPolicy.shouldNotifyFailure("NETWORK", serverNode = false))
+    }
+}

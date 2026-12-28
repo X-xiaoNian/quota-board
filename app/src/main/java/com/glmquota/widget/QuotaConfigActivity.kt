@@ -1134,8 +1134,8 @@ private fun HeroServerCard(
                             !inst.enabled -> QBState.FAIL
                             fail -> QBState.WARN
                             running -> QBState.RUNNING
-                            loadState == QBFluid.FluidState.ALERT -> QBState.LOW
-                            loadState == QBFluid.FluidState.CAUTION -> QBState.WARN
+                            loadState == QBFluid.FluidState.ALERT -> QBState.WARN
+                            loadState == QBFluid.FluidState.CAUTION -> QBState.LOW
                             else -> QBState.OK
                         },
                         label = when {
@@ -1161,22 +1161,31 @@ private fun HeroServerCard(
 
             Spacer(Modifier.height(QB.Space.s3))
             Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
-                QBStatTile(label = "Swap", value = serverTileValue(metric(ServerAgentAdapter.METRIC_SWAP)))
-                QBStatTile(label = "负载", value = serverTileValue(metric(ServerAgentAdapter.METRIC_LOAD)))
-                QBStatTile(label = "延迟", value = serverTileValue(metric(ServerAgentAdapter.METRIC_RTT)))
+                QBStatTile(label = "Swap", value = serverTileValue(metric(ServerAgentAdapter.METRIC_SWAP)), modifier = Modifier.weight(1f))
+                QBStatTile(label = "负载", value = serverTileValue(metric(ServerAgentAdapter.METRIC_LOAD)), modifier = Modifier.weight(1f))
+                QBStatTile(label = "延迟", value = serverTileValue(metric(ServerAgentAdapter.METRIC_RTT)), modifier = Modifier.weight(1f))
             }
             Spacer(Modifier.height(QB.Space.s2))
             Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
-                QBStatTile(label = "运行时长", value = serverTileValue(metric(ServerAgentAdapter.METRIC_UPTIME)))
-                QBStatTile(label = "流量", value = serverTileValue(metric(ServerAgentAdapter.METRIC_NET)))
+                QBStatTile(label = "运行时长", value = serverTileValue(metric(ServerAgentAdapter.METRIC_UPTIME)), modifier = Modifier.weight(1f))
+                QBStatTile(label = "流量", value = serverTileValue(metric(ServerAgentAdapter.METRIC_NET)), modifier = Modifier.weight(1f))
                 QBStatTile(
                     label = "更新",
                     value = if (snap != null && snap.fetchedAt > 0) QuotaFormat.clock(snap.fetchedAt) else "—",
+                    modifier = Modifier.weight(1f),
                 )
             }
         }
     }
 }
+
+/** 格式化服务器指标总量（GiB 保留 1 位小数，MiB 取整）。 */
+internal fun formatServerQuantity(current: Double, total: Double, unit: String): String =
+    if (unit.equals("GiB", ignoreCase = true) || unit.equals("GB", ignoreCase = true)) {
+        String.format(Locale.US, "%.1f/%.1f %s", current, total, unit)
+    } else {
+        "${QuotaFormat.number(current.toLong())}/${QuotaFormat.number(total.toLong())} $unit"
+    }
 
 /** 服务器 Hero 的单条负载条（占用越高越危险）。 */
 @Composable
@@ -1209,8 +1218,7 @@ internal fun ServerLoadBar(
             when {
                 pct == null -> "—"
                 showQuantity && metric.unit.isNotBlank() && metric.totalValue > 0.0 ->
-                    "${pct.roundToInt()}% · ${QuotaFormat.number(metric.currentValue.toLong())}/" +
-                        "${QuotaFormat.number(metric.totalValue.toLong())} ${metric.unit}"
+                    "${pct.roundToInt()}% · ${formatServerQuantity(metric.currentValue, metric.totalValue, metric.unit)}"
                 else -> "${pct.roundToInt()}%"
             },
             style = QB.Type.numeric(12.sp),
@@ -1510,8 +1518,10 @@ private fun InstanceRow(
     val serverMetrics = if (isServer) snap?.metrics().orEmpty() else emptyList()
     val memPct = serverMetrics.firstOrNull { it.id == ServerAgentAdapter.METRIC_MEM }?.remainingPercent
     val cpuPct = serverMetrics.firstOrNull { it.id == ServerAgentAdapter.METRIC_CPU }?.remainingPercent
+    val diskPct = serverMetrics.firstOrNull { it.id == ServerAgentAdapter.METRIC_DISK_ROOT }?.remainingPercent
     val rttVal = serverMetrics.firstOrNull { it.id == ServerAgentAdapter.METRIC_RTT }?.currentValue
-    val serverLoad = memPct?.let { QBFluid.loadStateOf(it) }
+    val worstServerPct = listOfNotNull(memPct, diskPct).maxOrNull() ?: cpuPct
+    val serverLoad = worstServerPct?.let { QBFluid.loadStateOf(it) }
 
     val valueTone = when {
         !inst.enabled -> qb.muted
@@ -1535,7 +1545,8 @@ private fun InstanceRow(
             val clk = if (snap.fetchedAt > 0) QuotaFormat.clock(snap.fetchedAt) else ""
             listOfNotNull(
                 rttVal?.takeIf { it > 0 }?.let { "${it.roundToInt()} ms" },
-                cpuPct?.let { "CPU ${it.roundToInt()}%" },
+                cpuPct?.let { "C ${it.roundToInt()}%" },
+                diskPct?.let { "D ${it.roundToInt()}%" },
                 clk.takeIf { it.isNotEmpty() },
             ).joinToString(" · ").ifEmpty { stringResource(R.string.home_note_wait) }
         }
@@ -1614,10 +1625,10 @@ private fun InstanceRow(
                     fontWeight = FontWeight.Bold,
                 )
             } else if (isServer && snap != null) {
-                val shownPct = cpuPct ?: memPct
+                val barPct = memPct ?: cpuPct
                 Text(
                     when {
-                        shownPct != null -> "${shownPct.roundToInt()}%"
+                        barPct != null -> "${barPct.roundToInt()}%"
                         rttVal != null && rttVal > 0 -> "${rttVal.roundToInt()} ms"
                         else -> "—"
                     },
@@ -1627,8 +1638,8 @@ private fun InstanceRow(
                 )
                 Spacer(Modifier.height(4.dp))
                 QBFluidBar(
-                    fraction = ((memPct ?: 0.0) / 100.0).toFloat(),
-                    tone = QBFluid.loadToneFor(memPct ?: 0.0, failed = phase == MonitorStatusEntity.PHASE_FAIL),
+                    fraction = ((barPct ?: 0.0) / 100.0).toFloat(),
+                    tone = QBFluid.loadToneFor(barPct ?: 0.0, failed = phase == MonitorStatusEntity.PHASE_FAIL),
                     height = 4.dp,
                     reduced = reduced,
                     modifier = Modifier.width(48.dp),
@@ -1673,8 +1684,15 @@ private fun needsAttention(row: MonitorRepository.HomeRow): Boolean {
     val primary = row.snapshot?.primary() ?: return false
     return when {
         primary.type == MetricType.AMOUNT -> primary.currentValue < row.instance.lowThreshold
-        // 服务器节点：负载反向语义 —— 占用达到阈值（默认 80%）才预警
-        isServerRow(row) -> primary.remainingPercent != null && primary.remainingPercent >= row.instance.lowThreshold
+        // 服务器节点：负载反向语义 —— 内存或磁盘占用达到阈值即预警
+        isServerRow(row) -> {
+            val ms = row.snapshot.metrics()
+            val worst = ms.filter {
+                it.type == MetricType.USAGE_PERCENT &&
+                    (it.id == ServerAgentAdapter.METRIC_MEM || it.id.startsWith(ServerAgentAdapter.METRIC_DISK_PREFIX))
+            }.mapNotNull { it.remainingPercent }.maxOrNull() ?: primary.remainingPercent
+            worst != null && worst >= row.instance.lowThreshold
+        }
         else -> primary.remainingPercent != null && primary.remainingPercent < row.instance.lowThreshold
     }
 }

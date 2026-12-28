@@ -48,7 +48,7 @@ object AlertNotifier {
         if (NotifierPolicy.isQuietHour(now)) return
         val primary = MonitorMetric.primaryOf(metrics) ?: return
         if (primary.type == MetricType.USAGE_PERCENT) {
-            evaluateLoad(context, inst, prevSnap, primary, now)
+            evaluateLoad(context, inst, prevSnap, metrics, now)
             return
         }
         if (primary.type != MetricType.AMOUNT) return
@@ -91,35 +91,54 @@ object AlertNotifier {
     }
 
     /**
-     * 负载型反向预警（Phase 1 服务器监控）：内存 / 磁盘占用超过阈值报警，而不是低于阈值报警。
-     * 状态判定用 [NotifierPolicy.loadState]：≥80% error、≥lowThreshold warn；跨级才通知。
+     * 负载型反向预警（Phase 1 服务器监控）：同时评估内存与最高占用磁盘，超过阈值报警。
+     * 状态判定用 [NotifierPolicy.loadState]：跨级才通知，内存与磁盘各自独立冷却。
      */
     private fun evaluateLoad(
         context: Context,
         inst: MonitorInstanceEntity,
         prevSnap: MonitorSnapshotEntity?,
-        primary: MonitorMetric,
+        metrics: List<MonitorMetric>,
         now: Long,
     ) {
-        val usage = primary.remainingPercent ?: primary.currentValue
         val thr = inst.lowThreshold.toDouble()
-        val oldState = prevSnap?.primary()
-            ?.takeIf { it.type == MetricType.USAGE_PERCENT }
-            ?.let { NotifierPolicy.loadState(it.remainingPercent ?: it.currentValue, thr) }
-        val newState = NotifierPolicy.loadState(usage, thr)
-        if (!NotifierPolicy.worsened(oldState, newState)) return
-        val pctText = "${usage.roundToInt()}%"
-        when (newState) {
-            "error" -> post(
-                context, inst, "level", NotifierPolicy.COOL_LEVEL_MS, now,
-                "${inst.name}：${primary.label}过高",
-                "当前${primary.label} $pctText（≥80%），请登录服务器排查占用来源。",
-            )
-            "warn" -> post(
-                context, inst, "level", NotifierPolicy.COOL_LEVEL_MS, now,
-                "${inst.name}：${primary.label}超过预警线",
-                "当前${primary.label} $pctText，已越过预警线 ${thr.roundToInt()}%，建议留意。",
-            )
+        val prevMetrics = prevSnap?.metrics().orEmpty()
+
+        fun checkOne(cur: MonitorMetric, prev: MonitorMetric?, coolKind: String) {
+            val usage = cur.remainingPercent ?: cur.currentValue
+            val oldState = prev
+                ?.takeIf { it.type == MetricType.USAGE_PERCENT }
+                ?.let { NotifierPolicy.loadState(it.remainingPercent ?: it.currentValue, thr) }
+            val newState = NotifierPolicy.loadState(usage, thr)
+            if (!NotifierPolicy.worsened(oldState, newState)) return
+            val pctText = "${usage.roundToInt()}%"
+            val errLine = maxOf(thr.coerceIn(1.0, 95.0) + 10.0, 90.0).coerceAtMost(95.0).roundToInt()
+            when (newState) {
+                "error" -> post(
+                    context, inst, coolKind, NotifierPolicy.COOL_LEVEL_MS, now,
+                    "${inst.name}：${cur.label}过高",
+                    "当前${cur.label} $pctText（≥$errLine%），请登录服务器排查占用来源。",
+                )
+                "warn" -> post(
+                    context, inst, coolKind, NotifierPolicy.COOL_LEVEL_MS, now,
+                    "${inst.name}：${cur.label}超过预警线",
+                    "当前${cur.label} $pctText，已越过预警线 ${thr.roundToInt()}%，建议留意。",
+                )
+            }
+        }
+
+        // 1. 主指标（内存）
+        MonitorMetric.primaryOf(metrics)?.takeIf { it.type == MetricType.USAGE_PERCENT }?.let { mem ->
+            val prevMem = prevMetrics.firstOrNull { it.id == mem.id } ?: prevSnap?.primary()
+            checkOne(mem, prevMem, "load_mem")
+        }
+        // 2. 磁盘（取占用最高的挂载点）
+        val worstDisk = metrics
+            .filter { it.type == MetricType.USAGE_PERCENT && it.id.startsWith("disk_") }
+            .maxByOrNull { it.remainingPercent ?: it.currentValue }
+        if (worstDisk != null) {
+            val prevDisk = prevMetrics.firstOrNull { it.id == worstDisk.id }
+            checkOne(worstDisk, prevDisk, "load_disk")
         }
     }
 
