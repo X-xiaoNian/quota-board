@@ -186,7 +186,12 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
         val daySamples = MonitorRepository.trendOf(ctx, id, now - TrendMath.DAY_MS)
             .mapNotNull { it.pct }
         val trendStat = if (daySamples.isNotEmpty()) {
-            Triple(daySamples.size, daySamples.average(), daySamples.min().toDouble())
+            if (SourceRegistry.byId(inst.sourceId)?.category == SourceCategory.SERVER_NODE) {
+                // 服务器占用语义：24h 峰值取最高占用；余量语义仍取最低
+                Triple(daySamples.size, daySamples.average(), daySamples.max().toDouble())
+            } else {
+                Triple(daySamples.size, daySamples.average(), daySamples.min().toDouble())
+            }
         } else null
         val trendSeries = daySamples.map { it.toFloat() }
         val trend30 = MonitorRepository.trendOf(ctx, id, now - TrendMath.DAY_MS * 30)
