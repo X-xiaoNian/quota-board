@@ -34,6 +34,20 @@ object QuotaFormat {
     fun clock(ts: Long): String =
         if (ts <= 0L) "" else SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ts))
 
+    /** 时长（秒 → "3 天 4 小时" / "5 小时 12 分钟" / "8 分钟"），服务器 uptime 使用。 */
+    fun durationText(sec: Double): String {
+        val s = sec.toLong()
+        if (s <= 0L) return "—"
+        val d = s / 86_400L
+        val h = (s % 86_400L) / 3_600L
+        val m = (s % 3_600L) / 60L
+        return when {
+            d > 0L -> "$d 天 $h 小时"
+            h > 0L -> "$h 小时 $m 分钟"
+            else -> "$m 分钟"
+        }
+    }
+
     fun dateTime(ts: Long): String =
         if (ts <= 0L) "" else SimpleDateFormat("M月d日 HH:mm", Locale.getDefault()).format(Date(ts))
 

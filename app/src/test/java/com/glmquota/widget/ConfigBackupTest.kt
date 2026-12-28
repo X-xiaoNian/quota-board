@@ -28,11 +28,26 @@ class ConfigBackupTest {
         assertFalse(text.contains("apiKeyEnc"))
         val first = JSONObject(text).getJSONArray("monitors").getJSONObject(0)
         assertEquals(
-            setOf("sourceId", "name", "host", "lowThreshold", "enabled"),
+            setOf("sourceId", "name", "host", "lowThreshold", "enabled", "metaJson"),
             first.keySet(),
         )
         assertEquals(ConfigBackup.SCHEMA, JSONObject(text).getString("schema"))
         assertEquals(ConfigBackup.VERSION, JSONObject(text).getInt("version"))
+    }
+
+    @Test
+    fun roundTripKeepsMetaJson() {
+        val withMeta = listOf(
+            ConfigBackup.Draft(
+                "server_agent",
+                "web-01",
+                "http://192.168.1.10:9090",
+                80,
+                true,
+                metaJson = """{"vendor":"aliyun"}""",
+            ),
+        )
+        assertEquals(withMeta, ConfigBackup.decode(ConfigBackup.encode(withMeta, 0L)))
     }
 
     @Test

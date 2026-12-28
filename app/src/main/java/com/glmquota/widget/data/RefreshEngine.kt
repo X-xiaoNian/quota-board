@@ -220,6 +220,14 @@ object RefreshEngine {
                     if (m.totalValue > 0) String.format(Locale.US, "%,.0f/%,.0f", m.currentValue, m.totalValue)
                     else String.format(Locale.US, "%,.0f", m.currentValue)
                 MetricType.PERCENTAGE -> "${m.remainingPercent?.toInt() ?: 0}%"
+                MetricType.USAGE_PERCENT -> {
+                    // 负载型：直接展示占用百分比（数值越高越危险）
+                    val pct = m.remainingPercent ?: m.currentValue.coerceIn(0.0, 100.0)
+                    "${pct.toInt()}%"
+                }
+                MetricType.STATUS ->
+                    if (m.unit.isNotBlank()) String.format(Locale.US, "%,.1f %s", m.currentValue, m.unit)
+                    else String.format(Locale.US, "%,.2f", m.currentValue)
             }
             if (m.label.isBlank()) v else "${m.label} $v"
         }

@@ -22,6 +22,21 @@ enum class Capability(val label: String) {
 }
 
 /**
+ * 来源大类（Phase 1 服务器监控）：决定添加向导分组与首页分类筛选。
+ * 现有 7 个 AI 订阅来源默认 AI_QUOTA，零破坏。
+ */
+enum class SourceCategory {
+    /** AI 订阅：配额窗口 / 账户余额。 */
+    AI_QUOTA,
+
+    /** 云账号（Phase 2 预留：阿里云 / AWS 账单与到期）。 */
+    CLOUD_ACCOUNT,
+
+    /** 服务器节点：qb-agent 探针的 CPU / 内存 / 磁盘负载。 */
+    SERVER_NODE,
+}
+
+/**
  * 来源声明规范（ROADMAP §4.1，v2）：一个平台一份 SourceSpec，id 落库后永不变更。
  * UI 不再按来源写 when 分支（ADR-04）：chips / 徽标 / 品牌色 / Key 校验全部读 SourceRegistry。
  */
@@ -45,6 +60,10 @@ data class SourceSpec(
     val supportsCustomHost: Boolean,
     /** 高级 Host 输入框下的提示语；null 用通用文案。 */
     val hostHint: String? = null,
+    /** 来源大类：默认 AI_QUOTA，现有订阅来源零改动。 */
+    val category: SourceCategory = SourceCategory.AI_QUOTA,
+    /** 自动刷新允许的最小间隔（防把探针打挂）；手动刷新不受限。 */
+    val minAutoRefreshMs: Long = 15 * 60_000L,
 )
 
 /** 来源注册表：接入新平台 = SourceRegistry.all 追加一项 + 新增一个 MonitorAdapter 实现。 */
@@ -170,8 +189,29 @@ object SourceRegistry {
         supportsCustomHost = false,
     )
 
+    /** Phase 1 服务器监控：自托管 qb-agent 探针（qb-agent/v1 协议）。 */
+    val SERVER_AGENT = SourceSpec(
+        id = "server_agent",
+        displayName = "服务器节点",
+        brandMark = R.drawable.ic_source_server,
+        brandColor = 0xFF0E9F8A,
+        brandSoftLight = 0xFFE3F6F1,
+        brandSoftDark = 0xFF1D3833,
+        capabilities = setOf(Capability.CUSTOM_HOST, Capability.USAGE),
+        metricSummary = "CPU · 内存 · 磁盘 · 负载 / 运行时长",
+        keyHint = "粘贴 qb-agent 的 QB_TOKEN（openssl rand -hex 32 生成）",
+        keyPattern = null,
+        keyDocsUrl = "",
+        keyDocsLabel = "",
+        defaultHost = "http://127.0.0.1:19876",
+        supportsCustomHost = true,
+        hostHint = "填探针地址，如 http://10.0.0.8:19876 或 http://10.0.0.8:19876/metrics",
+        category = SourceCategory.SERVER_NODE,
+    )
+
     /** 来源顺序 = 添加监控向导里的选择顺序。 */
-    val all: List<SourceSpec> = listOf(GLM, DEEPSEEK, OPENROUTER, SILICONFLOW, MOONSHOT, OPENCODE, COMMANDCODE)
+    val all: List<SourceSpec> =
+        listOf(GLM, DEEPSEEK, OPENROUTER, SILICONFLOW, MOONSHOT, OPENCODE, COMMANDCODE, SERVER_AGENT)
 
     fun byId(id: String): SourceSpec? = all.firstOrNull { it.id == id }
 }

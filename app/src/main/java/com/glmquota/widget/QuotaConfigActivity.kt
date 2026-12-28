@@ -74,6 +74,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.glmquota.widget.adapter.ServerAgentAdapter
+import com.glmquota.widget.adapter.SourceCategory
 import com.glmquota.widget.adapter.SourceRegistry
 import com.glmquota.widget.data.MetricType
 import com.glmquota.widget.data.MonitorMetric
@@ -175,6 +177,10 @@ private fun heroQBState(state: HeroState): QBState = when (state) {
     HeroState.WAIT, HeroState.DISABLED -> QBState.FAIL
 }
 
+/** 该行是否为服务器节点实例（SERVER_NODE · Phase 1）。 */
+private fun isServerRow(row: MonitorRepository.HomeRow): Boolean =
+    SourceRegistry.byId(row.instance.sourceId)?.category == SourceCategory.SERVER_NODE
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
@@ -187,6 +193,7 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
 
     var rows by remember { mutableStateOf<List<MonitorRepository.HomeRow>>(emptyList()) }
     var selectedId by remember { mutableStateOf<String?>(null) }
+    var categoryFilter by remember { mutableStateOf("all") }
     var burnMap by remember { mutableStateOf<Map<String, TrendMath.Burn>>(emptyMap()) }
     var burnRank by remember { mutableStateOf<List<BurnRank>>(emptyList()) }
     var spendSummaries by remember { mutableStateOf<List<CurrencySpendSummary>>(emptyList()) }
@@ -252,6 +259,8 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
         val since = now - TrendMath.DAY_MS
         val ranks = list.mapNotNull { row ->
             val snap = row.snapshot ?: return@mapNotNull null
+            // 「近 24h 消耗榜」只统计 AI 订阅额度；服务器节点是负载监控，不参与榜单
+            if (isServerRow(row)) return@mapNotNull null
             val primary = snap.primary() ?: return@mapNotNull null
             if (primary.type == MetricType.AMOUNT) {
                 val samples = MonitorRepository.trendOf(ctx, row.instance.id, now - TrendMath.DAY_MS * 7)
@@ -334,6 +343,13 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
     val running = refreshingAll || rows.any { it.status?.phase == MonitorStatusEntity.PHASE_RUNNING }
     val attention = rows.count { needsAttention(it) }
     val chipListState = rememberLazyListState()
+    // 轻量分类筛选：仅在存在服务器节点时展示「服务器」入口，纯 AI 用户界面保持不变
+    val hasServerNodes = rows.any { isServerRow(it) }
+    val visibleRows = when (categoryFilter) {
+        "ai" -> rows.filterNot { isServerRow(it) }
+        "server" -> rows.filter { isServerRow(it) }
+        else -> rows
+    }
 
     PullToRefreshBox(
         isRefreshing = refreshingAll,
@@ -365,6 +381,10 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
                     Spacer(Modifier.height(QB.Space.s3))
                     QBInlineNotice(it)
                 }
+                if (hasServerNodes) {
+                    Spacer(Modifier.height(QB.Space.s3))
+                    CategoryFilterChips(current = categoryFilter, onPick = { categoryFilter = it })
+                }
             }
 
             if (rows.isEmpty()) {
@@ -374,40 +394,40 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
                 }
             } else {
                 val pagerState = rememberPagerState(
-                    initialPage = rows.indexOfFirst { it.instance.id == selectedId }.coerceAtLeast(0),
-                    pageCount = { rows.size },
+                    initialPage = visibleRows.indexOfFirst { it.instance.id == selectedId }.coerceAtLeast(0),
+                    pageCount = { visibleRows.size },
                 )
                 // 左右滑 Hero 卡片时，自动同步选中胶囊与持久化
-                LaunchedEffect(pagerState, rows) {
+                LaunchedEffect(pagerState, visibleRows) {
                     snapshotFlow { pagerState.settledPage }
                         .distinctUntilChanged()
                         .collect { page ->
-                            val row = rows.getOrNull(page) ?: return@collect
+                            val row = visibleRows.getOrNull(page) ?: return@collect
                             if (row.instance.id != selectedId) {
                                 pick(row.instance.id)
                             }
-                            if (rows.size > 1) {
+                            if (visibleRows.size > 1) {
                                 chipListState.animateScrollToItem(page)
                             }
                         }
                 }
                 // 数据重载（如置顶排序变更）时，对齐 Pager 页码
-                LaunchedEffect(selectedId, rows) {
-                    val idx = rows.indexOfFirst { it.instance.id == selectedId }
+                LaunchedEffect(selectedId, visibleRows) {
+                    val idx = visibleRows.indexOfFirst { it.instance.id == selectedId }
                     if (idx >= 0 && idx != pagerState.currentPage) {
                         pagerState.scrollToPage(idx)
                     }
                 }
 
-                if (rows.size > 1) {
+                if (visibleRows.size > 1) {
                     Spacer(Modifier.height(QB.Space.s3))
                     SwitchChips(
-                        rows = rows,
+                        rows = visibleRows,
                         selectedId = selectedId ?: "",
                         listState = chipListState,
                         onPick = { id ->
                             pick(id)
-                            val idx = rows.indexOfFirst { it.instance.id == id }
+                            val idx = visibleRows.indexOfFirst { it.instance.id == id }
                             if (idx >= 0) {
                                 scope.launch {
                                     if (reduced) pagerState.scrollToPage(idx)
@@ -431,8 +451,9 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
                         .fillMaxWidth()
                         .qbEnterReveal(index = 0, reduced = reduced),
                 ) { page ->
-                    val row = rows[page]
-                    val isAmount = row.snapshot?.primary()?.type == MetricType.AMOUNT
+                    val row = visibleRows[page]
+                    val isServer = isServerRow(row)
+                    val isAmount = !isServer && row.snapshot?.primary()?.type == MetricType.AMOUNT
                     val isRefreshingRow = refreshingAll || row.status?.phase == MonitorStatusEntity.PHASE_RUNNING
                     val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
                     val absOff = abs(pageOffset).coerceIn(0f, 1f)
@@ -449,7 +470,16 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
                                 alpha = cardAlpha
                             },
                     ) {
-                        if (isAmount) {
+                        if (isServer) {
+                            HeroServerCard(
+                                row = row,
+                                reduced = reduced,
+                                refreshing = isRefreshingRow,
+                                flashKey = flashTick,
+                                parallaxX = parallaxPx,
+                                onOpenDetail = { openDetail(ctx, row.instance.id) },
+                            )
+                        } else if (isAmount) {
                             HeroBalanceCard(
                                 row = row,
                                 burn = burnMap[row.instance.id],
@@ -474,22 +504,22 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
                 }
 
                 // 多实例极简胶囊页码指示点
-                if (rows.size > 1) {
+                if (visibleRows.size > 1) {
                     Spacer(Modifier.height(10.dp))
-                    PagerDots(count = rows.size, current = pagerState.currentPage, reduced = reduced)
+                    PagerDots(count = visibleRows.size, current = pagerState.currentPage, reduced = reduced)
                 }
 
                 Column(modifier = Modifier.padding(horizontal = QB.Space.s5)) {
                     Spacer(Modifier.height(QB.Space.s4))
                     Box(Modifier.qbEnterReveal(index = 1, reduced = reduced)) {
-                        SectionTitle(stringResource(R.string.home_section_main), rows.size)
+                        SectionTitle(stringResource(R.string.home_section_main), visibleRows.size)
                     }
                     Spacer(Modifier.height(QB.Space.s2))
 
                     // 全平台一览分组卡片（每行直出核心数值，细线分隔）
                     Box(Modifier.qbEnterReveal(index = 2, reduced = reduced)) {
                         InstanceGroupCard(
-                            rows = rows,
+                            rows = visibleRows,
                             burnMap = burnMap,
                             reduced = reduced,
                             onOpen = { openDetail(ctx, it) },
@@ -513,6 +543,38 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
                 }
             }
             Spacer(Modifier.height(40.dp))
+        }
+    }
+}
+
+/** 首页轻量分类筛选（仅存在服务器节点时展示）：全部 / AI 订阅 / 服务器。 */
+@Composable
+private fun CategoryFilterChips(
+    current: String,
+    onPick: (String) -> Unit,
+) {
+    val qb = LocalQBColors.current
+    val options = listOf("all" to "全部", "ai" to "AI 订阅", "server" to "服务器")
+    Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+        options.forEach { (key, label) ->
+            val selected = key == current
+            val bg by animateColorAsState(
+                targetValue = if (selected) qb.brandSoft else qb.tile,
+                animationSpec = QBMotion.easeStandard(),
+                label = "catFilterBg",
+            )
+            Text(
+                label,
+                color = if (selected) qb.brand else qb.muted,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(bg)
+                    .border(1.dp, if (selected) Color.Transparent else qb.stroke, RoundedCornerShape(50))
+                    .qbPressable(haptic = true) { onPick(key) }
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            )
         }
     }
 }
@@ -989,6 +1051,175 @@ private fun HeroQuotaCard(
     }
 }
 
+// ── Hero：服务器节点（SERVER_NODE · 负载反向语义） ──────────────────────────
+
+/** 服务器指标 tile 的紧凑数值（Load / Uptime / RTT / 流量 / 占用%）。 */
+internal fun serverTileValue(m: MonitorMetric?): String = when {
+    m == null -> "—"
+    m.id == ServerAgentAdapter.METRIC_LOAD -> String.format(Locale.US, "%,.2f", m.currentValue)
+    m.id == ServerAgentAdapter.METRIC_RTT -> "${m.currentValue.roundToInt()} ms"
+    m.id == ServerAgentAdapter.METRIC_UPTIME -> QuotaFormat.durationText(m.currentValue)
+    m.id == ServerAgentAdapter.METRIC_NET ->
+        String.format(Locale.US, "↓%,.1f · ↑%,.1f KB/s", m.currentValue, m.totalValue)
+    m.remainingPercent != null -> "${m.remainingPercent.roundToInt()}%"
+    else -> "—"
+}
+
+@Composable
+private fun HeroServerCard(
+    row: MonitorRepository.HomeRow,
+    reduced: Boolean,
+    refreshing: Boolean,
+    flashKey: Int,
+    parallaxX: Float,
+    onOpenDetail: () -> Unit,
+) {
+    val qb = LocalQBColors.current
+    val inst = row.instance
+    val snap = row.snapshot
+    val phase = row.status?.phase ?: MonitorStatusEntity.PHASE_IDLE
+    val fail = phase == MonitorStatusEntity.PHASE_FAIL
+    val running = phase == MonitorStatusEntity.PHASE_RUNNING
+    val ms = snap?.metrics().orEmpty()
+    fun metric(id: String): MonitorMetric? = ms.firstOrNull { it.id == id }
+    val memM = metric(ServerAgentAdapter.METRIC_MEM)
+    val cpuM = metric(ServerAgentAdapter.METRIC_CPU)
+    val diskM = metric(ServerAgentAdapter.METRIC_DISK_ROOT)
+    val memPct = memM?.remainingPercent
+    val loadState = memPct?.let { QBFluid.loadStateOf(it) } ?: QBFluid.FluidState.STALE
+    val platformName = SourceRegistry.byId(inst.sourceId)?.displayName ?: inst.sourceId
+
+    QBElevatedCard(
+        glowColor = QB.Brand.fg(inst.sourceId),
+        refreshing = refreshing,
+        flashKey = flashKey,
+        parallaxX = parallaxX,
+        modifier = Modifier.qbPressable { onOpenDetail() },
+    ) {
+        Column(modifier = Modifier.alpha(if (!inst.enabled) 0.58f else 1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                QBBrandBadge(inst.sourceId, size = 34.dp)
+                Spacer(Modifier.width(QB.Space.s3))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        inst.name,
+                        color = qb.ink,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        when {
+                            fail -> row.status?.lastError?.ifBlank { null }
+                                ?: stringResource(R.string.home_state_fail)
+                            running -> stringResource(R.string.home_state_running)
+                            !inst.enabled -> stringResource(R.string.home_state_disabled)
+                            snap == null -> stringResource(R.string.home_note_wait)
+                            else -> listOfNotNull(
+                                platformName,
+                                metric(ServerAgentAdapter.METRIC_RTT)?.currentValue
+                                    ?.takeIf { it > 0 }?.let { "${it.roundToInt()} ms" },
+                                if (snap.fetchedAt > 0) QuotaFormat.clock(snap.fetchedAt) else null,
+                            ).joinToString(" · ").ifEmpty { platformName }
+                        },
+                        color = if (fail) qb.err else qb.muted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                    )
+                }
+                if (fail || running || snap != null) {
+                    QBStatusChip(
+                        state = when {
+                            !inst.enabled -> QBState.FAIL
+                            fail -> QBState.WARN
+                            running -> QBState.RUNNING
+                            loadState == QBFluid.FluidState.ALERT -> QBState.LOW
+                            loadState == QBFluid.FluidState.CAUTION -> QBState.WARN
+                            else -> QBState.OK
+                        },
+                        label = when {
+                            !inst.enabled -> stringResource(R.string.home_state_disabled)
+                            fail -> stringResource(R.string.home_state_fail)
+                            running -> stringResource(R.string.home_state_running)
+                            loadState == QBFluid.FluidState.ALERT -> "负载过高"
+                            loadState == QBFluid.FluidState.CAUTION -> "负载偏高"
+                            else -> "在线"
+                        },
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(QB.Space.s4))
+
+            // 三条负载条：内存 / CPU / 磁盘根分区（占用越高越危险，反向液位语义）
+            ServerLoadBar("内存", memM, inst.lowThreshold, fail, showQuantity = true, reduced = reduced)
+            Spacer(Modifier.height(QB.Space.s2))
+            ServerLoadBar("CPU", cpuM, inst.lowThreshold, fail, showQuantity = false, reduced = reduced)
+            Spacer(Modifier.height(QB.Space.s2))
+            ServerLoadBar("磁盘 /", diskM, inst.lowThreshold, fail, showQuantity = true, reduced = reduced)
+
+            Spacer(Modifier.height(QB.Space.s3))
+            Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                QBStatTile(label = "Swap", value = serverTileValue(metric(ServerAgentAdapter.METRIC_SWAP)))
+                QBStatTile(label = "负载", value = serverTileValue(metric(ServerAgentAdapter.METRIC_LOAD)))
+                QBStatTile(label = "延迟", value = serverTileValue(metric(ServerAgentAdapter.METRIC_RTT)))
+            }
+            Spacer(Modifier.height(QB.Space.s2))
+            Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                QBStatTile(label = "运行时长", value = serverTileValue(metric(ServerAgentAdapter.METRIC_UPTIME)))
+                QBStatTile(label = "流量", value = serverTileValue(metric(ServerAgentAdapter.METRIC_NET)))
+                QBStatTile(
+                    label = "更新",
+                    value = if (snap != null && snap.fetchedAt > 0) QuotaFormat.clock(snap.fetchedAt) else "—",
+                )
+            }
+        }
+    }
+}
+
+/** 服务器 Hero 的单条负载条（占用越高越危险）。 */
+@Composable
+internal fun ServerLoadBar(
+    label: String,
+    metric: MonitorMetric?,
+    low: Int,
+    failed: Boolean,
+    showQuantity: Boolean,
+    reduced: Boolean,
+) {
+    val qb = LocalQBColors.current
+    val pct = metric?.remainingPercent
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            label,
+            color = qb.muted,
+            fontSize = 12.sp,
+            modifier = Modifier.width(52.dp),
+        )
+        QBFluidBar(
+            fraction = ((pct ?: 0.0) / 100.0).toFloat(),
+            tone = QBFluid.loadToneFor(pct ?: 0.0, failed = failed),
+            height = 6.dp,
+            reduced = reduced,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(QB.Space.s3))
+        Text(
+            when {
+                pct == null -> "—"
+                showQuantity && metric.unit.isNotBlank() && metric.totalValue > 0.0 ->
+                    "${pct.roundToInt()}% · ${QuotaFormat.number(metric.currentValue.toLong())}/" +
+                        "${QuotaFormat.number(metric.totalValue.toLong())} ${metric.unit}"
+                else -> "${pct.roundToInt()}%"
+            },
+            style = QB.Type.numeric(12.sp),
+            color = if (failed || QBFluid.loadStateOf(pct ?: 0.0) == QBFluid.FluidState.ALERT) qb.err else qb.ink,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
 // ── Hero：账户余额（余额型） ────────────────────────────────────────────────
 
 @Composable
@@ -1272,13 +1503,24 @@ private fun InstanceRow(
     val snap = row.snapshot
     val phase = row.status?.phase ?: MonitorStatusEntity.PHASE_IDLE
     val primary = snap?.primary()
+    val isServer = isServerRow(row)
     val isAmount = primary?.type == MetricType.AMOUNT
     val pct = primary?.takeIf { !isAmount }?.remainingPercent
     val curAmt = primary?.takeIf { isAmount }?.currentValue
+    val serverMetrics = if (isServer) snap?.metrics().orEmpty() else emptyList()
+    val memPct = serverMetrics.firstOrNull { it.id == ServerAgentAdapter.METRIC_MEM }?.remainingPercent
+    val cpuPct = serverMetrics.firstOrNull { it.id == ServerAgentAdapter.METRIC_CPU }?.remainingPercent
+    val rttVal = serverMetrics.firstOrNull { it.id == ServerAgentAdapter.METRIC_RTT }?.currentValue
+    val serverLoad = memPct?.let { QBFluid.loadStateOf(it) }
 
     val valueTone = when {
         !inst.enabled -> qb.muted
         phase == MonitorStatusEntity.PHASE_FAIL -> qb.err
+        isServer -> when (serverLoad) {
+            QBFluid.FluidState.ALERT -> qb.err
+            QBFluid.FluidState.CAUTION -> qb.warn
+            else -> qb.ink
+        }
         isAmount && curAmt != null && curAmt < 0 -> qb.err
         isAmount && curAmt != null && curAmt < inst.lowThreshold -> qb.warn
         !isAmount && pct != null && pct < inst.lowThreshold -> qb.warn
@@ -1289,6 +1531,14 @@ private fun InstanceRow(
         !inst.enabled -> stringResource(R.string.home_state_disabled)
         phase == MonitorStatusEntity.PHASE_RUNNING -> stringResource(R.string.home_state_running)
         phase == MonitorStatusEntity.PHASE_FAIL -> "异常 · " + (row.status?.lastError?.ifBlank { null } ?: "刷新失败")
+        isServer && snap != null -> {
+            val clk = if (snap.fetchedAt > 0) QuotaFormat.clock(snap.fetchedAt) else ""
+            listOfNotNull(
+                rttVal?.takeIf { it > 0 }?.let { "${it.roundToInt()} ms" },
+                cpuPct?.let { "CPU ${it.roundToInt()}%" },
+                clk.takeIf { it.isNotEmpty() },
+            ).joinToString(" · ").ifEmpty { stringResource(R.string.home_note_wait) }
+        }
         isAmount && curAmt != null -> {
             val days = burn?.daysLeft(curAmt, inst.lowThreshold.toDouble())?.let { TrendMath.daysLabel(it) }
             val clk = if (snap.fetchedAt > 0) QuotaFormat.clock(snap.fetchedAt) else ""
@@ -1363,6 +1613,26 @@ private fun InstanceRow(
                     color = valueTone,
                     fontWeight = FontWeight.Bold,
                 )
+            } else if (isServer && snap != null) {
+                val shownPct = cpuPct ?: memPct
+                Text(
+                    when {
+                        shownPct != null -> "${shownPct.roundToInt()}%"
+                        rttVal != null && rttVal > 0 -> "${rttVal.roundToInt()} ms"
+                        else -> "—"
+                    },
+                    style = QB.Type.numeric(16.sp),
+                    color = valueTone,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(4.dp))
+                QBFluidBar(
+                    fraction = ((memPct ?: 0.0) / 100.0).toFloat(),
+                    tone = QBFluid.loadToneFor(memPct ?: 0.0, failed = phase == MonitorStatusEntity.PHASE_FAIL),
+                    height = 4.dp,
+                    reduced = reduced,
+                    modifier = Modifier.width(48.dp),
+                )
             } else if (pct != null) {
                 Text(
                     "${pct.roundToInt()}%",
@@ -1401,10 +1671,11 @@ private fun needsAttention(row: MonitorRepository.HomeRow): Boolean {
     val phase = row.status?.phase ?: MonitorStatusEntity.PHASE_IDLE
     if (phase == MonitorStatusEntity.PHASE_FAIL) return true
     val primary = row.snapshot?.primary() ?: return false
-    return if (primary.type == MetricType.AMOUNT) {
-        primary.currentValue < row.instance.lowThreshold
-    } else {
-        primary.remainingPercent != null && primary.remainingPercent < row.instance.lowThreshold
+    return when {
+        primary.type == MetricType.AMOUNT -> primary.currentValue < row.instance.lowThreshold
+        // 服务器节点：负载反向语义 —— 占用达到阈值（默认 80%）才预警
+        isServerRow(row) -> primary.remainingPercent != null && primary.remainingPercent >= row.instance.lowThreshold
+        else -> primary.remainingPercent != null && primary.remainingPercent < row.instance.lowThreshold
     }
 }
 

@@ -35,7 +35,7 @@ object MonitorAdapterRegistry {
     val all: List<MonitorAdapter> by lazy {
         listOf(
             GlmAdapter(), DeepSeekAdapter(), OpenRouterAdapter(), SiliconFlowAdapter(), MoonshotAdapter(),
-            OpenCodeGoAdapter(), CommandCodeAdapter(),
+            OpenCodeGoAdapter(), CommandCodeAdapter(), ServerAgentAdapter(),
         )
     }
 

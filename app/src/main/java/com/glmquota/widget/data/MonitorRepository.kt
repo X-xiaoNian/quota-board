@@ -325,6 +325,7 @@ object MonitorRepository {
         apiKey: String,
         host: String,
         lowThreshold: Int = 20,
+        metaJson: String = "",
     ): MonitorInstanceEntity {
         ensureMigrated(context)
         val dao = MonitorDatabase.dao(context)
@@ -340,6 +341,7 @@ object MonitorRepository {
             lowThreshold = lowThreshold.coerceIn(1, 10000),
             createdAt = now,
             updatedAt = now,
+            metaJson = metaJson,
         )
         dao.upsertMonitor(entity)
         dao.upsertStatus(MonitorStatusEntity.idle(entity.id, now))
@@ -377,6 +379,13 @@ object MonitorRepository {
         val dao = MonitorDatabase.dao(context)
         val e = dao.monitor(id) ?: return
         dao.upsertMonitor(e.copy(apiKeyEnc = KeyCrypto.encrypt(apiKey.trim()), updatedAt = System.currentTimeMillis()))
+    }
+
+    /** 更新非密钥扩展配置 JSON（metaJson：自定义内存/磁盘阈值、厂商标签等）。 */
+    fun setMetaJson(context: Context, id: String, metaJson: String) {
+        val dao = MonitorDatabase.dao(context)
+        val e = dao.monitor(id) ?: return
+        dao.upsertMonitor(e.copy(metaJson = metaJson, updatedAt = System.currentTimeMillis()))
     }
 
     /** 原地更新 API Key 与可选 Host，完整保留 30 天趋势、刷新历史与小组件绑定。 */
@@ -493,7 +502,7 @@ object MonitorRepository {
     /** 导出配置：只写白名单字段，永不包含 API Key。 */
     fun exportConfig(context: Context): String {
         val drafts = monitors(context).map {
-            ConfigBackup.Draft(it.sourceId, it.name, it.host, it.lowThreshold, it.enabled)
+            ConfigBackup.Draft(it.sourceId, it.name, it.host, it.lowThreshold, it.enabled, it.metaJson)
         }
         return ConfigBackup.encode(drafts, System.currentTimeMillis())
     }
@@ -509,7 +518,7 @@ object MonitorRepository {
         for (d in drafts) {
             if (MonitorAdapterRegistry.byId(d.sourceId) == null) { skipped++; continue }
             if (d.name.isNotEmpty() && dao.countBySourceName(d.sourceId, d.name) > 0) { skipped++; continue }
-            val e = createMonitor(context, d.sourceId, d.name, "", d.host, d.lowThreshold)
+            val e = createMonitor(context, d.sourceId, d.name, "", d.host, d.lowThreshold, d.metaJson)
             if (!d.enabled) setEnabled(context, e.id, false)
             added++
         }

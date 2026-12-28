@@ -130,6 +130,26 @@ object QBFluid {
         failed: Boolean = false,
     ): Tone = tone(stateOf(percent, daysLeft, threshold, negative, failed))
 
+    // ── 8.3b 负载型状态（Phase 1 服务器监控） ────────────────────────────
+
+    /** 负载型分档阈值：占用 < 60% 充裕；60%–79% 观察；≥ 80% 预警。 */
+    const val LOAD_CAUTION_AT = 60f
+    const val LOAD_ALERT_AT = 80f
+
+    /**
+     * 负载型（USAGE_PERCENT）状态判定：方向与余量型相反 —— 百分比越高越危险。
+     * 独立于 [stateOf]：余量型 / 余额型逻辑不受影响；离线态由调用方用 failed → STALE 处理。
+     */
+    fun loadStateOf(usage: Double): FluidState = when {
+        usage >= LOAD_ALERT_AT.toDouble() -> FluidState.ALERT
+        usage >= LOAD_CAUTION_AT.toDouble() -> FluidState.CAUTION
+        else -> FluidState.HEALTHY
+    }
+
+    /** loadStateOf + tone 一步到位。 */
+    fun loadToneFor(usage: Double, failed: Boolean = false): Tone =
+        if (failed) tone(FluidState.STALE) else tone(loadStateOf(usage))
+
     // ── 8.4 液位映射 ─────────────────────────────────────────────────────
 
     /** 最小可见液位：0 < level < 0.08 时抬到 8%，避免细条不可见。 */

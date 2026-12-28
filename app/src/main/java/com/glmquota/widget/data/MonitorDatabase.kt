@@ -22,7 +22,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MonitorTrendEntity::class,
         WidgetBindingEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class MonitorDatabase : RoomDatabase() {
@@ -39,6 +39,13 @@ abstract class MonitorDatabase : RoomDatabase() {
             }
         }
 
+        /** Phase 1 服务器监控：monitors 增加 metaJson 扩展配置列（非密钥元数据，默认空串）。 */
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE monitors ADD COLUMN metaJson TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var instance: MonitorDatabase? = null
 
@@ -49,7 +56,7 @@ abstract class MonitorDatabase : RoomDatabase() {
                     MonitorDatabase::class.java,
                     DB_NAME,
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigrationOnDowngrade()
                     .allowMainThreadQueries()
                     .build()

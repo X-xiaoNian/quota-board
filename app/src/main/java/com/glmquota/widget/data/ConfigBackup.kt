@@ -21,6 +21,8 @@ object ConfigBackup {
         val host: String,
         val lowThreshold: Int = 20,
         val enabled: Boolean = true,
+        /** 非密钥扩展配置 JSON（Phase 1 服务器监控起携带；旧版本导入端自动忽略未知键）。 */
+        val metaJson: String = "",
     )
 
     /** 导入结果：成功条数 / 跳过条数（未知来源、同来源同名重复）。 */
@@ -37,6 +39,7 @@ object ConfigBackup {
                     .put("host", d.host)
                     .put("lowThreshold", d.lowThreshold)
                     .put("enabled", d.enabled)
+                    .put("metaJson", d.metaJson)
             )
         }
         return JSONObject()
@@ -73,6 +76,7 @@ object ConfigBackup {
                 host = o.optString("host", "").trim(),
                 lowThreshold = o.optInt("lowThreshold", 20).coerceIn(1, 10000),
                 enabled = o.optBoolean("enabled", true),
+                metaJson = o.optString("metaJson", ""),
             )
         }
         return out

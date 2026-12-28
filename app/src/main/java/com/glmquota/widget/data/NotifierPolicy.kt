@@ -41,6 +41,16 @@ object NotifierPolicy {
         else -> false
     }
 
-    /** 刷新失败是否需要发通知栏提醒：网络不通畅（NETWORK）静默失败不打扰。 */
-    fun shouldNotifyFailure(kind: String): Boolean = !kind.equals("NETWORK", ignoreCase = true)
+    /** 刷新失败是否需要发通知栏提醒：网络不通畅（NETWORK）静默失败不打扰。
+     *  服务器节点例外：NETWORK 失败 = 探针离线，正是需要提醒的信号（配合连续失败防抖）。 */
+    fun shouldNotifyFailure(kind: String, serverNode: Boolean = false): Boolean =
+        serverNode || !kind.equals("NETWORK", ignoreCase = true)
+
+    /** 负载告警态（USAGE_PERCENT 反向语义）：≥80 error（过高）/ ≥threshold warn / else ok。
+     *  error 线固定 80%（与 QBFluid.LOAD_ALERT_AT 对齐），warn 线用实例 lowThreshold（默认 80）。 */
+    fun loadState(usage: Double, threshold: Double): String = when {
+        usage >= 80.0 -> "error"
+        usage >= threshold -> "warn"
+        else -> "ok"
+    }
 }

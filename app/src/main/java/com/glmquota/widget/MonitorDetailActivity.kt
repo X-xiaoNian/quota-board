@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.glmquota.widget.adapter.AdapterResult
 import com.glmquota.widget.adapter.MonitorAdapterRegistry
+import com.glmquota.widget.adapter.ServerAgentAdapter
+import com.glmquota.widget.adapter.SourceCategory
 import com.glmquota.widget.adapter.SourceRegistry
 import com.glmquota.widget.data.MetricType
 import com.glmquota.widget.data.MonitorDatabase
@@ -243,11 +245,22 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
     val primary = snap?.primary()
     val low = inst.lowThreshold
     val platformName = SourceRegistry.byId(inst.sourceId)?.displayName ?: inst.sourceId
+    val isServer = isServerDetail(inst.sourceId)
+    val serverMetrics = snap?.metrics().orEmpty()
+    fun serverMetric(id: String): com.glmquota.widget.data.MonitorMetric? =
+        serverMetrics.firstOrNull { it.id == id }
+    val serverLoadState = if (isServer) {
+        serverMetric(ServerAgentAdapter.METRIC_MEM)?.remainingPercent?.let { QBFluid.loadStateOf(it) }
+    } else {
+        null
+    }
 
     val chipState = when {
         !inst.enabled -> QBState.FAIL
         refreshing || phase == MonitorStatusEntity.PHASE_RUNNING -> QBState.RUNNING
         phase == MonitorStatusEntity.PHASE_FAIL -> QBState.WARN
+        isServer && serverLoadState == QBFluid.FluidState.ALERT -> QBState.LOW
+        isServer && serverLoadState == QBFluid.FluidState.CAUTION -> QBState.WARN
         primary?.type == MetricType.AMOUNT && primary.currentValue < 0 -> QBState.DEBT
         primary?.type == MetricType.AMOUNT && primary.currentValue < low -> QBState.LOW
         primaryRemainingPct(primary)?.let { it < low } == true -> QBState.LOW
@@ -257,6 +270,9 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
         !inst.enabled -> "已停用"
         refreshing || phase == MonitorStatusEntity.PHASE_RUNNING -> "刷新中"
         phase == MonitorStatusEntity.PHASE_FAIL -> "异常"
+        isServer && serverLoadState == QBFluid.FluidState.ALERT -> "负载过高"
+        isServer && serverLoadState == QBFluid.FluidState.CAUTION -> "负载偏高"
+        isServer && snap != null -> "在线"
         primary?.type == MetricType.AMOUNT && primary.currentValue < 0 -> "欠费"
         primary?.type == MetricType.AMOUNT && primary.currentValue < low -> "偏低"
         primaryRemainingPct(primary)?.let { it < low } == true -> "偏低"
@@ -265,7 +281,17 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
     val statusLine = when (phase) {
         MonitorStatusEntity.PHASE_RUNNING -> stringResource(R.string.home_state_running)
         MonitorStatusEntity.PHASE_FAIL -> "异常：" + (status?.lastError?.ifBlank { null } ?: "刷新失败")
-        MonitorStatusEntity.PHASE_OK -> "上次刷新 " + QuotaFormat.clock(status?.lastAttemptAt ?: 0L)
+        MonitorStatusEntity.PHASE_OK ->
+            if (isServer) {
+                val rtt = serverMetric(ServerAgentAdapter.METRIC_RTT)?.currentValue
+                listOfNotNull(
+                    "在线",
+                    rtt?.takeIf { it > 0 }?.let { "延迟 ${it.roundToInt()} ms" },
+                    "上次刷新 " + QuotaFormat.clock(status?.lastAttemptAt ?: 0L),
+                ).joinToString(" · ")
+            } else {
+                "上次刷新 " + QuotaFormat.clock(status?.lastAttemptAt ?: 0L)
+            }
         else -> stringResource(R.string.home_note_wait)
     }
 
@@ -358,10 +384,11 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
                 ) { showRename = true }
                 DetailActionTile(
                     icon = R.drawable.ic_qb_bell,
-                    label = if (primary?.type == MetricType.AMOUNT) {
-                        "预警 ${QuotaFormat.moneyUnit(primary.unit, low.toDouble())}"
-                    } else {
-                        "预警 $low%"
+                    label = when {
+                        isServer -> "预警 $low%↑"
+                        primary?.type == MetricType.AMOUNT ->
+                            "预警 ${QuotaFormat.moneyUnit(primary.unit, low.toDouble())}"
+                        else -> "预警 $low%"
                     },
                     modifier = Modifier.weight(1f),
                 ) { showThreshold = true }
@@ -444,7 +471,9 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
         Spacer(Modifier.height(QB.Space.s4))
 
         // ── 主指标 Hero ───────────────────────────────────────────
-        if (primary != null && primary.type == MetricType.AMOUNT) {
+        if (isServer) {
+            ServerHero(metrics = serverMetrics, status = status, phase = phase, reduced = reduced)
+        } else if (primary != null && primary.type == MetricType.AMOUNT) {
             AmountHero(
                 state = state,
                 cur = primary.currentValue,
@@ -471,7 +500,9 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
                 Text("尚未获取到数据，点击右上角按钮立即刷新。", color = qb.muted, fontSize = QB.Type.caption)
             } else {
                 metrics.forEachIndexed { idx, m ->
-                    val valueText = if (m.type == MetricType.AMOUNT) {
+                    val valueText = if (isServer) {
+                        metricValueText(m)
+                    } else if (m.type == MetricType.AMOUNT) {
                         QuotaFormat.moneyUnit(m.unit, m.currentValue)
                     } else {
                         (m.remainingPercent?.roundToInt()?.toString() ?: "—") + "%" +
@@ -482,7 +513,7 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
                         label = m.label.ifBlank { m.id.removeSuffix("_main") },
                         value = valueText,
                         secondary = if (m.resetAt > 0) QuotaFormat.resetText(m.resetAt) else null,
-                        valueTone = metricTone(qb, m, low),
+                        valueTone = metricTone(qb, m, low, isServer),
                     )
                     if (idx < metrics.lastIndex) {
                         Box(
@@ -500,6 +531,10 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
 
         // ── 24h 趋势 ──────────────────────────────────────────────
         QBSectionCard(title = stringResource(R.string.detail_trend_title)) {
+            if (isServer) {
+                ServerTrendCard(state = state, reduced = reduced)
+                return@QBSectionCard
+            }
             val stat = state.trendStat
             val series = state.trendSeries
             if (stat == null || series.size < 2) {
@@ -536,13 +571,16 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
         Spacer(Modifier.height(QB.Space.s4))
 
         // ── 数据洞察（异常消耗 / 30 天热力日历 / 预测线） ───────────
-        InsightSection(
-            state = state,
-            isAmount = primary?.type == MetricType.AMOUNT,
-            unit = primary?.unit,
-            low = low,
-        )
-        Spacer(Modifier.height(QB.Space.s4))
+        // 服务器节点：消耗/热力/预测是额度语义，Phase 1 不展示，避免误导
+        if (!isServer) {
+            InsightSection(
+                state = state,
+                isAmount = primary?.type == MetricType.AMOUNT,
+                unit = primary?.unit,
+                low = low,
+            )
+            Spacer(Modifier.height(QB.Space.s4))
+        }
 
         // ── 刷新历史时间轴 ────────────────────────────────────────
         QBSectionCard(title = stringResource(R.string.detail_history_title)) {
@@ -626,7 +664,7 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
     }
     if (showThreshold) {
         QBInputDialog(
-            title = thresholdLine(primary?.type, primary?.unit, low),
+            title = thresholdLine(primary?.type, primary?.unit, low, isServer),
             initial = low.toString(),
             numeric = true,
             onDismiss = { showThreshold = false },
@@ -705,18 +743,155 @@ private fun DetailActionTile(
 private fun primaryRemainingPct(primary: com.glmquota.widget.data.MonitorMetric?): Double? =
     primary?.takeIf { it.type != MetricType.AMOUNT }?.remainingPercent
 
-private fun thresholdLine(type: MetricType?, unit: String?, low: Int): String = when (type) {
-    MetricType.AMOUNT -> "余额预警线：" + QuotaFormat.moneyUnit(unit, low.toDouble())
+/** 该来源是否为服务器节点（SERVER_NODE · Phase 1）。 */
+private fun isServerDetail(sourceId: String): Boolean =
+    SourceRegistry.byId(sourceId)?.category == SourceCategory.SERVER_NODE
+
+private fun thresholdLine(type: MetricType?, unit: String?, low: Int, isServer: Boolean = false): String = when {
+    isServer -> "占用预警线：≥ $low%"
+    type == MetricType.AMOUNT -> "余额预警线：" + QuotaFormat.moneyUnit(unit, low.toDouble())
     else -> "低量阈值：$low%"
 }
 
-private fun metricTone(qb: QBColors, m: com.glmquota.widget.data.MonitorMetric, low: Int): Color? =
+private fun metricTone(qb: QBColors, m: com.glmquota.widget.data.MonitorMetric, low: Int, isServer: Boolean = false): Color? =
     when {
         m.type == MetricType.AMOUNT && m.currentValue < 0 -> qb.err
         m.type == MetricType.AMOUNT && m.currentValue < low -> qb.warn
+        // 服务器：占用反向语义 —— ≥ 80% 红、≥ 阈值（默认 80）黄
+        isServer && m.remainingPercent != null && m.remainingPercent >= 80.0 -> qb.err
+        isServer && m.remainingPercent != null && m.remainingPercent >= low -> qb.warn
         m.remainingPercent != null && m.remainingPercent < low -> qb.warn
         else -> null
     }
+
+/** 服务器节点的单条指标展示文案（qb-agent/v1 · Phase 1）。 */
+private fun metricValueText(m: com.glmquota.widget.data.MonitorMetric): String = when {
+    m.type == MetricType.AMOUNT -> QuotaFormat.moneyUnit(m.unit, m.currentValue)
+    m.type == MetricType.USAGE_PERCENT ->
+        buildString {
+            append((m.remainingPercent ?: 0.0).roundToInt())
+            append("%")
+            if (m.totalValue > 0.0) {
+                append(" · ")
+                append(QuotaFormat.number(m.currentValue.toLong()))
+                append(" / ")
+                append(QuotaFormat.number(m.totalValue.toLong()))
+                append(" ")
+                append(m.unit)
+            }
+        }
+    m.id == ServerAgentAdapter.METRIC_NET ->
+        String.format(Locale.US, "↓%,.1f · ↑%,.1f KB/s", m.currentValue, m.totalValue)
+    m.id == ServerAgentAdapter.METRIC_RTT -> "${m.currentValue.roundToInt()} ms"
+    m.id == ServerAgentAdapter.METRIC_UPTIME -> QuotaFormat.durationText(m.currentValue)
+    m.id == ServerAgentAdapter.METRIC_LOAD -> String.format(Locale.US, "%,.2f", m.currentValue)
+    else -> "${m.remainingPercent?.roundToInt() ?: m.currentValue.roundToInt()}%"
+}
+
+// ── 服务器节点 Hero / 趋势（SERVER_NODE · Phase 1） ─────────────────────────
+
+@Composable
+private fun ServerHero(
+    metrics: List<com.glmquota.widget.data.MonitorMetric>,
+    status: MonitorStatusEntity?,
+    phase: Int,
+    reduced: Boolean,
+) {
+    val qb = LocalQBColors.current
+    val failed = phase == MonitorStatusEntity.PHASE_FAIL
+    fun metric(id: String): com.glmquota.widget.data.MonitorMetric? = metrics.firstOrNull { it.id == id }
+    val mem = metric(ServerAgentAdapter.METRIC_MEM)
+    val swap = metric(ServerAgentAdapter.METRIC_SWAP)
+    val cpu = metric(ServerAgentAdapter.METRIC_CPU)
+    val disk = metric(ServerAgentAdapter.METRIC_DISK_ROOT)
+
+    QBElevatedCard(
+        glowColor = QB.Brand.fg(ServerAgentAdapter.SOURCE_ID),
+        refreshing = false,
+        flashKey = 0,
+        modifier = Modifier.qbEnterReveal(index = 1, reduced = reduced),
+    ) {
+        Column {
+            Text("核心负载", color = qb.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(QB.Space.s3))
+            ServerLoadBar("内存", mem, low = 80, failed = failed, showQuantity = true, reduced = reduced)
+            swap?.let {
+                Spacer(Modifier.height(QB.Space.s2))
+                ServerLoadBar("Swap", it, low = 80, failed = failed, showQuantity = true, reduced = reduced)
+            }
+            Spacer(Modifier.height(QB.Space.s2))
+            ServerLoadBar("CPU", cpu, low = 80, failed = failed, showQuantity = false, reduced = reduced)
+            disk?.let {
+                Spacer(Modifier.height(QB.Space.s2))
+                ServerLoadBar("磁盘 /", it, low = 80, failed = failed, showQuantity = true, reduced = reduced)
+            }
+            Spacer(Modifier.height(QB.Space.s4))
+            Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                QBStatTile(label = "内存用量", value = serverQuantity(mem), modifier = Modifier.weight(1f))
+                QBStatTile(label = "Swap", value = serverQuantity(swap), modifier = Modifier.weight(1f))
+                QBStatTile(label = "磁盘 /", value = serverQuantity(disk), modifier = Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(QB.Space.s2))
+            Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                QBStatTile(label = "Load", value = serverTileValue(metric(ServerAgentAdapter.METRIC_LOAD)), modifier = Modifier.weight(1f))
+                QBStatTile(label = "Uptime", value = serverTileValue(metric(ServerAgentAdapter.METRIC_UPTIME)), modifier = Modifier.weight(1f))
+                QBStatTile(label = "RTT", value = serverTileValue(metric(ServerAgentAdapter.METRIC_RTT)), modifier = Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(QB.Space.s2))
+            Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                QBStatTile(label = "流量", value = serverTileValue(metric(ServerAgentAdapter.METRIC_NET)), modifier = Modifier.weight(1f))
+                QBStatTile(label = "上次刷新", value = QuotaFormat.clock(status?.lastAttemptAt ?: 0L), modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+private fun serverQuantity(m: com.glmquota.widget.data.MonitorMetric?): String = when {
+    m == null -> "—"
+    m.totalValue > 0.0 ->
+        QuotaFormat.number(m.currentValue.toLong()) + " / " +
+            QuotaFormat.number(m.totalValue.toLong()) + " " + m.unit
+    m.currentValue > 0.0 -> QuotaFormat.number(m.currentValue.toLong()) + " " + m.unit
+    else -> "—"
+}
+
+/** 服务器节点 24h 负载趋势（复用 QBSparkline，占用反向语义配色）。 */
+@Composable
+private fun ServerTrendCard(state: DetailState, reduced: Boolean) {
+    val qb = LocalQBColors.current
+    val stat = state.trendStat
+    val series = state.trendSeries
+    if (stat == null || series.size < 2) {
+        Text(stringResource(R.string.detail_trend_empty), color = qb.muted, fontSize = QB.Type.caption)
+        return
+    }
+    val stroke = when (QBFluid.loadStateOf(series.last().toDouble())) {
+        QBFluid.FluidState.ALERT -> qb.err
+        QBFluid.FluidState.CAUTION -> qb.warn
+        else -> QBFluid.healthy.end
+    }
+    QBSparkline(points = series, stroke = stroke, fill = true, modifier = Modifier.height(64.dp))
+    Spacer(Modifier.height(QB.Space.s3))
+    Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+        QBStatTile(
+            label = "24h 峰值",
+            value = String.format(Locale.US, "%.0f%%", stat.third),
+            valueTone = qb.err,
+            modifier = Modifier.weight(1f),
+        )
+        QBStatTile(
+            label = "24h 均值",
+            value = String.format(Locale.US, "%.1f%%", stat.second),
+            modifier = Modifier.weight(1f),
+        )
+        QBStatTile(
+            label = "当前占用",
+            value = String.format(Locale.US, "%.0f%%", series.last()),
+            valueTone = if (series.last() >= 80.0) qb.err else qb.success,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
 
 // ── 数据洞察 ────────────────────────────────────────────────────────────────
 

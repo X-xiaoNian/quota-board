@@ -11,8 +11,10 @@ import org.json.JSONObject
  *  - AMOUNT    ：金额指标（DeepSeek 余额，展示真实金额，不做百分比伪装）。
  *  - COUNT     ：配额点数（GLM 窗口的 remaining/usage，同时有真实百分比）。
  *  - DURATION  ：预留。
+ *  - USAGE_PERCENT（Phase 1 服务器）：负载型占用百分比 —— 数值越高越危险，与余量型语义相反。
+ *  - STATUS     （Phase 1 服务器）：在线 / 运行状态型指标（如 uptime、在线标记）。
  */
-enum class MetricType { PERCENTAGE, AMOUNT, COUNT, DURATION;
+enum class MetricType { PERCENTAGE, AMOUNT, COUNT, DURATION, USAGE_PERCENT, STATUS;
 
     companion object {
         fun from(raw: String): MetricType =
@@ -24,7 +26,10 @@ enum class MetricType { PERCENTAGE, AMOUNT, COUNT, DURATION;
  * 单个监控指标（平台 Adapter 产出，JSON 存进 [MonitorSnapshotEntity]）。
  *
  *  - currentValue / totalValue：AMOUNT 单位为「元」；COUNT 为配额点；PERCENTAGE 为百分比数值。
+ *    USAGE_PERCENT：currentValue = 占用百分比（0–100），totalValue 恒为 100；附带量纲（MiB/GiB）
+ *    时由 Adapter 直接把它写进 unit，折算说明走展示层。
  *  - remainingPercent：仅 PERCENTAGE / COUNT 有真实值；AMOUNT 恒为 null —— 不把估算伪装成官方配额百分比。
+ *    USAGE_PERCENT 不写 remainingPercent（其语义是「已用百分比」而非「剩余百分比」）。
  *  - AMOUNT 的低量预警用实例的 lowThreshold 解释为「元」；其余类型解释为「百分比」。
  */
 data class MonitorMetric(
@@ -110,6 +115,8 @@ data class MonitorInstanceEntity(
     val lowThreshold: Int,
     val createdAt: Long,
     val updatedAt: Long,
+    /** 非密钥扩展配置 JSON（自定义内存/磁盘阈值、厂商标签等）；密钥永远只进 apiKeyEnc。 */
+    val metaJson: String = "",
 ) {
     fun apiKey(): String = KeyCrypto.decrypt(apiKeyEnc)
 }

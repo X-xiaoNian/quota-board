@@ -10,8 +10,11 @@ import androidx.core.app.NotificationManagerCompat
 import com.glmquota.widget.MonitorDetailActivity
 import com.glmquota.widget.QuotaFormat
 import com.glmquota.widget.R
+import com.glmquota.widget.adapter.SourceCategory
+import com.glmquota.widget.adapter.SourceRegistry
 import java.util.TimeZone
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * 刷新后的预警通知（M3）：阈值跨越 / 燃尽预警 / 刷新失败。
@@ -44,6 +47,10 @@ object AlertNotifier {
         val now = System.currentTimeMillis()
         if (NotifierPolicy.isQuietHour(now)) return
         val primary = MonitorMetric.primaryOf(metrics) ?: return
+        if (primary.type == MetricType.USAGE_PERCENT) {
+            evaluateLoad(context, inst, prevSnap, primary, now)
+            return
+        }
         if (primary.type != MetricType.AMOUNT) return
         val thr = inst.lowThreshold.toDouble()
         val oldState = prevSnap?.primary()
@@ -83,7 +90,40 @@ object AlertNotifier {
         }
     }
 
-    /** 刷新失败通知：网络不通畅（NETWORK）静默失败；上一轮已失败则不重发（连续失败靠 2h 冷却兜底）。 */
+    /**
+     * 负载型反向预警（Phase 1 服务器监控）：内存 / 磁盘占用超过阈值报警，而不是低于阈值报警。
+     * 状态判定用 [NotifierPolicy.loadState]：≥80% error、≥lowThreshold warn；跨级才通知。
+     */
+    private fun evaluateLoad(
+        context: Context,
+        inst: MonitorInstanceEntity,
+        prevSnap: MonitorSnapshotEntity?,
+        primary: MonitorMetric,
+        now: Long,
+    ) {
+        val usage = primary.remainingPercent ?: primary.currentValue
+        val thr = inst.lowThreshold.toDouble()
+        val oldState = prevSnap?.primary()
+            ?.takeIf { it.type == MetricType.USAGE_PERCENT }
+            ?.let { NotifierPolicy.loadState(it.remainingPercent ?: it.currentValue, thr) }
+        val newState = NotifierPolicy.loadState(usage, thr)
+        if (!NotifierPolicy.worsened(oldState, newState)) return
+        val pctText = "${usage.roundToInt()}%"
+        when (newState) {
+            "error" -> post(
+                context, inst, "level", NotifierPolicy.COOL_LEVEL_MS, now,
+                "${inst.name}：${primary.label}过高",
+                "当前${primary.label} $pctText（≥80%），请登录服务器排查占用来源。",
+            )
+            "warn" -> post(
+                context, inst, "level", NotifierPolicy.COOL_LEVEL_MS, now,
+                "${inst.name}：${primary.label}超过预警线",
+                "当前${primary.label} $pctText，已越过预警线 ${thr.roundToInt()}%，建议留意。",
+            )
+        }
+    }
+
+    /** 刷新失败通知：AI 来源 NETWORK 静默；服务器节点 NETWORK = 离线提醒，且连续第 2 次失败才发（防单次抖动误报）。 */
     fun evaluateFail(
         context: Context,
         inst: MonitorInstanceEntity,
@@ -91,10 +131,20 @@ object AlertNotifier {
         kind: String,
         message: String,
     ) {
-        if (!NotifierPolicy.shouldNotifyFailure(kind)) return
+        val isServer = SourceRegistry.byId(inst.sourceId)?.category == SourceCategory.SERVER_NODE
+        if (!NotifierPolicy.shouldNotifyFailure(kind, serverNode = isServer)) return
         ensureChannel(context)
         val now = System.currentTimeMillis()
         if (NotifierPolicy.isQuietHour(now)) return
+        if (isServer) {
+            if (prevPhase != MonitorStatusEntity.PHASE_FAIL) return
+            post(
+                context, inst, "fail", NotifierPolicy.COOL_FAIL_MS, now,
+                "${inst.name}：节点离线",
+                "连续 2 次连不上探针（${message.take(60)}），请检查服务器与 qb-agent 服务。",
+            )
+            return
+        }
         if (prevPhase == MonitorStatusEntity.PHASE_FAIL) return
         post(context, inst, "fail", NotifierPolicy.COOL_FAIL_MS, now, "${inst.name}：刷新失败", message)
     }
