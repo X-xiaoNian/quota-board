@@ -6,8 +6,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.widget.Toast
 import com.glmquota.widget.data.MonitorRepository
 import com.glmquota.widget.data.RefreshEngine
@@ -54,18 +52,11 @@ class QuotaWidgetLargeProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
         when (intent.action) {
             ACTION_REFRESH -> {
-                val pending = goAsync()
-                Thread {
-                    try {
-                        val outcome = RefreshEngine.manualRefreshAll(context)
-                        Handler(Looper.getMainLooper()).post {
-                            Toast.makeText(context.applicationContext, outcome.message, Toast.LENGTH_SHORT).show()
-                        }
-                    } catch (_: Throwable) {
-                    } finally {
-                        pending.finish()
-                    }
-                }.start()
+                if (RefreshEngine.isBusy()) {
+                    Toast.makeText(context.applicationContext, "正在刷新中…", Toast.LENGTH_SHORT).show()
+                } else {
+                    RefreshScheduler.scheduleManualRefresh(context)
+                }
             }
 
             // v13 卡片分页：底部隐形点击区触发，按 delta 循环翻页后只重渲染这一个 widget。

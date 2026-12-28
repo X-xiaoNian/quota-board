@@ -1291,7 +1291,7 @@ private fun InstanceRow(
         phase == MonitorStatusEntity.PHASE_FAIL -> "异常 · " + (row.status?.lastError?.ifBlank { null } ?: "刷新失败")
         isAmount && curAmt != null -> {
             val days = burn?.daysLeft(curAmt, inst.lowThreshold.toDouble())?.let { TrendMath.daysLabel(it) }
-            val clk = if (snap != null && snap.fetchedAt > 0) QuotaFormat.clock(snap.fetchedAt) else ""
+            val clk = if (snap.fetchedAt > 0) QuotaFormat.clock(snap.fetchedAt) else ""
             listOfNotNull(days, clk.takeIf { it.isNotEmpty() }).joinToString(" · ")
                 .ifEmpty { "预警线 ${QuotaFormat.moneyUnit(primary?.unit, inst.lowThreshold.toDouble())}" }
         }

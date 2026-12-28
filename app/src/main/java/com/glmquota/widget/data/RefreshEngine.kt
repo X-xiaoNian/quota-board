@@ -28,6 +28,7 @@ object RefreshEngine {
 
     private val executor = Executors.newFixedThreadPool(2)
     private val running = AtomicInteger(0)
+    private val inFlight = ConcurrentHashMap.newKeySet<String>()
 
     fun isBusy(): Boolean = running.get() > 0
 
@@ -44,15 +45,19 @@ object RefreshEngine {
         if (remain > 0L) {
             return Outcome(false, "刷新过于频繁，请 ${(remain + 999) / 1000} 秒后再试")
         }
-        enterGlobal(context)
-        var ok: Boolean
-        val outcome: Outcome = try {
-            runOne(context, monitorId, "手动", markManual = true).also { ok = it.ok }
-        } catch (t: Throwable) {
-            recordCrash(context, monitorId, t, "手动").also { ok = it.ok }
+        if (!inFlight.add(monitorId)) {
+            return Outcome(false, "该实例正在刷新中")
         }
-        exitGlobal(context, ok)
-        return outcome
+        enterGlobal(context)
+        var ok = false
+        return try {
+            runOne(context, monitorId, "手动", markManual = true, deferPostWork = false).also { ok = it.ok }
+        } catch (t: Throwable) {
+            recordCrash(context, monitorId, t, "手动", deferPostWork = false).also { ok = it.ok }
+        } finally {
+            inFlight.remove(monitorId)
+            exitGlobal(context, ok)
+        }
     }
 
     /** 手动全部刷新：只刷启用实例（手动冷却只约束单实例刷新，不拦截全部刷新）。 */
@@ -64,19 +69,31 @@ object RefreshEngine {
         if (targets.isEmpty()) return Outcome(true, "暂无监控实例")
         enterGlobal(context)
         val results = ConcurrentHashMap<String, Outcome>()
-        val futures = targets.map { m ->
-            executor.submit {
-                results[m.id] = try {
-                    runOne(context, m.id, source, markManual = false)
-                } catch (t: Throwable) {
-                    recordCrash(context, m.id, t, source)
+        var okCount = 0
+        try {
+            val futures = targets.map { m ->
+                executor.submit {
+                    if (!inFlight.add(m.id)) {
+                        results[m.id] = Outcome(true, "已在刷新中")
+                        return@submit
+                    }
+                    results[m.id] = try {
+                        runOne(context, m.id, source, markManual = false, deferPostWork = true)
+                    } catch (t: Throwable) {
+                        recordCrash(context, m.id, t, source, deferPostWork = true)
+                    } finally {
+                        inFlight.remove(m.id)
+                    }
                 }
             }
+            futures.forEach { it.get() }
+            okCount = results.values.count { it.ok }
+            MonitorRepository.trimTrend(context)
+            WidgetUpdater.updateAll(context)
+        } finally {
+            exitGlobal(context, okCount > 0)
         }
-        futures.forEach { it.get() }
-        val okCount = results.values.count { it.ok }
         val failCount = results.size - okCount
-        exitGlobal(context, okCount > 0)
         val firstError = results.values.firstOrNull { !it.ok }?.message ?: ""
         val msg = when {
             failCount == 0 -> "✓ 全部更新成功（${results.size} 个实例）"
@@ -97,7 +114,13 @@ object RefreshEngine {
     }
 
     /** 单实例刷新主体：失败抛出时由调用方 recordCrash 兜底。 */
-    private fun runOne(context: Context, monitorId: String, source: String, markManual: Boolean): Outcome {
+    private fun runOne(
+        context: Context,
+        monitorId: String,
+        source: String,
+        markManual: Boolean,
+        deferPostWork: Boolean,
+    ): Outcome {
         val dao = MonitorDatabase.dao(context)
         val m = dao.monitor(monitorId) ?: return Outcome(false, "实例不存在")
         val now = System.currentTimeMillis()
@@ -145,12 +168,20 @@ object RefreshEngine {
             dao.upsertStatus((dao.status(monitorId) ?: prev).copy(lastManualAt = now, updatedAt = now))
         }
         dao.trimHistory(monitorId, HISTORY_KEEP)
-        MonitorRepository.trimTrend(context)
-        WidgetUpdater.updateAll(context)
+        if (!deferPostWork) {
+            MonitorRepository.trimTrend(context)
+            WidgetUpdater.updateAll(context)
+        }
         return outcome
     }
 
-    private fun recordCrash(context: Context, monitorId: String, t: Throwable, source: String): Outcome {
+    private fun recordCrash(
+        context: Context,
+        monitorId: String,
+        t: Throwable,
+        source: String,
+        deferPostWork: Boolean,
+    ): Outcome {
         val dao = MonitorDatabase.dao(context)
         val now = System.currentTimeMillis()
         val prev = dao.status(monitorId) ?: MonitorStatusEntity.idle(monitorId)
@@ -163,7 +194,9 @@ object RefreshEngine {
         )
         dao.insertHistory(MonitorHistoryEntity(monitorId = monitorId, time = now, source = source, ok = false, message = msg))
         dao.trimHistory(monitorId, HISTORY_KEEP)
-        WidgetUpdater.updateAll(context)
+        if (!deferPostWork) {
+            WidgetUpdater.updateAll(context)
+        }
         return Outcome(false, msg)
     }
 

@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -756,7 +757,7 @@ fun QBToggle(
     ) {
         Box(
             Modifier
-                .offset(x = knob)
+                .offset { IntOffset(knob.roundToPx(), 0) }
                 .padding(2.dp)
                 .size(20.dp)
                 .clip(CircleShape)
