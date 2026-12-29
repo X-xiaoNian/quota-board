@@ -67,28 +67,72 @@ class AwsCloudAdapter : MonitorAdapter {
         }
 
         val ec2Host = host.ifBlank { defaultHost() }.removePrefix("https://").trim().trimEnd('/')
-        val region = meta.optString("region").ifBlank {
+        val rawRegions = meta.optString("region").ifBlank {
             ec2Host.split(".").getOrNull(1)?.takeIf { it.isNotBlank() } ?: DEFAULT_REGION
         }
+        val regions = rawRegions.split(",", "，", " ").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            .ifEmpty { listOf(DEFAULT_REGION) }
 
         val metrics = ArrayList<MonitorMetric>()
         if (manualExpiryAt > 0L) metrics += expiryMetric(manualExpiryAt, now)
         if (!creditBalance.isNaN() && creditBalance > 0.0) metrics += creditMetric(creditBalance)
 
-        val ec2 = ec2DescribeInstances(ec2Host, region, key)
-        when (ec2) {
-            is InstancesResult.Ok -> parseInstancesXml(ec2.xml)?.let { inst ->
+        var totalRunning = 0
+        var totalInstances = 0
+        var anyEc2Ok = false
+        var firstErr: InstancesResult.Err? = null
+        val detailRows = ArrayList<InstanceDetail>()
+
+        for (reg in regions) {
+            val regHost = if (regions.size == 1 && ec2Host.contains(".$reg.")) ec2Host else endpointFor(reg)
+            when (val ec2 = ec2DescribeInstances(regHost, reg, key)) {
+                is InstancesResult.Ok -> {
+                    anyEc2Ok = true
+                    parseInstancesXml(ec2.xml, reg)?.let { parsed ->
+                        totalRunning += parsed.running
+                        totalInstances += parsed.total
+                        detailRows.addAll(parsed.details)
+                    }
+                }
+                is InstancesResult.Err -> if (firstErr == null) firstErr = ec2
+            }
+        }
+
+        if (anyEc2Ok) {
+            metrics += MonitorMetric(
+                id = "instances_second", label = "EC2 实例", type = MetricType.STATUS,
+                currentValue = totalRunning.toDouble(),
+                totalValue = totalInstances.coerceAtLeast(totalRunning).toDouble(), unit = "台运行",
+                resetAt = 0, remainingPercent = null,
+            )
+            detailRows.take(6).forEachIndexed { idx, d ->
+                val stateLabel = when {
+                    d.state.equals("running", true) -> "运行中"
+                    d.state.equals("stopped", true) -> "已关机"
+                    d.state.equals("terminated", true) -> "已释放"
+                    else -> d.state.ifBlank { "未知" }
+                }
+                val title = buildString {
+                    append(d.name.ifBlank { d.id.ifBlank { "EC2 #${idx + 1}" } })
+                    if (d.type.isNotBlank()) append(" (${d.type})")
+                }
+                val sub = listOfNotNull(
+                    stateLabel,
+                    d.region.takeIf { it.isNotBlank() },
+                ).joinToString(" · ")
                 metrics += MonitorMetric(
-                    id = "instances_second", label = "EC2 实例", type = MetricType.STATUS,
-                    currentValue = inst.running.toDouble(),
-                    totalValue = inst.total.coerceAtLeast(inst.running).toDouble(), unit = "台运行",
-                    resetAt = 0, remainingPercent = null,
+                    id = "inst_${idx}_info",
+                    label = title,
+                    type = MetricType.STATUS,
+                    currentValue = if (d.state.equals("running", true)) 1.0 else 0.0,
+                    totalValue = 1.0,
+                    unit = sub,
+                    resetAt = 0,
+                    remainingPercent = null,
                 )
             }
-            is InstancesResult.Err -> if (metrics.none { it.isPrimary }) {
-                // 既没有手动到期也没有 EC2 数据：整体失败，保留旧快照
-                return AdapterResult.Failure(ec2.kind, "EC2 查询失败：${ec2.message}；请在详情页锚定赠金到期日")
-            }
+        } else if (firstErr != null && metrics.none { it.isPrimary }) {
+            return AdapterResult.Failure(firstErr.kind, "EC2 查询失败：${firstErr.message}；请在详情页锚定赠金到期日")
         }
 
         if (meta.optBoolean("freeTier", false)) {
@@ -102,7 +146,7 @@ class AwsCloudAdapter : MonitorAdapter {
                 } }
         }
 
-        if (metrics.none { it.isPrimary }) {
+        if (metrics.isEmpty()) {
             return AdapterResult.Failure(
                 "PARSE",
                 "缺少赠金到期时间：请在详情页「编辑到期日」手动锚定（AWS 无公开 Credits API）",
@@ -117,7 +161,20 @@ class AwsCloudAdapter : MonitorAdapter {
         data class Err(val kind: String, val message: String) : InstancesResult()
     }
 
-    data class InstancesXml(val running: Int, val total: Int, val types: List<String>)
+    data class InstanceDetail(
+        val id: String,
+        val name: String,
+        val type: String,
+        val state: String,
+        val region: String = "",
+    )
+
+    data class InstancesXml(
+        val running: Int,
+        val total: Int,
+        val types: List<String>,
+        val details: List<InstanceDetail> = emptyList(),
+    )
     data class FreeTierUsage(val used: Double, val limit: Double)
 
     companion object {
@@ -318,8 +375,8 @@ class AwsCloudAdapter : MonitorAdapter {
 
         // ── 解析（纯函数，可单测） ────────────────────────────────────
 
-        /** EC2 DescribeInstances XML → 运行数 / 总数 / 规格名列表；解析失败返回 null。 */
-        fun parseInstancesXml(xml: String): InstancesXml? {
+        /** EC2 DescribeInstances XML → 运行数 / 总数 / 规格名列表 / 逐台实例明细；解析失败返回 null。 */
+        fun parseInstancesXml(xml: String, region: String = ""): InstancesXml? {
             return try {
                 val dbf = DocumentBuilderFactory.newInstance().apply {
                     isNamespaceAware = false
@@ -338,20 +395,67 @@ class AwsCloudAdapter : MonitorAdapter {
                 }
                 val doc = dbf.newDocumentBuilder().parse(InputSource(StringReader(xml)))
                 var running = 0
-                val states = doc.getElementsByTagName("instanceState")
-                val total = states.length
-                for (i in 0 until total) {
-                    val el = states.item(i) as? Element ?: continue
-                    val name = el.getElementsByTagName("name").item(0)?.textContent.orEmpty()
-                    if (name.equals("running", ignoreCase = true)) running++
-                }
                 val types = ArrayList<String>()
-                val typeNodes = doc.getElementsByTagName("instanceType")
-                for (i in 0 until typeNodes.length) {
-                    types += typeNodes.item(i).textContent
+                val details = ArrayList<InstanceDetail>()
+
+                val items = doc.getElementsByTagName("item")
+                for (i in 0 until items.length) {
+                    val el = items.item(i) as? Element ?: continue
+                    val parentTag = (el.parentNode as? Element)?.tagName.orEmpty()
+                    // 只处理 <instancesSet><item>，跳过外层 <reservationSet><item> 与内层 tagSet/groupSet
+                    if (!parentTag.equals("instancesSet", ignoreCase = true)) continue
+                    val stateEls = el.getElementsByTagName("instanceState")
+                    if (stateEls.length == 0) continue
+                    val idNode = el.getElementsByTagName("instanceId").item(0)
+                    val stateEl = stateEls.item(0) as? Element ?: continue
+                    val stateName = stateEl.getElementsByTagName("name").item(0)?.textContent.orEmpty().trim()
+                    if (stateName.equals("running", ignoreCase = true)) running++
+                    val instId = idNode?.textContent.orEmpty().trim()
+                    val instType = el.getElementsByTagName("instanceType").item(0)?.textContent.orEmpty().trim()
+                    if (instType.isNotBlank()) types += instType
+
+                    var tagName = ""
+                    val tagSets = el.getElementsByTagName("tagSet")
+                    if (tagSets.length > 0) {
+                        val tagItems = (tagSets.item(0) as? Element)?.getElementsByTagName("item")
+                        if (tagItems != null) {
+                            for (j in 0 until tagItems.length) {
+                                val tEl = tagItems.item(j) as? Element ?: continue
+                                val k = tEl.getElementsByTagName("key").item(0)?.textContent.orEmpty().trim()
+                                if (k.equals("Name", ignoreCase = true)) {
+                                    tagName = tEl.getElementsByTagName("value").item(0)?.textContent.orEmpty().trim()
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    details += InstanceDetail(
+                        id = instId,
+                        name = tagName,
+                        type = instType,
+                        state = stateName,
+                        region = region,
+                    )
                 }
-                if (total == 0 && types.isEmpty()) null
-                else InstancesXml(running = running, total = total, types = types)
+
+                // 兜底：若精简 XML 未包在 instancesSet/item 里，回退直接数 instanceState
+                if (details.isEmpty()) {
+                    val states = doc.getElementsByTagName("instanceState")
+                    val total = states.length
+                    for (i in 0 until total) {
+                        val el = states.item(i) as? Element ?: continue
+                        val name = el.getElementsByTagName("name").item(0)?.textContent.orEmpty()
+                        if (name.equals("running", ignoreCase = true)) running++
+                    }
+                    val typeNodes = doc.getElementsByTagName("instanceType")
+                    for (i in 0 until typeNodes.length) {
+                        types += typeNodes.item(i).textContent
+                    }
+                    return if (total == 0 && types.isEmpty()) null
+                    else InstancesXml(running = running, total = total, types = types)
+                }
+
+                InstancesXml(running = running, total = details.size, types = types, details = details)
             } catch (_: Throwable) {
                 null
             }

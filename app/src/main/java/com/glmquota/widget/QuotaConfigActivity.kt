@@ -11,12 +11,22 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +34,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -32,6 +43,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -60,8 +72,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -345,263 +360,471 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
 
     val fails = rows.count { it.status?.phase == MonitorStatusEntity.PHASE_FAIL }
     val running = refreshingAll || rows.any { it.status?.phase == MonitorStatusEntity.PHASE_RUNNING }
-    val attention = rows.count { needsAttention(it) }
-    val chipListState = rememberLazyListState()
-    // 轻量分类筛选：仅在存在服务器/云账户时展示对应入口，纯 AI 用户界面保持不变
-    val hasServerNodes = rows.any { isServerRow(it) }
-    val hasCloudAccounts = rows.any { isCloudRow(it) }
-    val visibleRows = when (categoryFilter) {
-        "ai" -> rows.filterNot { isServerRow(it) || isCloudRow(it) }
-        "cloud" -> rows.filter { isCloudRow(it) }
-        "server" -> rows.filter { isServerRow(it) }
-        else -> rows
-    }
+    val aiRows = remember(rows) { rows.filterNot { isServerRow(it) || isCloudRow(it) } }
+    val cloudRows = remember(rows) { rows.filter { isCloudRow(it) } }
+    val serverNodeRows = remember(rows) { rows.filter { isServerRow(it) } }
+    val serverTabRows = remember(cloudRows, serverNodeRows) { cloudRows + serverNodeRows }
 
-    PullToRefreshBox(
-        isRefreshing = refreshingAll,
-        onRefresh = { refreshAll() },
+    val aiAttention = remember(aiRows) { aiRows.count { needsAttention(it) } }
+    val serverAttention = remember(serverTabRows) { serverTabRows.count { needsAttention(it) } }
+
+    // 底部导航 Tab：0 = 订阅（AI 订阅），1 = 服务器（云账户 + 服务器节点），彻底分离不混排
+    val activeTab = if (categoryFilter == "server") 1 else 0
+    val currentTabRows = if (activeTab == 0) aiRows else serverTabRows
+    val currentAttention = if (activeTab == 0) aiAttention else serverAttention
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(qb.bg)
             .systemBarsPadding(),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
+        PullToRefreshBox(
+            isRefreshing = refreshingAll,
+            onRefresh = { refreshAll() },
+            modifier = Modifier.fillMaxSize(),
         ) {
-            Column(modifier = Modifier.padding(horizontal = QB.Space.s5)) {
-                Spacer(Modifier.height(QB.Space.s4))
-                HomeHeader(
-                    total = rows.size,
-                    attention = attention,
-                    running = running,
-                    fails = fails,
-                    refreshing = refreshingAll,
-                    reduced = reduced,
-                    onAdd = { openAdd(ctx) },
-                    onRefresh = { refreshAll() },
-                    onSettings = { openSettings(ctx) },
-                )
-                notice?.let {
-                    Spacer(Modifier.height(QB.Space.s3))
-                    QBInlineNotice(it)
-                }
-                if (hasServerNodes || hasCloudAccounts) {
-                    Spacer(Modifier.height(QB.Space.s3))
-                    CategoryFilterChips(
-                        current = categoryFilter,
-                        showCloud = hasCloudAccounts,
-                        onPick = { categoryFilter = it },
-                    )
-                }
-            }
-
-            if (rows.isEmpty()) {
-                Column(modifier = Modifier.padding(horizontal = QB.Space.s5)) {
-                    Spacer(Modifier.height(QB.Space.s5))
-                    EmptyHomeCard(onAdd = { openAdd(ctx) })
-                }
-            } else {
-                val pagerState = rememberPagerState(
-                    initialPage = visibleRows.indexOfFirst { it.instance.id == selectedId }.coerceAtLeast(0),
-                    pageCount = { visibleRows.size },
-                )
-                // 左右滑 Hero 卡片时，自动同步选中胶囊与持久化
-                LaunchedEffect(pagerState, visibleRows) {
-                    snapshotFlow { pagerState.settledPage }
-                        .distinctUntilChanged()
-                        .collect { page ->
-                            val row = visibleRows.getOrNull(page) ?: return@collect
-                            if (row.instance.id != selectedId) {
-                                pick(row.instance.id)
-                            }
-                            if (visibleRows.size > 1) {
-                                chipListState.animateScrollToItem(page)
-                            }
-                        }
-                }
-                // 数据重载（如置顶排序变更）时，对齐 Pager 页码
-                LaunchedEffect(selectedId, visibleRows) {
-                    val idx = visibleRows.indexOfFirst { it.instance.id == selectedId }
-                    if (idx >= 0 && idx != pagerState.currentPage) {
-                        pagerState.scrollToPage(idx)
-                    }
-                }
-
-                if (visibleRows.size > 1) {
-                    Spacer(Modifier.height(QB.Space.s3))
-                    SwitchChips(
-                        rows = visibleRows,
-                        selectedId = selectedId ?: "",
-                        listState = chipListState,
-                        onPick = { id ->
-                            pick(id)
-                            val idx = visibleRows.indexOfFirst { it.instance.id == id }
-                            if (idx >= 0) {
-                                scope.launch {
-                                    if (reduced) pagerState.scrollToPage(idx)
-                                    else pagerState.animateScrollToPage(idx)
-                                }
-                            }
-                        },
-                    )
-                }
-
-                Spacer(Modifier.height(QB.Space.s3))
-
-                // 支持手势左右滑动切换 + 3D 景深视差的 Hero 卡片区域
-                val parallaxMaxPx = with(LocalDensity.current) { 20.dp.toPx() }
-                HorizontalPager(
-                    state = pagerState,
-                    contentPadding = PaddingValues(horizontal = QB.Space.s5),
-                    pageSpacing = QB.Space.s3,
-                    verticalAlignment = Alignment.Top,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .qbEnterReveal(index = 0, reduced = reduced),
-                ) { page ->
-                    val row = visibleRows[page]
-                    val isServer = isServerRow(row)
-                    val isCloud = isCloudRow(row)
-                    val isAmount = !isServer && !isCloud && row.snapshot?.primary()?.type == MetricType.AMOUNT
-                    val isRefreshingRow = refreshingAll || row.status?.phase == MonitorStatusEntity.PHASE_RUNNING
-                    val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
-                    val absOff = abs(pageOffset).coerceIn(0f, 1f)
-                    val cardScale = if (reduced) 1f else 1f - absOff * 0.055f
-                    val cardAlpha = if (reduced) 1f else 1f - absOff * 0.24f
-                    val parallaxPx = if (reduced) 0f else pageOffset * parallaxMaxPx
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .graphicsLayer {
-                                scaleX = cardScale
-                                scaleY = cardScale
-                                alpha = cardAlpha
-                            },
-                    ) {
-                        if (isServer) {
-                            HeroServerCard(
-                                row = row,
-                                reduced = reduced,
-                                refreshing = isRefreshingRow,
-                                flashKey = flashTick,
-                                parallaxX = parallaxPx,
-                                onOpenDetail = { openDetail(ctx, row.instance.id) },
-                            )
-                        } else if (isCloud) {
-                            CloudHeroCard(
-                                row = row,
-                                reduced = reduced,
-                                refreshing = isRefreshingRow,
-                                flashKey = flashTick,
-                                parallaxX = parallaxPx,
-                                onOpenDetail = { openDetail(ctx, row.instance.id) },
-                            )
-                        } else if (isAmount) {
-                            HeroBalanceCard(
-                                row = row,
-                                burn = burnMap[row.instance.id],
-                                reduced = reduced,
-                                refreshing = isRefreshingRow,
-                                flashKey = flashTick,
-                                parallaxX = parallaxPx,
-                                onOpenDetail = { openDetail(ctx, row.instance.id) },
-                                onRefresh = { refreshOne(row.instance.id) },
-                            )
-                        } else {
-                            HeroQuotaCard(
-                                row = row,
-                                reduced = reduced,
-                                refreshing = isRefreshingRow,
-                                flashKey = flashTick,
-                                parallaxX = parallaxPx,
-                                onOpenDetail = { openDetail(ctx, row.instance.id) },
-                            )
-                        }
-                    }
-                }
-
-                // 多实例极简胶囊页码指示点
-                if (visibleRows.size > 1) {
-                    Spacer(Modifier.height(10.dp))
-                    PagerDots(count = visibleRows.size, current = pagerState.currentPage, reduced = reduced)
-                }
-
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
+            ) {
                 Column(modifier = Modifier.padding(horizontal = QB.Space.s5)) {
                     Spacer(Modifier.height(QB.Space.s4))
-                    Box(Modifier.qbEnterReveal(index = 1, reduced = reduced)) {
-                        SectionTitle(stringResource(R.string.home_section_main), visibleRows.size)
+                    HomeHeader(
+                        total = currentTabRows.size,
+                        attention = currentAttention,
+                        running = running,
+                        fails = fails,
+                        refreshing = refreshingAll,
+                        reduced = reduced,
+                        onAdd = { openAdd(ctx) },
+                        onRefresh = { refreshAll() },
+                        onSettings = { openSettings(ctx) },
+                    )
+                    notice?.let {
+                        Spacer(Modifier.height(QB.Space.s3))
+                        QBInlineNotice(it)
                     }
-                    Spacer(Modifier.height(QB.Space.s2))
+                }
 
-                    // 全平台一览分组卡片（每行直出核心数值，细线分隔）
-                    Box(Modifier.qbEnterReveal(index = 2, reduced = reduced)) {
-                        InstanceGroupCard(
-                            rows = visibleRows,
-                            burnMap = burnMap,
-                            reduced = reduced,
-                            onOpen = { openDetail(ctx, it) },
-                        )
-                    }
-
-                    // 多平台总消耗账单汇总（今日 / 7日 / 30日 + 占比分布条）
-                    if (spendSummaries.isNotEmpty()) {
-                        Spacer(Modifier.height(QB.Space.s5))
-                        Box(Modifier.qbEnterReveal(index = 3, reduced = reduced)) {
-                            SpendSummaryCard(summaries = spendSummaries, onOpen = { openDetail(ctx, it) })
+                // 方向感知的滑动 + 淡入淡出过渡动画
+                AnimatedContent(
+                    targetState = activeTab,
+                    transitionSpec = {
+                        if (reduced) {
+                            EnterTransition.None togetherWith ExitTransition.None
+                        } else {
+                            val forward = targetState > initialState
+                            (slideInHorizontally(
+                                animationSpec = tween(280, easing = FastOutSlowInEasing),
+                                initialOffsetX = { w -> if (forward) (w * 0.14f).toInt() else -(w * 0.14f).toInt() },
+                            ) + fadeIn(tween(240, easing = FastOutSlowInEasing))) togetherWith
+                                (slideOutHorizontally(
+                                    animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                    targetOffsetX = { w -> if (forward) -(w * 0.10f).toInt() else (w * 0.10f).toInt() },
+                                ) + fadeOut(tween(170)))
                         }
-                    }
+                    },
+                    label = "homeTabTransition",
+                ) { tab ->
+                    val tabRows = if (tab == 0) aiRows else serverTabRows
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (tabRows.isEmpty()) {
+                            Column(modifier = Modifier.padding(horizontal = QB.Space.s5)) {
+                                Spacer(Modifier.height(QB.Space.s5))
+                                if (tab == 0) {
+                                    EmptyHomeCard(onAdd = { openAdd(ctx) })
+                                } else {
+                                    EmptyServerCard(onAdd = { openAdd(ctx) })
+                                }
+                            }
+                        } else {
+                            val tabChipListState = rememberLazyListState()
+                            val tabSelectedId = tabRows.firstOrNull { it.instance.id == selectedId }?.instance?.id
+                                ?: tabRows.first().instance.id
+                            val pagerState = rememberPagerState(
+                                initialPage = tabRows.indexOfFirst { it.instance.id == tabSelectedId }.coerceAtLeast(0),
+                                pageCount = { tabRows.size },
+                            )
+                            LaunchedEffect(pagerState, tabRows) {
+                                snapshotFlow { pagerState.settledPage }
+                                    .distinctUntilChanged()
+                                    .collect { page ->
+                                        val row = tabRows.getOrNull(page) ?: return@collect
+                                        if (row.instance.id != selectedId) {
+                                            pick(row.instance.id)
+                                        }
+                                        if (tabRows.size > 1) {
+                                            tabChipListState.animateScrollToItem(page)
+                                        }
+                                    }
+                            }
+                            LaunchedEffect(tabSelectedId, tabRows) {
+                                val idx = tabRows.indexOfFirst { it.instance.id == tabSelectedId }
+                                if (idx >= 0 && idx != pagerState.currentPage) {
+                                    pagerState.scrollToPage(idx)
+                                }
+                            }
 
-                    if (burnRank.isNotEmpty()) {
-                        Spacer(Modifier.height(QB.Space.s5))
-                        Box(Modifier.qbEnterReveal(index = 4, reduced = reduced)) {
-                            BurnRankCard(items = burnRank, onOpen = { openDetail(ctx, it) })
+                            if (tabRows.size > 1) {
+                                Spacer(Modifier.height(QB.Space.s3))
+                                SwitchChips(
+                                    rows = tabRows,
+                                    selectedId = tabSelectedId,
+                                    listState = tabChipListState,
+                                    onPick = { id ->
+                                        pick(id)
+                                        val idx = tabRows.indexOfFirst { it.instance.id == id }
+                                        if (idx >= 0) {
+                                            scope.launch {
+                                                if (reduced) pagerState.scrollToPage(idx)
+                                                else pagerState.animateScrollToPage(idx)
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+
+                            Spacer(Modifier.height(QB.Space.s3))
+
+                            val parallaxMaxPx = with(LocalDensity.current) { 20.dp.toPx() }
+                            HorizontalPager(
+                                state = pagerState,
+                                contentPadding = PaddingValues(horizontal = QB.Space.s5),
+                                pageSpacing = QB.Space.s3,
+                                verticalAlignment = Alignment.Top,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .qbEnterReveal(index = 0, reduced = reduced),
+                            ) { page ->
+                                val row = tabRows[page]
+                                val isServer = isServerRow(row)
+                                val isCloud = isCloudRow(row)
+                                val isAmount = !isServer && !isCloud && row.snapshot?.primary()?.type == MetricType.AMOUNT
+                                val isRefreshingRow = refreshingAll || row.status?.phase == MonitorStatusEntity.PHASE_RUNNING
+                                val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                                val absOff = abs(pageOffset).coerceIn(0f, 1f)
+                                val cardScale = if (reduced) 1f else 1f - absOff * 0.055f
+                                val cardAlpha = if (reduced) 1f else 1f - absOff * 0.24f
+                                val parallaxPx = if (reduced) 0f else pageOffset * parallaxMaxPx
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .graphicsLayer {
+                                            scaleX = cardScale
+                                            scaleY = cardScale
+                                            alpha = cardAlpha
+                                        },
+                                ) {
+                                    if (isServer) {
+                                        HeroServerCard(
+                                            row = row,
+                                            reduced = reduced,
+                                            refreshing = isRefreshingRow,
+                                            flashKey = flashTick,
+                                            parallaxX = parallaxPx,
+                                            onOpenDetail = { openDetail(ctx, row.instance.id) },
+                                        )
+                                    } else if (isCloud) {
+                                        CloudHeroCard(
+                                            row = row,
+                                            reduced = reduced,
+                                            refreshing = isRefreshingRow,
+                                            flashKey = flashTick,
+                                            parallaxX = parallaxPx,
+                                            onOpenDetail = { openDetail(ctx, row.instance.id) },
+                                        )
+                                    } else if (isAmount) {
+                                        HeroBalanceCard(
+                                            row = row,
+                                            burn = burnMap[row.instance.id],
+                                            reduced = reduced,
+                                            refreshing = isRefreshingRow,
+                                            flashKey = flashTick,
+                                            parallaxX = parallaxPx,
+                                            onOpenDetail = { openDetail(ctx, row.instance.id) },
+                                            onRefresh = { refreshOne(row.instance.id) },
+                                        )
+                                    } else {
+                                        HeroQuotaCard(
+                                            row = row,
+                                            reduced = reduced,
+                                            refreshing = isRefreshingRow,
+                                            flashKey = flashTick,
+                                            parallaxX = parallaxPx,
+                                            onOpenDetail = { openDetail(ctx, row.instance.id) },
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (tabRows.size > 1) {
+                                Spacer(Modifier.height(10.dp))
+                                PagerDots(count = tabRows.size, current = pagerState.currentPage, reduced = reduced)
+                            }
+
+                            Column(modifier = Modifier.padding(horizontal = QB.Space.s5)) {
+                                if (tab == 0) {
+                                    // ── 订阅 Tab：AI 订阅列表 + 账单汇总 + 24h 消耗榜 ──
+                                    Spacer(Modifier.height(QB.Space.s4))
+                                    Box(Modifier.qbEnterReveal(index = 1, reduced = reduced)) {
+                                        SectionTitle(stringResource(R.string.home_section_main), aiRows.size)
+                                    }
+                                    Spacer(Modifier.height(QB.Space.s2))
+                                    Box(Modifier.qbEnterReveal(index = 2, reduced = reduced)) {
+                                        InstanceGroupCard(
+                                            rows = aiRows,
+                                            burnMap = burnMap,
+                                            reduced = reduced,
+                                            onOpen = { openDetail(ctx, it) },
+                                        )
+                                    }
+                                    if (spendSummaries.isNotEmpty()) {
+                                        Spacer(Modifier.height(QB.Space.s5))
+                                        Box(Modifier.qbEnterReveal(index = 3, reduced = reduced)) {
+                                            SpendSummaryCard(summaries = spendSummaries, onOpen = { openDetail(ctx, it) })
+                                        }
+                                    }
+                                    if (burnRank.isNotEmpty()) {
+                                        Spacer(Modifier.height(QB.Space.s5))
+                                        Box(Modifier.qbEnterReveal(index = 4, reduced = reduced)) {
+                                            BurnRankCard(items = burnRank, onOpen = { openDetail(ctx, it) })
+                                        }
+                                    }
+                                } else {
+                                    // ── 服务器 Tab：云账户与赠金 + 服务器节点分块展示 ──
+                                    if (cloudRows.isNotEmpty()) {
+                                        Spacer(Modifier.height(QB.Space.s4))
+                                        Box(Modifier.qbEnterReveal(index = 1, reduced = reduced)) {
+                                            SectionTitle("云账户与赠金", cloudRows.size)
+                                        }
+                                        Spacer(Modifier.height(QB.Space.s2))
+                                        Box(Modifier.qbEnterReveal(index = 2, reduced = reduced)) {
+                                            InstanceGroupCard(
+                                                rows = cloudRows,
+                                                burnMap = burnMap,
+                                                reduced = reduced,
+                                                onOpen = { openDetail(ctx, it) },
+                                            )
+                                        }
+                                    }
+                                    if (serverNodeRows.isNotEmpty()) {
+                                        Spacer(Modifier.height(QB.Space.s4))
+                                        Box(Modifier.qbEnterReveal(index = 3, reduced = reduced)) {
+                                            SectionTitle("服务器节点", serverNodeRows.size)
+                                        }
+                                        Spacer(Modifier.height(QB.Space.s2))
+                                        Box(Modifier.qbEnterReveal(index = 4, reduced = reduced)) {
+                                            InstanceGroupCard(
+                                                rows = serverNodeRows,
+                                                burnMap = burnMap,
+                                                reduced = reduced,
+                                                onOpen = { openDetail(ctx, it) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
+                        // 为底部悬浮毛玻璃菜单留足呼吸空间
+                        Spacer(Modifier.height(104.dp))
                     }
                 }
             }
-            Spacer(Modifier.height(40.dp))
+        }
+
+        // 悬浮毛玻璃底部导航栏（订阅 / 服务器）
+        FrostedBottomNavBar(
+            activeTab = activeTab,
+            aiCount = aiRows.size,
+            serverCount = serverTabRows.size,
+            aiAlert = aiAttention > 0,
+            serverAlert = serverAttention > 0,
+            reduced = reduced,
+            onSelect = { tab ->
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                categoryFilter = if (tab == 1) "server" else "ai"
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 28.dp, vertical = 14.dp),
+        )
+    }
+}
+
+/** 悬浮毛玻璃底部导航栏：双层半透明玻璃底 + 顶边高光 + 弹性滑动选中胶囊。 */
+@Composable
+private fun FrostedBottomNavBar(
+    activeTab: Int,
+    aiCount: Int,
+    serverCount: Int,
+    aiAlert: Boolean,
+    serverAlert: Boolean,
+    reduced: Boolean,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val qb = LocalQBColors.current
+    val shape = CircleShape
+    val glassBg = Brush.verticalGradient(
+        listOf(
+            qb.surfaceElevated.copy(alpha = if (qb.isDark) 0.80f else 0.86f),
+            qb.surface.copy(alpha = if (qb.isDark) 0.68f else 0.76f),
+        ),
+    )
+    val rimBrush = Brush.verticalGradient(listOf(qb.glassTop, qb.glassBottom))
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(60.dp)
+            .shadow(
+                elevation = if (qb.isDark) 18.dp else 14.dp,
+                shape = shape,
+                ambientColor = qb.glassShadow,
+                spotColor = qb.glassShadow,
+            )
+            .clip(shape),
+    ) {
+        // 底层柔焦毛玻璃光晕层（不模糊前景文字与图标）
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(glassBg)
+                .then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(18.dp) else Modifier),
+        )
+        // 半透明顶层玻璃高光描边
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = if (qb.isDark) 0.08f else 0.42f),
+                            Color.Transparent,
+                        ),
+                    ),
+                )
+                .border(1.dp, rimBrush, shape),
+        )
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(5.dp),
+        ) {
+            val tabWidth = maxWidth / 2
+            val indicatorOffset by animateDpAsState(
+                targetValue = if (activeTab == 0) 0.dp else tabWidth,
+                animationSpec = if (reduced) snap() else QBMotion.springSnappy(),
+                label = "navPillOffset",
+            )
+
+            // 弹性滑动选中胶囊
+            Box(
+                modifier = Modifier
+                    .offset(x = indicatorOffset)
+                    .width(tabWidth)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(qb.chipSelectedBg.copy(alpha = if (qb.isDark) 0.92f else 0.94f))
+                    .border(1.dp, qb.chipSelectedBorder, CircleShape),
+            )
+
+            Row(modifier = Modifier.fillMaxSize()) {
+                BottomNavItem(
+                    label = if (aiCount > 0) "订阅 · $aiCount" else "订阅",
+                    iconRes = R.drawable.ic_source_glm,
+                    selected = activeTab == 0,
+                    hasAlert = aiAlert,
+                    reduced = reduced,
+                    onClick = { onSelect(0) },
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+                BottomNavItem(
+                    label = if (serverCount > 0) "服务器 · $serverCount" else "服务器",
+                    iconRes = R.drawable.ic_source_server,
+                    selected = activeTab == 1,
+                    hasAlert = serverAlert,
+                    reduced = reduced,
+                    onClick = { onSelect(1) },
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+            }
         }
     }
 }
 
-/** 首页轻量分类筛选（仅存在服务器/云账户时展示）：全部 / AI 订阅 / 云账户 / 服务器。 */
 @Composable
-private fun CategoryFilterChips(
-    current: String,
-    showCloud: Boolean,
-    onPick: (String) -> Unit,
+private fun BottomNavItem(
+    label: String,
+    iconRes: Int,
+    selected: Boolean,
+    hasAlert: Boolean,
+    reduced: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val qb = LocalQBColors.current
-    val options = buildList {
-        add("all" to "全部")
-        add("ai" to "AI 订阅")
-        if (showCloud) add("cloud" to "云账户")
-        add("server" to "服务器")
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
-        options.forEach { (key, label) ->
-            val selected = key == current
-            val bg by animateColorAsState(
-                targetValue = if (selected) qb.brandSoft else qb.tile,
-                animationSpec = QBMotion.easeStandard(),
-                label = "catFilterBg",
-            )
-            Text(
-                label,
-                color = if (selected) qb.brand else qb.muted,
-                fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(bg)
-                    .border(1.dp, if (selected) Color.Transparent else qb.stroke, RoundedCornerShape(50))
-                    .qbPressable(haptic = true) { onPick(key) }
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-            )
+    val tint by animateColorAsState(
+        targetValue = if (selected) qb.chipSelectedInk else qb.muted,
+        animationSpec = if (reduced) snap() else QBMotion.easeStandard(),
+        label = "navTint",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (selected && !reduced) 1.04f else 1f,
+        animationSpec = if (reduced) snap() else QBMotion.springSnappy(),
+        label = "navScale",
+    )
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+        modifier = modifier
+            .clip(CircleShape)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .scale(scale),
+    ) {
+        Box {
+            QBIcon(id = iconRes, tint = tint, size = 17.dp)
+            if (hasAlert) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 3.dp, y = (-2).dp)
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(qb.err),
+                )
+            }
         }
+        Spacer(Modifier.width(7.dp))
+        Text(
+            text = label,
+            color = tint,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun EmptyServerCard(onAdd: () -> Unit) {
+    val qb = LocalQBColors.current
+    QBSectionCard {
+        Text("暂无服务器或云账户", color = qb.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "添加阿里云 / AWS 云账户查看赠金到期与实例状态，或部署极轻量纯 Python 探针实时监控内存、CPU 与磁盘。",
+            color = qb.muted,
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+        )
+        Spacer(Modifier.height(QB.Space.s4))
+        QBPrimaryButton(text = "+ 添加服务器 / 云账户", onClick = onAdd)
     }
 }
 

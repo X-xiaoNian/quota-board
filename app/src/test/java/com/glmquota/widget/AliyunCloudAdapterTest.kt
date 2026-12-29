@@ -52,20 +52,26 @@ class AliyunCloudAdapterTest {
     }
 
     @Test
-    fun `canonicalRequest 结构`() {
-        val headers = sortedMapOf("host" to "bssopenapi.aliyuncs.com", "x-acs-date" to "2027-01-01T00:00:00Z")
-        val cr = AliyunCloudAdapter.canonicalRequest(
-            "GET", "/", "Action=QueryCashCoupons&Version=2017-12-14",
-            headers, AliyunCloudAdapter.sha256Hex(ByteArray(0)),
+    fun `canonicalRequest 结构与阿里云真实服务端哈希完全一致`() {
+        val emptySha = AliyunCloudAdapter.sha256Hex(ByteArray(0))
+        val headers = sortedMapOf(
+            "host" to "business.aliyuncs.com",
+            "x-acs-action" to "QueryCashCoupons",
+            "x-acs-content-sha256" to emptySha,
+            "x-acs-date" to "2026-12-29T05:52:29Z",
+            "x-acs-signature-nonce" to "18115aa3-0510-47d8-80cd-b523f109337a",
+            "x-acs-version" to "2017-12-14",
         )
-        val lines = cr.split("\n")
-        assertEquals("GET", lines[0])
-        assertEquals("/", lines[1])
-        assertEquals("Action=QueryCashCoupons&Version=2017-12-14", lines[2])
-        assertEquals("host:bssopenapi.aliyuncs.com", lines[3])
-        assertEquals("x-acs-date:2027-01-01T00:00:00Z", lines[4])
-        assertEquals("host;x-acs-date", lines[5])
-        assertEquals(AliyunCloudAdapter.sha256Hex(ByteArray(0)), lines[6])
+        val cr = AliyunCloudAdapter.canonicalRequest(
+            "GET", "/",
+            "Action=QueryCashCoupons&EffectiveOrNot=true&Format=JSON&Version=2017-12-14",
+            headers, emptySha,
+        )
+        // 与阿里云真实服务端返回的 CanonicalRequest SHA-256 逐位一致
+        assertEquals(
+            "fa8c56b712061853827475389655a8009498942e258d85e6efc2060594c37df8",
+            AliyunCloudAdapter.sha256Hex(cr.toByteArray(Charsets.UTF_8)),
+        )
     }
 
     @Test

@@ -543,10 +543,16 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
                             " · " + QuotaFormat.number(m.currentValue.toLong()) +
                             " / " + QuotaFormat.number(m.totalValue.toLong())
                     }
+                    val secondaryText = if (m.resetAt > 0) {
+                        val raw = QuotaFormat.resetText(m.resetAt)
+                        if (isCloud && m.type == MetricType.DURATION && m.unit == "天") {
+                            raw.replace("后重置", "后到期")
+                        } else raw
+                    } else null
                     QBMetricRow(
                         label = m.label.ifBlank { m.id.removeSuffix("_main") },
                         value = valueText,
-                        secondary = if (m.resetAt > 0) QuotaFormat.resetText(m.resetAt) else null,
+                        secondary = secondaryText,
                         valueTone = metricTone(qb, m, low, isServer, isCloud),
                     )
                     if (idx < metrics.lastIndex) {
@@ -869,8 +875,10 @@ private fun metricValueText(m: com.glmquota.widget.data.MonitorMetric): String =
     else -> "${m.remainingPercent?.roundToInt() ?: m.currentValue.roundToInt()}%"
 }
 
-/** 云账户单条指标展示（Phase 2 · 到期日 / 赠金 / 运行实例）。 */
+/** 云账户单条指标展示（Phase 2 · 到期日 / 赠金 / 运行实例 / 逐台实例明细）。 */
 private fun cloudMetricText(m: com.glmquota.widget.data.MonitorMetric): String = when {
+    m.id.startsWith("inst_") && m.id.endsWith("_info") ->
+        (if (m.currentValue >= 1.0) "● " else "○ ") + m.unit.ifBlank { "未知" }
     m.type == MetricType.DURATION && m.unit == "天" ->
         if (m.currentValue <= 0.0) "已到期" else String.format(Locale.US, "剩 %,.0f 天", m.currentValue)
     m.type == MetricType.AMOUNT -> QuotaFormat.moneyUnit(m.unit, m.currentValue)
@@ -947,11 +955,13 @@ private fun CloudHero(
                     value = coupon?.let { QuotaFormat.moneyUnit(it.unit, it.currentValue) } ?: "—",
                     modifier = Modifier.weight(1f),
                 )
-                QBStatTile(
-                    label = "现金余额",
-                    value = balance?.let { QuotaFormat.moneyUnit(it.unit, it.currentValue) } ?: "—",
-                    modifier = Modifier.weight(1f),
-                )
+                if (balance != null) {
+                    QBStatTile(
+                        label = "现金余额",
+                        value = QuotaFormat.moneyUnit(balance.unit, balance.currentValue),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 QBStatTile(
                     label = "运行实例",
                     value = instances?.let {
@@ -960,13 +970,22 @@ private fun CloudHero(
                     } ?: "—",
                     modifier = Modifier.weight(1f),
                 )
+                if (balance == null) {
+                    QBStatTile(
+                        label = "上次刷新",
+                        value = QuotaFormat.clock(status?.lastAttemptAt ?: 0L).ifBlank { "—" },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
-            Spacer(Modifier.height(QB.Space.s2))
-            QBStatTile(
-                label = "上次刷新",
-                value = QuotaFormat.clock(status?.lastAttemptAt ?: 0L),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (balance != null) {
+                Spacer(Modifier.height(QB.Space.s2))
+                QBStatTile(
+                    label = "上次刷新",
+                    value = QuotaFormat.clock(status?.lastAttemptAt ?: 0L).ifBlank { "—" },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }

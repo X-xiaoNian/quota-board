@@ -153,6 +153,7 @@ class AliyunCloudAdapter : MonitorAdapter {
             append(uri).append('\n')
             append(query).append('\n')
             headers.forEach { (k, v) -> append(k).append(':').append(v.trim()).append('\n') }
+            append('\n')
             append(headers.keys.joinToString(";")).append('\n')
             append(payloadHash)
         }
@@ -325,6 +326,7 @@ class AliyunCloudAdapter : MonitorAdapter {
 
             var running = -1
             var total = -1
+            val ecsDetails = ArrayList<MonitorMetric>()
             if (ecsJson != null) runCatching {
                 val root = JSONObject(ecsJson)
                 total = root.optInt("TotalCount", -1)
@@ -333,10 +335,39 @@ class AliyunCloudAdapter : MonitorAdapter {
                 if (total < 0) total = arr.length()
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
-                    if (o.optString("Status").equals("Running", ignoreCase = true)) running++
+                    val st = o.optString("Status")
+                    val isRun = st.equals("Running", ignoreCase = true)
+                    if (isRun) running++
                     parseAliyunTime(o.optString("ExpiredTime"))?.let { t ->
                         // 按量实例 ExpiredTime=2999-01-01（永久），2100 年后视为无到期
                         if (t > nowMs && t < earliestOf(PERPETUAL_EXPIRY_YEAR)) earliest = min(earliest, t)
+                    }
+                    if (ecsDetails.size < 6) {
+                        val name = o.optString("InstanceName").ifBlank { o.optString("InstanceId") }
+                        val spec = o.optString("InstanceType")
+                        val reg = o.optString("RegionId")
+                        if (name.isNotBlank() || spec.isNotBlank()) {
+                            val title = buildString {
+                                append(name.ifBlank { "ECS #${ecsDetails.size + 1}" })
+                                if (spec.isNotBlank()) append(" ($spec)")
+                            }
+                            val stLabel = when {
+                                isRun -> "运行中"
+                                st.equals("Stopped", ignoreCase = true) -> "已停止"
+                                else -> st.ifBlank { "未知" }
+                            }
+                            val sub = listOfNotNull(stLabel, reg.takeIf { it.isNotBlank() }).joinToString(" · ")
+                            ecsDetails += MonitorMetric(
+                                id = "inst_${ecsDetails.size}_info",
+                                label = title,
+                                type = MetricType.STATUS,
+                                currentValue = if (isRun) 1.0 else 0.0,
+                                totalValue = 1.0,
+                                unit = sub,
+                                resetAt = 0,
+                                remainingPercent = null,
+                            )
+                        }
                     }
                 }
             }
@@ -372,6 +403,7 @@ class AliyunCloudAdapter : MonitorAdapter {
                     totalValue = total.coerceAtLeast(running).toDouble(), unit = "台运行",
                     resetAt = 0, remainingPercent = null,
                 )
+                metrics.addAll(ecsDetails)
             }
             return metrics
         }

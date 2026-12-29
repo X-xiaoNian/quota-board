@@ -2,7 +2,8 @@
 
 记录 quota-board 的全部版本迭代。新条目追加在最上方；当前版本号见 `app/build.gradle.kts` 的 `versionCode` / `versionName`。发布新版本时同步更新本文件。
 
-- 1.43（2026-12-29）· versionCode 45 ← 当前
+- 1.44（2026-12-29）· versionCode 46 ← 当前
+- 1.43（2026-12-29）· versionCode 45
 - 1.42（2026-12-29）· versionCode 44
 - 1.41（2026-12-29）· versionCode 43
 - 1.40（2026-12-27）· versionCode 42
@@ -37,6 +38,14 @@
 - v1–v8 内部迭代（2026-12-19）
 
 ---
+
+## 1.44（2026-12-29）
+
+### 阿里云签名彻底修复 + 云实例明细 + 悬浮毛玻璃底部导航栏
+
+- **修复阿里云 ACS3-HMAC-SHA256 签名**：补齐 `CanonicalHeaders` 与 `SignedHeaders` 之间的规范空行，经阿里云真实服务端 `CanonicalRequest` SHA-256 逐位比对通过，彻底解决 `SignatureDoesNotMatch`。
+- **云账户逐台实例明细 & AWS 多区域支持**：AWS 支持逗号分隔多 Region 查询（如 `ap-northeast-1,ap-southeast-1`）；阿里云 ECS 与 AWS EC2 均在详情页「指标明细」逐台列出实例名称、规格（如 `t4g.micro`）、运行状态与所在 Region；修复到期倒计时副标「后重置」为「后到期」，AWS 详情隐藏无意义的空「现金余额」砖。
+- **首页订阅 / 服务器彻底分离 + 毛玻璃底部菜单**：新增悬浮毛玻璃底部导航栏（`FrostedBottomNavBar`，双层柔焦玻璃 + 顶边高光 + 弹性滑动选中胶囊 + 异常红点提醒），将「订阅」与「服务器（云账户 + 节点分块）」独立分区，并配方向感知的滑动 + 淡入淡出过渡动画。
 
 ## 1.43（2026-12-29）
 
