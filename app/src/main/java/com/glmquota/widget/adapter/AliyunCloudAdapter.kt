@@ -56,13 +56,62 @@ class AliyunCloudAdapter : MonitorAdapter {
         val meta = runCatching { JSONObject(metaJson.ifBlank { "{}" }) }.getOrNull() ?: JSONObject()
         val rawRegion = meta.optString("region").trim()
         val manualExpiryAt = meta.optLong("expiryAt", 0L)
+        val manualCreditBalance = meta.optDouble("creditBalance", Double.NaN)
+        val creditBaselineMonth = meta.optString("creditBaselineMonth").trim()
+        val creditBaselineSpent = meta.optDouble("creditBaselineSpent", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it }
         // 阿里云 BSS OpenAPI 官方外网域名为 business.aliyuncs.com（兼容旧版已落库的 bssopenapi.aliyuncs.com）
         val bssHost = if (host.isBlank() || host == "bssopenapi.aliyuncs.com") defaultHost() else host
+        val nowMs = System.currentTimeMillis()
 
         val coupons = rpcGet(bssHost, ACTION_COUPONS, BSS_VERSION, mapOf("EffectiveOrNot" to "true"), key)
         val prepaid = rpcGet(bssHost, ACTION_PREPAID, BSS_VERSION, mapOf("EffectiveOrNot" to "true"), key)
         val redeem = rpcGet(bssHost, ACTION_REDEEM, BSS_VERSION, mapOf("EffectiveOrNot" to "true"), key)
         val balance = rpcGet(bssHost, ACTION_BALANCE, BSS_VERSION, emptyMap(), key)
+
+        // 每日计费与月度账单（GMT+8 阿里云账期）：用于展示日消耗并从手动赠金余额自动扣减
+        val (todayDate, yesterdayDate, currentMonth, yesterdayMonth) = billingDates(nowMs)
+        val yesterdayBill = rpcGet(
+            bssHost, ACTION_ACCOUNT_BILL, BSS_VERSION,
+            mapOf(
+                "BillingCycle" to yesterdayMonth,
+                "Granularity" to "DAILY",
+                "BillingDate" to yesterdayDate,
+                "PageSize" to "100",
+                "PageNum" to "1",
+            ),
+            key,
+        )
+        var dailyBillJson = (yesterdayBill as? RpcResult.Ok)?.body
+        var dailyBillLabel = "昨日计费"
+        val yesterdayAmt = parseBillTotal(dailyBillJson)
+        if (yesterdayAmt == null || yesterdayAmt <= 0.0) {
+            val todayBill = rpcGet(
+                bssHost, ACTION_ACCOUNT_BILL, BSS_VERSION,
+                mapOf(
+                    "BillingCycle" to currentMonth,
+                    "Granularity" to "DAILY",
+                    "BillingDate" to todayDate,
+                    "PageSize" to "100",
+                    "PageNum" to "1",
+                ),
+                key,
+            )
+            val todayBody = (todayBill as? RpcResult.Ok)?.body
+            val todayAmt = parseBillTotal(todayBody)
+            if (todayAmt != null && (yesterdayAmt == null || todayAmt > 0.0)) {
+                dailyBillJson = todayBody
+                dailyBillLabel = "今日计费"
+            }
+        }
+
+        val monthsToQuery = if (!manualCreditBalance.isNaN() && manualCreditBalance >= 0.0 && creditBaselineMonth.isNotBlank()) {
+            billingMonthsBetween(creditBaselineMonth, currentMonth, maxMonths = 12)
+        } else {
+            listOf(currentMonth)
+        }
+        val monthBillJsons = monthsToQuery.mapNotNull { m ->
+            (rpcGet(bssHost, ACTION_BILL_OVERVIEW, BSS_VERSION, mapOf("BillingCycle" to m), key) as? RpcResult.Ok)?.body
+        }
 
         // ECS 查询：先查用户填的 Region（支持逗号多区）；若填错/为空/0台，自动扫常用地域找出真实 ECS
         val (ecsBodies, ecsErr) = fetchEcsSmart(rawRegion, key)
@@ -89,11 +138,16 @@ class AliyunCloudAdapter : MonitorAdapter {
             balanceJson = (balance as? RpcResult.Ok)?.body,
             ecsJson = ecsBodies.firstOrNull(),
             manualExpiryAt = manualExpiryAt,
-            nowMs = System.currentTimeMillis(),
+            nowMs = nowMs,
             prepaidJson = (prepaid as? RpcResult.Ok)?.body,
             redeemJson = (redeem as? RpcResult.Ok)?.body,
             extraEcsJsons = ecsBodies.drop(1),
             diagnostics = diagnostics,
+            dailyBillJson = dailyBillJson,
+            dailyBillLabel = dailyBillLabel,
+            monthBillJsons = monthBillJsons,
+            manualCreditBalance = manualCreditBalance,
+            creditBaselineSpent = creditBaselineSpent,
         )
         if (metrics.isEmpty()) {
             return AdapterResult.Failure("API", "未获取到任何账户或实例信息（检查 RAM 只读权限或手动锚定到期日）")
@@ -182,7 +236,11 @@ class AliyunCloudAdapter : MonitorAdapter {
         const val ACTION_PREPAID = "QueryPrepaidCards"
         const val ACTION_REDEEM = "QueryRedeem"
         const val ACTION_BALANCE = "QueryAccountBalance"
+        const val ACTION_ACCOUNT_BILL = "QueryAccountBill"
+        const val ACTION_BILL_OVERVIEW = "QueryBillOverview"
         const val ACTION_INSTANCES = "DescribeInstances"
+        const val METRIC_DAILY_SPEND = "daily_spend_second"
+        const val METRIC_MONTH_SPEND = "month_spend_second"
         const val DEFAULT_REGION = "cn-hangzhou"
         private val COMMON_ECS_REGIONS = listOf(
             "cn-hangzhou", "cn-shanghai", "cn-beijing", "cn-shenzhen",
@@ -348,7 +406,7 @@ class AliyunCloudAdapter : MonitorAdapter {
                 if (root != null && apiCode.isNotBlank() && !apiCode.equals("Success", ignoreCase = true) &&
                     !body.contains("CashCoupon") && !body.contains("PrepaidCard") &&
                     !body.contains("Redeem") && !body.contains("Instances") &&
-                    !body.contains("AvailableAmount")
+                    !body.contains("AvailableAmount") && !body.contains("\"Items\"")
                 ) {
                     return RpcResult.Err(
                         kindOf(apiCode, 200),
@@ -370,11 +428,85 @@ class AliyunCloudAdapter : MonitorAdapter {
             else -> "API"
         }
 
+        // ── 账单日期与费用解析（纯函数，可单测） ────────────────────────
+
+        data class BillingDates(
+            val todayDate: String,
+            val yesterdayDate: String,
+            val currentMonth: String,
+            val yesterdayMonth: String,
+        )
+
+        /** 阿里云账期按 GMT+8（北京时间）划分：返回今日/昨日 yyyy-MM-dd 及对应 yyyy-MM。 */
+        fun billingDates(nowMs: Long): BillingDates {
+            val tz = TimeZone.getTimeZone("GMT+8")
+            val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = tz }
+            val monthFmt = SimpleDateFormat("yyyy-MM", Locale.US).apply { timeZone = tz }
+            val today = Date(nowMs)
+            val yesterday = Date(nowMs - 86_400_000L)
+            return BillingDates(
+                todayDate = dayFmt.format(today),
+                yesterdayDate = dayFmt.format(yesterday),
+                currentMonth = monthFmt.format(today),
+                yesterdayMonth = monthFmt.format(yesterday),
+            )
+        }
+
+        /** 生成 startMonth..endMonth（含两端，格式 yyyy-MM）的账期列表；非法或跨度过大自动截断到最近 maxMonths 个月。 */
+        fun billingMonthsBetween(startMonth: String, endMonth: String, maxMonths: Int = 12): List<String> {
+            val rx = Regex("^(\\d{4})-(\\d{2})$")
+            val em = rx.matchEntire(endMonth.trim()) ?: return listOf(endMonth)
+            val endY = em.groupValues[1].toInt()
+            val endM = em.groupValues[2].toInt().coerceIn(1, 12)
+            val sm = rx.matchEntire(startMonth.trim()) ?: return listOf(endMonth)
+            val startY = sm.groupValues[1].toInt()
+            val startM = sm.groupValues[2].toInt().coerceIn(1, 12)
+
+            val startIdx = startY * 12 + (startM - 1)
+            val endIdx = endY * 12 + (endM - 1)
+            if (startIdx >= endIdx) return listOf(String.format(Locale.US, "%04d-%02d", endY, endM))
+            val clampedStart = (endIdx - maxMonths + 1).coerceAtLeast(startIdx)
+            val out = ArrayList<String>(endIdx - clampedStart + 1)
+            for (idx in clampedStart..endIdx) {
+                val y = idx / 12
+                val m = (idx % 12) + 1
+                out += String.format(Locale.US, "%04d-%02d", y, m)
+            }
+            return out
+        }
+
+        /**
+         * 解析 QueryAccountBill / QueryBillOverview 响应中的实际消费总额（含优惠券/赠金抵扣）：
+         * 阿里云账单中 PretaxAmount = 原价 - 折扣 - 优惠券抵扣，故实际消耗（含赠金抵扣）= PretaxAmount + DeductedByCoupons。
+         * 返回 null 表示非有效账单 JSON；空数组返回 0.0。
+         */
+        fun parseBillTotal(json: String?): Double? {
+            if (json.isNullOrBlank()) return null
+            return runCatching {
+                val root = JSONObject(json)
+                val data = root.optJSONObject("Data") ?: root
+                val itemsObj = data.optJSONObject("Items")
+                val arr = itemsObj?.optJSONArray("Item")
+                    ?: data.optJSONArray("Items")
+                    ?: return@runCatching null
+                var sum = 0.0
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val pretax = o.optDouble("PretaxAmount", 0.0).let { if (it.isNaN()) 0.0 else it }
+                    val couponDeduct = o.optDouble("DeductedByCoupons", 0.0).let { if (it.isNaN()) 0.0 else it }
+                    val itemSpend = (pretax + couponDeduct).coerceAtLeast(0.0)
+                    sum += itemSpend
+                }
+                sum
+            }.getOrNull()
+        }
+
         // ── 指标解析（纯函数，可单测） ────────────────────────────────
 
         /**
-         * 阿里云 BSS（代金券 / 储值卡 / 兑换券 / 现金余额）+ 多地域 ECS 响应 → 指标列表。
-         * 主指标 expiry_main：各张券/卡 ExpiryTime / ECS ExpiredTime（排除 2999 永久）/ 手动锚定 expiryAt 取最早。
+         * 阿里云 BSS（代金券 / 储值卡 / 兑换券 / 现金余额 / 每日与月度账单）+ 多地域 ECS 响应 → 指标列表。
+         * 主指标 expiry_main：各张券/卡 ExpiryTime / ECS ExpiredTime（排除 2090+ 永久与 PostPaid）/ 手动锚定 expiryAt 取最早。
+         * 赠金余额：优先展示 API 查到的真实卡券余额；若为空且用户手动锚定了赠金金额，则自动扣减起算以来的真实账单消费。
          */
         fun parseMetrics(
             couponJson: String?,
@@ -386,6 +518,11 @@ class AliyunCloudAdapter : MonitorAdapter {
             redeemJson: String? = null,
             extraEcsJsons: List<String> = emptyList(),
             diagnostics: List<Pair<String, String>> = emptyList(),
+            dailyBillJson: String? = null,
+            dailyBillLabel: String = "昨日计费",
+            monthBillJsons: List<String> = emptyList(),
+            manualCreditBalance: Double = Double.NaN,
+            creditBaselineSpent: Double = 0.0,
         ): List<MonitorMetric> {
             val metrics = ArrayList<MonitorMetric>()
 
@@ -447,6 +584,15 @@ class AliyunCloudAdapter : MonitorAdapter {
                     ?.takeIf { it.isNotBlank() }
                     ?: root.optString("AvailableAmount")
                 cash = rawAmt.replace(",", "").toDoubleOrNull() ?: Double.NaN
+            }
+
+            val dailySpend = parseBillTotal(dailyBillJson)
+            val monthTotals = monthBillJsons.mapNotNull { parseBillTotal(it) }
+            val currentMonthSpend = monthTotals.lastOrNull()
+            val spentSinceAnchor = if (monthTotals.isNotEmpty()) {
+                (monthTotals.sum() - creditBaselineSpent.coerceAtLeast(0.0)).coerceAtLeast(0.0)
+            } else {
+                0.0
             }
 
             var running = -1
@@ -517,6 +663,28 @@ class AliyunCloudAdapter : MonitorAdapter {
                 metrics += MonitorMetric(
                     id = "coupon_second", label = "代金券 / 赠金", type = MetricType.AMOUNT,
                     currentValue = couponSum, totalValue = couponSum, unit = "CNY",
+                    resetAt = 0, remainingPercent = null,
+                )
+            } else if (!manualCreditBalance.isNaN() && manualCreditBalance >= 0.0) {
+                val remaining = (manualCreditBalance - spentSinceAnchor).coerceAtLeast(0.0)
+                val label = if (spentSinceAnchor > 0.0) "赠金余额（自动扣减）" else "赠金余额（锚定）"
+                metrics += MonitorMetric(
+                    id = "coupon_second", label = label, type = MetricType.AMOUNT,
+                    currentValue = remaining, totalValue = manualCreditBalance, unit = "CNY",
+                    resetAt = 0, remainingPercent = null,
+                )
+            }
+            if (dailySpend != null) {
+                metrics += MonitorMetric(
+                    id = METRIC_DAILY_SPEND, label = dailyBillLabel, type = MetricType.AMOUNT,
+                    currentValue = dailySpend, totalValue = dailySpend, unit = "CNY",
+                    resetAt = 0, remainingPercent = null,
+                )
+            }
+            if (currentMonthSpend != null) {
+                metrics += MonitorMetric(
+                    id = METRIC_MONTH_SPEND, label = "本月累计", type = MetricType.AMOUNT,
+                    currentValue = currentMonthSpend, totalValue = currentMonthSpend, unit = "CNY",
                     resetAt = 0, remainingPercent = null,
                 )
             }

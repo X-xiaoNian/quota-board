@@ -3,6 +3,7 @@ package com.glmquota.widget
 import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -55,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.glmquota.widget.adapter.AdapterResult
+import com.glmquota.widget.adapter.AliyunCloudAdapter
 import com.glmquota.widget.adapter.MonitorAdapterRegistry
 import com.glmquota.widget.adapter.ServerAgentAdapter
 import com.glmquota.widget.adapter.SourceCategory
@@ -100,6 +102,7 @@ import com.glmquota.widget.ui.rememberReducedMotion
 import java.util.Locale
 import java.text.SimpleDateFormat
 import java.util.Date
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -135,6 +138,13 @@ class MonitorDetailActivity : ComponentActivity() {
     }
 }
 
+private data class LinkedServerNode(
+    val instance: com.glmquota.widget.data.MonitorInstanceEntity,
+    val snapshot: MonitorSnapshotEntity?,
+    val status: MonitorStatusEntity?,
+    val trend24h: List<Float>,
+)
+
 private data class DetailState(
     val exists: Boolean,
     val instance: com.glmquota.widget.data.MonitorInstanceEntity? = null,
@@ -149,6 +159,8 @@ private data class DetailState(
     val forecast: TrendMath.Forecast? = null,
     val history: List<com.glmquota.widget.data.MonitorHistoryEntity> = emptyList(),
     val isTopPinned: Boolean = false,
+    val linkedNodes: List<LinkedServerNode> = emptyList(),
+    val allServerNodes: List<com.glmquota.widget.data.MonitorInstanceEntity> = emptyList(),
 )
 
 @Composable
@@ -162,6 +174,7 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
     var flashTick by remember { mutableStateOf(0) }
     var showRename by remember { mutableStateOf(false) }
     var showCloudAnchor by remember { mutableStateOf(false) }
+    var showLinkNodes by remember { mutableStateOf(false) }
     var showThreshold by remember { mutableStateOf(false) }
     var showReplaceKey by remember { mutableStateOf(false) }
     var showDelete by remember { mutableStateOf(false) }
@@ -212,6 +225,40 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
         val forecast = TrendMath.forecast(heatSamples, now, inst.lowThreshold.toDouble())
         val allMonitors = MonitorRepository.monitors(ctx)
         val isTop = allMonitors.firstOrNull()?.id == id
+        val allServerNodes = if (isCloudInst) {
+            allMonitors.filter { SourceRegistry.byId(it.sourceId)?.category == SourceCategory.SERVER_NODE }
+        } else emptyList()
+        val linkedNodes = if (isCloudInst && allServerNodes.isNotEmpty()) {
+            val meta = runCatching { JSONObject(inst.metaJson.ifBlank { "{}" }) }.getOrNull()
+            val explicitIds = meta?.optJSONArray("linkedNodeIds")?.let { arr ->
+                (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
+            }
+            val matched = if (explicitIds != null) {
+                explicitIds.mapNotNull { nid -> allServerNodes.firstOrNull { it.id == nid } }
+            } else {
+                val instLabels = snap?.metrics().orEmpty()
+                    .filter { it.id.startsWith("inst_") && it.id.endsWith("_info") }
+                    .map { it.label.lowercase(Locale.US) }
+                allServerNodes.filter { srv ->
+                    val srvSnap = MonitorRepository.snapshot(ctx, srv.id)
+                    val hostToken = srvSnap?.level?.substringBefore("·")?.trim()?.lowercase(Locale.US).orEmpty()
+                    val nameToken = srv.name.trim().lowercase(Locale.US)
+                    instLabels.any { lbl ->
+                        (hostToken.length >= 3 && lbl.contains(hostToken)) ||
+                            (nameToken.length >= 3 && lbl.contains(nameToken))
+                    }
+                }
+            }
+            matched.map { srv ->
+                LinkedServerNode(
+                    instance = srv,
+                    snapshot = MonitorRepository.snapshot(ctx, srv.id),
+                    status = MonitorRepository.status(ctx, srv.id),
+                    trend24h = MonitorRepository.trendOf(ctx, srv.id, now - TrendMath.DAY_MS)
+                        .mapNotNull { it.pct?.toFloat() },
+                )
+            }
+        } else emptyList()
         state = DetailState(
             exists = true,
             instance = inst,
@@ -226,6 +273,8 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
             forecast = forecast,
             history = MonitorRepository.historyOf(ctx, id, 20),
             isTopPinned = isTop,
+            linkedNodes = linkedNodes,
+            allServerNodes = allServerNodes,
         )
     }
 
@@ -705,10 +754,26 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
             monitorId = inst.id,
             currentMeta = inst.metaJson,
             primary = primary,
+            snap = snap,
             onDismiss = { showCloudAnchor = false },
             onSaved = {
                 showCloudAnchor = false
-                actionNotice = "锚定信息已更新"
+                actionNotice = "锚定信息已更新，正在重新计算…"
+                render()
+                refresh()
+            },
+        )
+    }
+    if (showLinkNodes) {
+        QBLinkServerNodesDialog(
+            monitorId = inst.id,
+            currentMeta = inst.metaJson,
+            currentlyLinkedIds = state.linkedNodes.map { it.instance.id }.toSet(),
+            allServerNodes = state.allServerNodes,
+            onDismiss = { showLinkNodes = false },
+            onSaved = {
+                showLinkNodes = false
+                actionNotice = "关联服务器节点已更新"
                 render()
             },
         )
@@ -889,7 +954,7 @@ private fun cloudMetricText(m: com.glmquota.widget.data.MonitorMetric): String =
     else -> QuotaFormat.number(m.currentValue.toLong())
 }
 
-// ── 云账户 Hero（CLOUD_ACCOUNT · Phase 2 防反薅） ───────────────────────────
+// ── 云账户 Hero（CLOUD_ACCOUNT · Phase 2 防反薅 + 每日计费自动扣减） ─────────
 
 @Composable
 private fun CloudHero(
@@ -907,6 +972,8 @@ private fun CloudHero(
     val days = primary?.takeIf { it.type == MetricType.DURATION && it.unit == "天" }?.currentValue
     val expired = days != null && days <= 0.0
     val coupon = metric("coupon_second") ?: metric("credit_second")
+    val dailySpend = metric(AliyunCloudAdapter.METRIC_DAILY_SPEND)
+    val monthSpend = metric(AliyunCloudAdapter.METRIC_MONTH_SPEND)
     val balance = metric("balance_second")
     val instances = metric("instances_second")
     val bigTone = when {
@@ -914,6 +981,17 @@ private fun CloudHero(
         expired || (days ?: 999.0) <= QBFluid.EXPIRY_ALERT_AT -> qb.err
         (days ?: 999.0) <= QBFluid.EXPIRY_CAUTION_AT -> qb.warn
         else -> qb.ink
+    }
+    val deductSummary = buildString {
+        if (coupon != null && coupon.totalValue > coupon.currentValue + 0.005) {
+            val deducted = (coupon.totalValue - coupon.currentValue).coerceAtLeast(0.0)
+            append("锚定 ${QuotaFormat.moneyUnit(coupon.unit, coupon.totalValue)} − 已扣 ${QuotaFormat.moneyUnit(coupon.unit, deducted)}")
+        }
+        if (coupon != null && coupon.currentValue > 0.0 && dailySpend != null && dailySpend.currentValue > 0.0) {
+            val estDays = (coupon.currentValue / dailySpend.currentValue).toInt().coerceAtLeast(0)
+            if (isNotEmpty()) append(" · ")
+            append("按日均约剩 $estDays 天")
+        }
     }
 
     QBElevatedCard(
@@ -949,6 +1027,10 @@ private fun CloudHero(
                     fontSize = 12.sp,
                 )
             }
+            if (deductSummary.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(deductSummary, color = qb.secondary, fontSize = 11.sp)
+            }
             Spacer(Modifier.height(QB.Space.s4))
             Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
                 QBStatTile(
@@ -979,6 +1061,25 @@ private fun CloudHero(
                     )
                 }
             }
+            if (dailySpend != null || monthSpend != null) {
+                Spacer(Modifier.height(QB.Space.s2))
+                Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                    dailySpend?.let { ds ->
+                        QBStatTile(
+                            label = ds.label.ifBlank { "昨日计费" },
+                            value = QuotaFormat.moneyUnit(ds.unit, ds.currentValue),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    monthSpend?.let { ms ->
+                        QBStatTile(
+                            label = "本月累计",
+                            value = QuotaFormat.moneyUnit(ms.unit, ms.currentValue),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
             if (balance != null) {
                 Spacer(Modifier.height(QB.Space.s2))
                 QBStatTile(
@@ -991,20 +1092,290 @@ private fun CloudHero(
     }
 }
 
-/** 云账户锚定编辑（Phase 2 · 手动到期日 / 赠金余额，写入 metaJson，密钥不动）。 */
+/** 云账户关联的 qb-agent 服务器节点实时负载与 24h 趋势卡片（方案 A）。 */
+@Composable
+private fun CloudLinkedNodesSection(
+    linkedNodes: List<LinkedServerNode>,
+    hasAnyServerNode: Boolean,
+    reduced: Boolean,
+    onOpenNode: (String) -> Unit,
+    onManageLinks: () -> Unit,
+    onAddServerNode: () -> Unit,
+) {
+    val qb = LocalQBColors.current
+    QBSectionCard {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                "实例监控（CPU / 内存 / 磁盘 / 网络）",
+                color = qb.ink,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                if (linkedNodes.isEmpty() && !hasAnyServerNode) "+ 部署探针" else "关联节点",
+                color = qb.brand,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(qb.brandSoft)
+                    .clickable {
+                        if (linkedNodes.isEmpty() && !hasAnyServerNode) onAddServerNode() else onManageLinks()
+                    }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            )
+        }
+        Spacer(Modifier.height(QB.Space.s3))
+
+        if (linkedNodes.isEmpty()) {
+            Text(
+                "关联服务器上的轻量 qb-agent 探针后，这里会直接展示每台实例的 CPU、内存、磁盘、实时网速与 24h 负载折线图。",
+                color = qb.muted,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+            )
+            Spacer(Modifier.height(QB.Space.s3))
+            Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                if (hasAnyServerNode) {
+                    QBPrimaryButton(
+                        text = "关联已有节点",
+                        modifier = Modifier.weight(1f),
+                        height = 40.dp,
+                    ) { onManageLinks() }
+                    QBSecondaryButton(
+                        text = "新增节点",
+                        modifier = Modifier.weight(1f),
+                        height = 40.dp,
+                    ) { onAddServerNode() }
+                } else {
+                    QBPrimaryButton(
+                        text = "添加服务器节点（qb-agent）",
+                        modifier = Modifier.fillMaxWidth(),
+                        height = 42.dp,
+                    ) { onAddServerNode() }
+                }
+            }
+            return@QBSectionCard
+        }
+
+        linkedNodes.forEachIndexed { idx, node ->
+            if (idx > 0) Spacer(Modifier.height(QB.Space.s3))
+            val mList = node.snapshot?.metrics().orEmpty()
+            fun sm(id: String) = mList.firstOrNull { it.id == id }
+            val mem = sm(ServerAgentAdapter.METRIC_MEM)
+            val cpu = sm(ServerAgentAdapter.METRIC_CPU)
+            val disk = sm(ServerAgentAdapter.METRIC_DISK_ROOT)
+            val net = sm(ServerAgentAdapter.METRIC_NET)
+            val load = sm(ServerAgentAdapter.METRIC_LOAD)
+            val rtt = sm(ServerAgentAdapter.METRIC_RTT)
+            val failed = node.status?.phase == MonitorStatusEntity.PHASE_FAIL
+            val memLoadState = mem?.remainingPercent?.let { QBFluid.loadStateOf(it) }
+            val nodeChipState = when {
+                !node.instance.enabled -> QBState.FAIL
+                failed -> QBState.WARN
+                memLoadState == QBFluid.FluidState.ALERT -> QBState.WARN
+                memLoadState == QBFluid.FluidState.CAUTION -> QBState.LOW
+                else -> QBState.OK
+            }
+            val nodeChipLabel = when {
+                !node.instance.enabled -> "已停用"
+                failed -> "离线"
+                memLoadState == QBFluid.FluidState.ALERT -> "高负载"
+                memLoadState == QBFluid.FluidState.CAUTION -> "偏高"
+                node.snapshot != null -> rtt?.currentValue?.takeIf { it > 0 }?.let { "${it.roundToInt()} ms" } ?: "在线"
+                else -> "待刷新"
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(QB.Radius.input))
+                    .background(qb.tile)
+                    .border(1.dp, qb.stroke, RoundedCornerShape(QB.Radius.input))
+                    .qbPressable(haptic = true) { onOpenNode(node.instance.id) }
+                    .padding(QB.Space.s3),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    QBBrandBadge(node.instance.sourceId, size = 28.dp)
+                    Spacer(Modifier.width(QB.Space.s2))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            node.instance.name,
+                            color = qb.ink,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        node.snapshot?.level?.takeIf { it.isNotBlank() }?.let { lv ->
+                            Text(lv, color = qb.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Spacer(Modifier.width(QB.Space.s2))
+                    QBStatusChip(state = nodeChipState, label = nodeChipLabel)
+                    Spacer(Modifier.width(6.dp))
+                    Text("›", color = qb.muted, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                }
+
+                Spacer(Modifier.height(QB.Space.s3))
+                ServerLoadBar("内存", mem, low = node.instance.lowThreshold, failed = failed, showQuantity = true, reduced = reduced)
+                Spacer(Modifier.height(6.dp))
+                ServerLoadBar("CPU", cpu, low = node.instance.lowThreshold, failed = failed, showQuantity = false, reduced = reduced)
+                disk?.let {
+                    Spacer(Modifier.height(6.dp))
+                    ServerLoadBar("磁盘 /", it, low = node.instance.lowThreshold, failed = failed, showQuantity = true, reduced = reduced)
+                }
+                Spacer(Modifier.height(QB.Space.s2))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(QB.Space.s3),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        "Load ${serverTileValue(load)}",
+                        color = qb.secondary,
+                        fontSize = 11.sp,
+                    )
+                    Text(
+                        "网速 ${serverTileValue(net)}",
+                        color = qb.secondary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (node.trend24h.size >= 2) {
+                    Spacer(Modifier.height(QB.Space.s2))
+                    val stroke = when (QBFluid.loadStateOf(node.trend24h.last().toDouble())) {
+                        QBFluid.FluidState.ALERT -> qb.err
+                        QBFluid.FluidState.CAUTION -> qb.warn
+                        else -> QBFluid.healthy.end
+                    }
+                    QBSparkline(
+                        points = node.trend24h,
+                        stroke = stroke,
+                        fill = true,
+                        modifier = Modifier.height(38.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 关联服务器节点多选对话框：将已有 qb-agent 节点绑定到当前云账户。 */
+@Composable
+private fun QBLinkServerNodesDialog(
+    monitorId: String,
+    currentMeta: String,
+    currentlyLinkedIds: Set<String>,
+    allServerNodes: List<com.glmquota.widget.data.MonitorInstanceEntity>,
+    onDismiss: () -> Unit,
+    onSaved: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val qb = LocalQBColors.current
+    var selected by remember { mutableStateOf(currentlyLinkedIds) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        val shape = RoundedCornerShape(QB.Radius.xl)
+        Column(
+            modifier = Modifier
+                .clip(shape)
+                .background(qb.surfaceElevated)
+                .border(1.dp, qb.stroke, shape)
+                .padding(QB.Space.s5),
+        ) {
+            Text("关联服务器节点", color = qb.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "勾选属于此云账户的 qb-agent 节点，详情页将直接嵌入实时指标与趋势图。",
+                color = qb.muted,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+            )
+            Spacer(Modifier.height(QB.Space.s3))
+            if (allServerNodes.isEmpty()) {
+                Text("暂无已添加的 qb-agent 服务器节点。", color = qb.muted, fontSize = 13.sp)
+            } else {
+                allServerNodes.forEach { node ->
+                    val checked = node.id in selected
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .clip(RoundedCornerShape(QB.Radius.input))
+                            .background(if (checked) qb.brandSoft else qb.tile)
+                            .border(1.dp, if (checked) qb.brand else qb.stroke, RoundedCornerShape(QB.Radius.input))
+                            .clickable {
+                                selected = if (checked) selected - node.id else selected + node.id
+                            }
+                            .padding(horizontal = QB.Space.s3, vertical = 10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(if (checked) qb.brand else qb.stroke),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (checked) QBIcon(id = R.drawable.ic_qb_check, tint = Color.White, size = 11.dp)
+                        }
+                        Spacer(Modifier.width(QB.Space.s2))
+                        Column(Modifier.weight(1f)) {
+                            Text(node.name, color = qb.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(node.host, color = qb.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(QB.Space.s4))
+            Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                QBSecondaryButton(
+                    text = stringResource(R.string.action_cancel),
+                    modifier = Modifier.weight(1f),
+                    height = 44.dp,
+                ) { onDismiss() }
+                QBPrimaryButton(
+                    text = "保存",
+                    modifier = Modifier.weight(1f),
+                    height = 44.dp,
+                ) {
+                    val json = JSONObject(if (currentMeta.isBlank()) "{}" else currentMeta)
+                    val arr = JSONArray()
+                    selected.forEach { arr.put(it) }
+                    json.put("linkedNodeIds", arr)
+                    MonitorRepository.setMetaJson(ctx, monitorId, json.toString())
+                    onSaved()
+                }
+            }
+        }
+    }
+}
+
+/** 云账户锚定编辑（Phase 2 · 手动到期日 / 赠金余额 / 阿里云起算基线，写入 metaJson，密钥不动）。 */
 @Composable
 private fun QBCloudAnchorDialog(
     sourceId: String,
     monitorId: String,
     currentMeta: String,
     primary: com.glmquota.widget.data.MonitorMetric?,
+    snap: MonitorSnapshotEntity?,
     onDismiss: () -> Unit,
     onSaved: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val qb = LocalQBColors.current
     val spec = SourceRegistry.byId(sourceId)
+    val isAliyun = sourceId == "aliyun_cloud"
     val base = JSONObject(if (currentMeta.isBlank()) "{}" else currentMeta)
+    val initialCreditStr = base.optDouble("creditBalance", Double.NaN).let { if (it.isNaN()) "" else it.toString() }
+    val initialAnchorDate = base.optString("creditAnchorDate", "")
     var expiry by remember {
         mutableStateOf(
             base.optLong("expiryAt", 0L).takeIf { it > 0 }
@@ -1012,22 +1383,53 @@ private fun QBCloudAnchorDialog(
                 ?: "",
         )
     }
-    var credit by remember { mutableStateOf(base.optDouble("creditBalance", Double.NaN).let { if (it.isNaN()) "" else it.toString() }) }
+    var credit by remember { mutableStateOf(initialCreditStr) }
+    var anchorDate by remember { mutableStateOf(initialAnchorDate) }
     var error by remember { mutableStateOf<String?>(null) }
     val hint = primary?.resetAt?.takeIf { it > 0 }
         ?.let { "当前锚定到期日：" + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(it)) }
-        ?: "未手动锚定，将尝试从厂商 API 自动获取到期日"
+        ?: "未手动锚定，可自定义到期日与赠金余额"
 
     fun save() {
         val date = if (expiry.isBlank()) null else parseCloudDate(expiry.trim())
         if (expiry.isNotBlank() && date == null) {
-            error = "日期格式应为 yyyy-MM-dd，例如 2030-01-01"
+            error = "到期日期格式应为 yyyy-MM-dd，例如 2027-06-30"
+            return
+        }
+        val trimmedAnchor = anchorDate.trim()
+        if (isAliyun && trimmedAnchor.isNotBlank() && parseCloudDate(trimmedAnchor) == null) {
+            error = "起算日期格式应为 yyyy-MM-dd，例如 2026-12-01"
             return
         }
         val json = JSONObject(if (currentMeta.isBlank()) "{}" else currentMeta)
         if (date != null && date > 0) json.put("expiryAt", date) else json.remove("expiryAt")
         val cb = credit.trim().toDoubleOrNull()
-        if (cb != null && cb >= 0.0) json.put("creditBalance", cb) else json.remove("creditBalance")
+        if (cb != null && cb >= 0.0) {
+            json.put("creditBalance", cb)
+            if (isAliyun) {
+                val dates = AliyunCloudAdapter.billingDates(System.currentTimeMillis())
+                val creditChanged = credit.trim() != initialCreditStr.trim()
+                val anchorChanged = trimmedAnchor != initialAnchorDate.trim()
+                val hasBaseline = json.optString("creditBaselineMonth").isNotBlank()
+                if (creditChanged || anchorChanged || !hasBaseline) {
+                    val effectiveDate = trimmedAnchor.ifBlank { dates.todayDate }
+                    val month = effectiveDate.take(7)
+                    val curMonthSpend = snap?.metrics()
+                        ?.firstOrNull { it.id == AliyunCloudAdapter.METRIC_MONTH_SPEND }
+                        ?.currentValue ?: 0.0
+                    json.put("creditAnchorDate", effectiveDate)
+                    json.put("creditBaselineMonth", month)
+                    // 若设为某月 1 号（或历史月份），基线消耗为 0，整月起扣；设为今天则以当前月已产生费用作基线，从此刻起扣
+                    val baselineSpent = if (effectiveDate == dates.todayDate) curMonthSpend else 0.0
+                    json.put("creditBaselineSpent", baselineSpent)
+                }
+            }
+        } else {
+            json.remove("creditBalance")
+            json.remove("creditAnchorDate")
+            json.remove("creditBaselineMonth")
+            json.remove("creditBaselineSpent")
+        }
         MonitorRepository.setMetaJson(ctx, monitorId, json.toString())
         onSaved()
     }
@@ -1054,7 +1456,7 @@ private fun QBCloudAnchorDialog(
                 textStyle = TextStyle(color = qb.ink, fontSize = 14.sp),
                 cursorBrush = SolidColor(qb.brand),
                 decorationBox = { inner ->
-                    if (expiry.isEmpty()) Text("2030-01-01", color = qb.caption, fontSize = 13.sp)
+                    if (expiry.isEmpty()) Text("2027-06-30", color = qb.caption, fontSize = 13.sp)
                     inner()
                 },
                 modifier = Modifier
@@ -1065,16 +1467,20 @@ private fun QBCloudAnchorDialog(
                     .padding(horizontal = QB.Space.s3, vertical = 10.dp),
             )
             Spacer(Modifier.height(QB.Space.s2))
-            Text("赠金余额", color = qb.muted, fontSize = 11.sp)
+            Text(
+                if (isAliyun) "赠金余额（CNY · 将按阿里云账单自动扣减）" else "赠金余额（USD）",
+                color = qb.muted,
+                fontSize = 11.sp,
+            )
             Spacer(Modifier.height(4.dp))
             BasicTextField(
                 value = credit,
-                onValueChange = { credit = it; error = null },
+                onValueChange = { credit = it.filter { ch -> ch.isDigit() || ch == '.' }; error = null },
                 singleLine = true,
                 textStyle = TextStyle(color = qb.ink, fontSize = 14.sp),
                 cursorBrush = SolidColor(qb.brand),
                 decorationBox = { inner ->
-                    if (credit.isEmpty()) Text("0.00", color = qb.caption, fontSize = 13.sp)
+                    if (credit.isEmpty()) Text("300.00", color = qb.caption, fontSize = 13.sp)
                     inner()
                 },
                 modifier = Modifier
@@ -1084,6 +1490,28 @@ private fun QBCloudAnchorDialog(
                     .border(1.dp, qb.stroke, RoundedCornerShape(QB.Radius.input))
                     .padding(horizontal = QB.Space.s3, vertical = 10.dp),
             )
+            if (isAliyun) {
+                Spacer(Modifier.height(QB.Space.s2))
+                Text("起算日期（yyyy-MM-dd，留空 = 今天当前余额起扣）", color = qb.muted, fontSize = 11.sp)
+                Spacer(Modifier.height(4.dp))
+                BasicTextField(
+                    value = anchorDate,
+                    onValueChange = { anchorDate = it; error = null },
+                    singleLine = true,
+                    textStyle = TextStyle(color = qb.ink, fontSize = 14.sp),
+                    cursorBrush = SolidColor(qb.brand),
+                    decorationBox = { inner ->
+                        if (anchorDate.isEmpty()) Text("留空则从今天起扣减后续账单", color = qb.caption, fontSize = 12.sp)
+                        inner()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(QB.Radius.input))
+                        .background(qb.inputBg)
+                        .border(1.dp, qb.stroke, RoundedCornerShape(QB.Radius.input))
+                        .padding(horizontal = QB.Space.s3, vertical = 10.dp),
+                )
+            }
             error?.let { msg ->
                 Spacer(Modifier.height(QB.Space.s2))
                 Text(msg, color = qb.err, fontSize = 12.sp, lineHeight = 17.sp)

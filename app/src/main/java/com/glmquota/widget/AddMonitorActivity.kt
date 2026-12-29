@@ -838,7 +838,18 @@ private fun buildCloudMetaJson(st: WizardState): String {
     val region = st.region.trim().ifBlank { defaultRegionOf(st.sourceId) }
     obj.put("region", region)
     parseDateToMillis(st.expiryDate)?.let { ms -> obj.put("expiryAt", ms) }
-    st.creditBalance.trim().toDoubleOrNull()?.let { b -> obj.put("creditBalance", b) }
+    st.creditBalance.trim().toDoubleOrNull()?.let { b ->
+        obj.put("creditBalance", b)
+        if (st.sourceId == "aliyun_cloud") {
+            val dates = AliyunCloudAdapter.billingDates(System.currentTimeMillis())
+            val curMonthSpend = st.preview?.metrics
+                ?.firstOrNull { it.id == AliyunCloudAdapter.METRIC_MONTH_SPEND }
+                ?.currentValue ?: 0.0
+            obj.put("creditAnchorDate", dates.todayDate)
+            obj.put("creditBaselineMonth", dates.currentMonth)
+            obj.put("creditBaselineSpent", curMonthSpend)
+        }
+    }
     if (st.sourceId == "aws_cloud" && st.freeTier) obj.put("freeTier", true)
     return obj.toString()
 }

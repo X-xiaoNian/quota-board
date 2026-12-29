@@ -211,4 +211,61 @@ class AliyunCloudAdapterTest {
         assertTrue(metrics.none { it.id == "expiry_main" })
         assertTrue(metrics.any { it.id == "instances_second" && it.currentValue == 1.0 })
     }
+
+    @Test
+    fun `parseBillTotal 同时计入应付金额与优惠券抵扣`() {
+        val billJson = """
+            {"Code":"Success","Data":{"BillingCycle":"2026-12","Items":{"Item":[
+              {"PretaxAmount":0.0,"DeductedByCoupons":1.85,"Currency":"CNY"},
+              {"PretaxAmount":0.45,"DeductedByCoupons":0.0,"Currency":"CNY"}
+            ]}}}
+        """.trimIndent()
+        assertEquals(2.30, AliyunCloudAdapter.parseBillTotal(billJson) ?: -1.0, 1e-6)
+        assertEquals(0.0, AliyunCloudAdapter.parseBillTotal("""{"Data":{"Items":{"Item":[]}}}""") ?: -1.0, 1e-6)
+        assertNull(AliyunCloudAdapter.parseBillTotal("not-json"))
+    }
+
+    @Test
+    fun `billingMonthsBetween 跨年生成与上限截断`() {
+        assertEquals(
+            listOf("2026-11", "2026-12", "2027-01", "2027-02"),
+            AliyunCloudAdapter.billingMonthsBetween("2026-11", "2027-02"),
+        )
+        assertEquals(
+            listOf("2027-01", "2027-02"),
+            AliyunCloudAdapter.billingMonthsBetween("2025-01", "2027-02", maxMonths = 2),
+        )
+        assertEquals(
+            listOf("2026-12"),
+            AliyunCloudAdapter.billingMonthsBetween("2026-12", "2026-12"),
+        )
+    }
+
+    @Test
+    fun `手动赠金余额按账单自动扣减并产出日计费与月累计`() {
+        val dailyBill = """{"Code":"Success","Data":{"Items":{"Item":[{"PretaxAmount":0.0,"DeductedByCoupons":2.40}]}}}"""
+        val month1Bill = """{"Code":"Success","Data":{"Items":{"Item":[{"PretaxAmount":10.0,"DeductedByCoupons":20.0}]}}}"""
+        val month2Bill = """{"Code":"Success","Data":{"Items":{"Item":[{"PretaxAmount":5.0,"DeductedByCoupons":7.5}]}}}"""
+        // 锚定 300 元，基线时已消费 10 元，跨两月共消费 30 + 12.5 = 42.5 元 → 扣减 32.5 元 → 剩余 267.5 元
+        val metrics = AliyunCloudAdapter.parseMetrics(
+            couponJson = """{"Code":"Success","Data":{"CashCoupon":[]}}""",
+            balanceJson = """{"Code":"Success","Data":{"AvailableAmount":"0.00"}}""",
+            ecsJson = null,
+            manualExpiryAt = now + 90 * 86_400_000L,
+            nowMs = now,
+            dailyBillJson = dailyBill,
+            dailyBillLabel = "昨日计费",
+            monthBillJsons = listOf(month1Bill, month2Bill),
+            manualCreditBalance = 300.0,
+            creditBaselineSpent = 10.0,
+        )
+        val coupon = metrics.firstOrNull { it.id == "coupon_second" }
+        assertEquals(267.5, coupon?.currentValue ?: -1.0, 1e-6)
+        assertEquals(300.0, coupon?.totalValue ?: -1.0, 1e-6)
+        val daily = metrics.firstOrNull { it.id == AliyunCloudAdapter.METRIC_DAILY_SPEND }
+        assertEquals(2.40, daily?.currentValue ?: -1.0, 1e-6)
+        assertEquals("昨日计费", daily?.label)
+        val monthly = metrics.firstOrNull { it.id == AliyunCloudAdapter.METRIC_MONTH_SPEND }
+        assertEquals(12.5, monthly?.currentValue ?: -1.0, 1e-6)
+    }
 }
