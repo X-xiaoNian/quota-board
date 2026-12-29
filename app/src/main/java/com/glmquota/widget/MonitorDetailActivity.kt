@@ -1073,7 +1073,7 @@ private fun CloudHero(
                     }
                     monthSpend?.let { ms ->
                         QBStatTile(
-                            label = "本月累计",
+                            label = ms.label.ifBlank { "本月累计" },
                             value = QuotaFormat.moneyUnit(ms.unit, ms.currentValue),
                             modifier = Modifier.weight(1f),
                         )
@@ -1227,7 +1227,7 @@ private fun CloudLinkedNodesSection(
                 ServerLoadBar("CPU", cpu, low = node.instance.lowThreshold, failed = failed, showQuantity = false, reduced = reduced)
                 disk?.let {
                     Spacer(Modifier.height(6.dp))
-                    ServerLoadBar("磁盘 /", it, low = node.instance.lowThreshold, failed = failed, showQuantity = true, reduced = reduced)
+                    ServerLoadBar("磁盘", it, low = node.instance.lowThreshold, failed = failed, showQuantity = true, reduced = reduced)
                 }
                 Spacer(Modifier.height(QB.Space.s2))
                 Row(
@@ -1373,9 +1373,11 @@ private fun QBCloudAnchorDialog(
     val qb = LocalQBColors.current
     val spec = SourceRegistry.byId(sourceId)
     val isAliyun = sourceId == "aliyun_cloud"
+    val isAws = sourceId == "aws_cloud"
     val base = JSONObject(if (currentMeta.isBlank()) "{}" else currentMeta)
     val initialCreditStr = base.optDouble("creditBalance", Double.NaN).let { if (it.isNaN()) "" else it.toString() }
     val initialAnchorDate = base.optString("creditAnchorDate", "")
+    val initialDailyCost = base.optDouble("dailyCost", Double.NaN).let { if (it.isNaN() || it <= 0.0) "" else it.toString() }
     var expiry by remember {
         mutableStateOf(
             base.optLong("expiryAt", 0L).takeIf { it > 0 }
@@ -1385,6 +1387,7 @@ private fun QBCloudAnchorDialog(
     }
     var credit by remember { mutableStateOf(initialCreditStr) }
     var anchorDate by remember { mutableStateOf(initialAnchorDate) }
+    var dailyCost by remember { mutableStateOf(initialDailyCost) }
     var error by remember { mutableStateOf<String?>(null) }
     val hint = primary?.resetAt?.takeIf { it > 0 }
         ?.let { "当前锚定到期日：" + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(it)) }
@@ -1397,7 +1400,8 @@ private fun QBCloudAnchorDialog(
             return
         }
         val trimmedAnchor = anchorDate.trim()
-        if (isAliyun && trimmedAnchor.isNotBlank() && parseCloudDate(trimmedAnchor) == null) {
+        val parsedAnchorMs = if (trimmedAnchor.isBlank()) null else parseCloudDate(trimmedAnchor)
+        if (trimmedAnchor.isNotBlank() && parsedAnchorMs == null) {
             error = "起算日期格式应为 yyyy-MM-dd，例如 2026-12-01"
             return
         }
@@ -1406,10 +1410,10 @@ private fun QBCloudAnchorDialog(
         val cb = credit.trim().toDoubleOrNull()
         if (cb != null && cb >= 0.0) {
             json.put("creditBalance", cb)
+            val creditChanged = credit.trim() != initialCreditStr.trim()
+            val anchorChanged = trimmedAnchor != initialAnchorDate.trim()
             if (isAliyun) {
                 val dates = AliyunCloudAdapter.billingDates(System.currentTimeMillis())
-                val creditChanged = credit.trim() != initialCreditStr.trim()
-                val anchorChanged = trimmedAnchor != initialAnchorDate.trim()
                 val hasBaseline = json.optString("creditBaselineMonth").isNotBlank()
                 if (creditChanged || anchorChanged || !hasBaseline) {
                     val effectiveDate = trimmedAnchor.ifBlank { dates.todayDate }
@@ -1423,12 +1427,25 @@ private fun QBCloudAnchorDialog(
                     val baselineSpent = if (effectiveDate == dates.todayDate) curMonthSpend else 0.0
                     json.put("creditBaselineSpent", baselineSpent)
                 }
+            } else if (isAws) {
+                val hasAnchor = json.optLong("creditAnchorAt", 0L) > 0L
+                if (creditChanged || anchorChanged || !hasAnchor) {
+                    val anchorMs = parsedAnchorMs ?: System.currentTimeMillis()
+                    json.put("creditAnchorAt", anchorMs)
+                    if (trimmedAnchor.isNotBlank()) json.put("creditAnchorDate", trimmedAnchor)
+                    else json.remove("creditAnchorDate")
+                }
             }
         } else {
             json.remove("creditBalance")
+            json.remove("creditAnchorAt")
             json.remove("creditAnchorDate")
             json.remove("creditBaselineMonth")
             json.remove("creditBaselineSpent")
+        }
+        if (isAws) {
+            val dc = dailyCost.trim().toDoubleOrNull()
+            if (dc != null && dc > 0.0) json.put("dailyCost", dc) else json.remove("dailyCost")
         }
         MonitorRepository.setMetaJson(ctx, monitorId, json.toString())
         onSaved()
@@ -1468,7 +1485,7 @@ private fun QBCloudAnchorDialog(
             )
             Spacer(Modifier.height(QB.Space.s2))
             Text(
-                if (isAliyun) "赠金余额（CNY · 将按阿里云账单自动扣减）" else "赠金余额（USD）",
+                if (isAliyun) "赠金余额（CNY · 将按阿里云账单自动扣减）" else "赠金余额（USD · 将按日费自动扣减）",
                 color = qb.muted,
                 fontSize = 11.sp,
             )
@@ -1480,7 +1497,7 @@ private fun QBCloudAnchorDialog(
                 textStyle = TextStyle(color = qb.ink, fontSize = 14.sp),
                 cursorBrush = SolidColor(qb.brand),
                 decorationBox = { inner ->
-                    if (credit.isEmpty()) Text("300.00", color = qb.caption, fontSize = 13.sp)
+                    if (credit.isEmpty()) Text(if (isAliyun) "300.00" else "100.00", color = qb.caption, fontSize = 13.sp)
                     inner()
                 },
                 modifier = Modifier
@@ -1490,18 +1507,38 @@ private fun QBCloudAnchorDialog(
                     .border(1.dp, qb.stroke, RoundedCornerShape(QB.Radius.input))
                     .padding(horizontal = QB.Space.s3, vertical = 10.dp),
             )
-            if (isAliyun) {
+            Spacer(Modifier.height(QB.Space.s2))
+            Text("起算日期（yyyy-MM-dd，留空 = 今天当前余额起扣）", color = qb.muted, fontSize = 11.sp)
+            Spacer(Modifier.height(4.dp))
+            BasicTextField(
+                value = anchorDate,
+                onValueChange = { anchorDate = it; error = null },
+                singleLine = true,
+                textStyle = TextStyle(color = qb.ink, fontSize = 14.sp),
+                cursorBrush = SolidColor(qb.brand),
+                decorationBox = { inner ->
+                    if (anchorDate.isEmpty()) Text("留空则从今天起按日扣减", color = qb.caption, fontSize = 12.sp)
+                    inner()
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(QB.Radius.input))
+                    .background(qb.inputBg)
+                    .border(1.dp, qb.stroke, RoundedCornerShape(QB.Radius.input))
+                    .padding(horizontal = QB.Space.s3, vertical = 10.dp),
+            )
+            if (isAws) {
                 Spacer(Modifier.height(QB.Space.s2))
-                Text("起算日期（yyyy-MM-dd，留空 = 今天当前余额起扣）", color = qb.muted, fontSize = 11.sp)
+                Text("每日费用（USD/天，留空 = 按运行中 EC2 规格自动估算）", color = qb.muted, fontSize = 11.sp)
                 Spacer(Modifier.height(4.dp))
                 BasicTextField(
-                    value = anchorDate,
-                    onValueChange = { anchorDate = it; error = null },
+                    value = dailyCost,
+                    onValueChange = { dailyCost = it.filter { ch -> ch.isDigit() || ch == '.' }; error = null },
                     singleLine = true,
                     textStyle = TextStyle(color = qb.ink, fontSize = 14.sp),
                     cursorBrush = SolidColor(qb.brand),
                     decorationBox = { inner ->
-                        if (anchorDate.isEmpty()) Text("留空则从今天起扣减后续账单", color = qb.caption, fontSize = 12.sp)
+                        if (dailyCost.isEmpty()) Text("留空自动估算，如 0.76", color = qb.caption, fontSize = 12.sp)
                         inner()
                     },
                     modifier = Modifier
@@ -1578,13 +1615,13 @@ private fun ServerHero(
             ServerLoadBar("CPU", cpu, low = low, failed = failed, showQuantity = false, reduced = reduced)
             disk?.let {
                 Spacer(Modifier.height(QB.Space.s2))
-                ServerLoadBar("磁盘 /", it, low = low, failed = failed, showQuantity = true, reduced = reduced)
+                ServerLoadBar("磁盘", it, low = low, failed = failed, showQuantity = true, reduced = reduced)
             }
             Spacer(Modifier.height(QB.Space.s4))
             Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
                 QBStatTile(label = "内存用量", value = serverQuantity(mem), modifier = Modifier.weight(1f))
                 QBStatTile(label = "Swap", value = serverQuantity(swap), modifier = Modifier.weight(1f))
-                QBStatTile(label = "磁盘 /", value = serverQuantity(disk), modifier = Modifier.weight(1f))
+                QBStatTile(label = "磁盘", value = serverQuantity(disk), modifier = Modifier.weight(1f))
             }
             Spacer(Modifier.height(QB.Space.s2))
             Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {

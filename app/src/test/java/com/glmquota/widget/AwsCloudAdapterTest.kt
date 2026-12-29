@@ -179,4 +179,38 @@ class AwsCloudAdapterTest {
         assertEquals(312.5, u?.used ?: -1.0, 1e-6)
         assertEquals(750.0, u?.limit ?: -1.0, 1e-6)
     }
+
+    @Test
+    fun `estimateDailyCostUsd 按运行中EC2规格与公网IP估算日费并忽略关机实例`() {
+        val details = listOf(
+            AwsCloudAdapter.InstanceDetail("i-1", "a", "t4g.micro", "running", "ap-northeast-1", hasPublicIp = true),
+            AwsCloudAdapter.InstanceDetail("i-2", "b", "t4g.micro", "running", "ap-northeast-1", hasPublicIp = true),
+            AwsCloudAdapter.InstanceDetail("i-3", "c", "t4g.micro", "stopped", "ap-northeast-1", hasPublicIp = true),
+        )
+        val daily = AwsCloudAdapter.estimateDailyCostUsd(details)
+        // 每台东京 t4g.micro + 公网 IPv4 = (0.0084 * 1.28 + 0.005) * 24 ≈ 0.378048 USD/天，2 台 ≈ 0.756 USD/天
+        assertEquals(2.0 * (0.0084 * 1.28 + 0.005) * 24.0, daily, 1e-6)
+    }
+
+    @Test
+    fun `appendCreditAndCostMetrics 按天数自动扣减AWS赠金并产出日费与月费`() {
+        val out = ArrayList<com.glmquota.widget.data.MonitorMetric>()
+        val anchorAt = now - 10L * 86_400_000L // 10 天前
+        AwsCloudAdapter.appendCreditAndCostMetrics(
+            metrics = out,
+            creditBalance = 100.0,
+            creditAnchorAt = anchorAt,
+            effectiveDailyCost = 0.75,
+            isManualDaily = false,
+            nowMs = now,
+        )
+        val credit = out.firstOrNull { it.id == "credit_second" }
+        assertEquals(92.5, credit?.currentValue ?: -1.0, 1e-6)
+        assertEquals(100.0, credit?.totalValue ?: -1.0, 1e-6)
+        val daily = out.firstOrNull { it.id == com.glmquota.widget.adapter.AliyunCloudAdapter.METRIC_DAILY_SPEND }
+        assertEquals(0.75, daily?.currentValue ?: -1.0, 1e-6)
+        assertEquals("估算日费", daily?.label)
+        val monthly = out.firstOrNull { it.id == com.glmquota.widget.adapter.AliyunCloudAdapter.METRIC_MONTH_SPEND }
+        assertEquals(22.5, monthly?.currentValue ?: -1.0, 1e-6)
+    }
 }

@@ -848,6 +848,8 @@ private fun buildCloudMetaJson(st: WizardState): String {
             obj.put("creditAnchorDate", dates.todayDate)
             obj.put("creditBaselineMonth", dates.currentMonth)
             obj.put("creditBaselineSpent", curMonthSpend)
+        } else if (st.sourceId == "aws_cloud") {
+            obj.put("creditAnchorAt", System.currentTimeMillis())
         }
     }
     if (st.sourceId == "aws_cloud" && st.freeTier) obj.put("freeTier", true)

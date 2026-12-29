@@ -56,7 +56,7 @@ class ServerAgentAdapterTest {
         assertEquals(23.4, cpu.remainingPercent!!, 1e-9)
 
         // 根分区排在最前（磁盘列表原顺序 /data 在前）
-        assertEquals("磁盘 /", metrics[3].label)
+        assertEquals("磁盘", metrics[3].label)
         assertEquals(8.2, metrics[3].currentValue, 1e-9)
         assertEquals(41.0, metrics[3].remainingPercent!!, 1e-9)
         assertEquals(31.3, metrics[4].remainingPercent!!, 1e-9)

@@ -1406,7 +1406,7 @@ private fun HeroServerCard(
             Spacer(Modifier.height(QB.Space.s2))
             ServerLoadBar("CPU", cpuM, inst.lowThreshold, fail, showQuantity = false, reduced = reduced)
             Spacer(Modifier.height(QB.Space.s2))
-            ServerLoadBar("磁盘 /", diskM, inst.lowThreshold, fail, showQuantity = true, reduced = reduced)
+            ServerLoadBar("磁盘", diskM, inst.lowThreshold, fail, showQuantity = true, reduced = reduced)
 
             Spacer(Modifier.height(QB.Space.s3))
             Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {

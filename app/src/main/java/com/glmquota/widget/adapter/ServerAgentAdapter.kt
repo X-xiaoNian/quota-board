@@ -137,7 +137,7 @@ class ServerAgentAdapter : MonitorAdapter {
                 out.add(
                     MonitorMetric(
                         id = "$METRIC_DISK_PREFIX${key}_second",
-                        label = "磁盘 $mount",
+                        label = if (mount == "/") "磁盘" else "磁盘 $mount",
                         type = MetricType.USAGE_PERCENT,
                         currentValue = d.optDouble("used_gb", 0.0),
                         totalValue = total,

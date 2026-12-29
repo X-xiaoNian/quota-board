@@ -50,19 +50,28 @@ class AwsCloudAdapter : MonitorAdapter {
         val now = System.currentTimeMillis()
         val manualExpiryAt = meta.optLong("expiryAt", 0L)
         val creditBalance = meta.optDouble("creditBalance", Double.NaN)
+        val manualDailyCost = meta.optDouble("dailyCost", Double.NaN).let { if (it.isNaN() || it <= 0.0) 0.0 else it }
+        val creditAnchorAt = resolveAnchorTime(meta)
         val key = parseKey(apiKey)
 
-        // 纯手动模式：不联网，只产出手动锚定的到期与赠金余额。
+        // 纯手动模式：不联网，只产出手动锚定的到期、赠金余额（按手动日费扣减）与日/月费。
         if (key == null) {
             if (manualExpiryAt <= 0L) {
                 return AdapterResult.Failure(
                     "PARSE",
-                    "请在详情页「编辑到期日」锚定赠金到期时间，或补填 IAM 只读密钥",
+                    "请在详情页「编辑」锚定赠金到期时间，或补填 IAM 只读密钥",
                 )
             }
             val metrics = ArrayList<MonitorMetric>()
             metrics += expiryMetric(manualExpiryAt, now)
-            if (!creditBalance.isNaN() && creditBalance > 0.0) metrics += creditMetric(creditBalance)
+            appendCreditAndCostMetrics(
+                metrics = metrics,
+                creditBalance = creditBalance,
+                creditAnchorAt = creditAnchorAt,
+                effectiveDailyCost = manualDailyCost,
+                isManualDaily = manualDailyCost > 0.0,
+                nowMs = now,
+            )
             return AdapterResult.Success("AWS", metrics)
         }
 
@@ -75,7 +84,6 @@ class AwsCloudAdapter : MonitorAdapter {
 
         val metrics = ArrayList<MonitorMetric>()
         if (manualExpiryAt > 0L) metrics += expiryMetric(manualExpiryAt, now)
-        if (!creditBalance.isNaN() && creditBalance > 0.0) metrics += creditMetric(creditBalance)
 
         var totalRunning = 0
         var totalInstances = 0
@@ -97,6 +105,17 @@ class AwsCloudAdapter : MonitorAdapter {
                 is InstancesResult.Err -> if (firstErr == null) firstErr = ec2
             }
         }
+
+        val autoDailyCost = if (anyEc2Ok) estimateDailyCostUsd(detailRows) else 0.0
+        val effectiveDailyCost = if (manualDailyCost > 0.0) manualDailyCost else autoDailyCost
+        appendCreditAndCostMetrics(
+            metrics = metrics,
+            creditBalance = creditBalance,
+            creditAnchorAt = creditAnchorAt,
+            effectiveDailyCost = effectiveDailyCost,
+            isManualDaily = manualDailyCost > 0.0,
+            nowMs = now,
+        )
 
         if (anyEc2Ok) {
             metrics += MonitorMetric(
@@ -149,7 +168,7 @@ class AwsCloudAdapter : MonitorAdapter {
         if (metrics.isEmpty()) {
             return AdapterResult.Failure(
                 "PARSE",
-                "缺少赠金到期时间：请在详情页「编辑到期日」手动锚定（AWS 无公开 Credits API）",
+                "缺少赠金到期时间：请在详情页「编辑」手动锚定（AWS 无公开 Credits API）",
             )
         }
         return AdapterResult.Success("AWS", metrics)
@@ -167,6 +186,7 @@ class AwsCloudAdapter : MonitorAdapter {
         val type: String,
         val state: String,
         val region: String = "",
+        val hasPublicIp: Boolean = false,
     )
 
     data class InstancesXml(
@@ -205,11 +225,120 @@ class AwsCloudAdapter : MonitorAdapter {
             )
         }
 
-        private fun creditMetric(balance: Double): MonitorMetric = MonitorMetric(
-            id = "credit_second", label = "赠金余额", type = MetricType.AMOUNT,
-            currentValue = balance, totalValue = balance, unit = "USD",
+        private fun creditMetric(balance: Double, anchorTotal: Double = balance, label: String = "赠金余额"): MonitorMetric = MonitorMetric(
+            id = "credit_second", label = label, type = MetricType.AMOUNT,
+            currentValue = balance, totalValue = anchorTotal, unit = "USD",
             resetAt = 0, remainingPercent = null,
         )
+
+        /** 从 metaJson 读取赠金起算时间戳：优先 creditAnchorAt(ms)，其次 creditAnchorDate(yyyy-MM-dd)。 */
+        fun resolveAnchorTime(meta: JSONObject): Long {
+            val ms = meta.optLong("creditAnchorAt", 0L)
+            if (ms > 0L) return ms
+            val dateStr = meta.optString("creditAnchorDate").trim()
+            if (dateStr.isBlank()) return 0L
+            return runCatching {
+                SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+                    .parse(dateStr)?.time ?: 0L
+            }.getOrDefault(0L)
+        }
+
+        /**
+         * 基于运行中 EC2 实例规格 + 区域 + 公网 IPv4（$0.005/h）估算每日按量费用（USD/天），免 Cost Explorer API 费用。
+         * 已关机 / 已释放实例不计入计算时费。
+         */
+        fun estimateDailyCostUsd(details: List<InstanceDetail>): Double {
+            var daily = 0.0
+            for (d in details) {
+                if (!d.state.equals("running", ignoreCase = true)) continue
+                val baseHr = EC2_US_EAST_1_HOURLY[d.type.lowercase(Locale.US)] ?: DEFAULT_EC2_HOURLY
+                val mult = regionPriceMultiplier(d.region)
+                val ipHr = if (d.hasPublicIp) PUBLIC_IPV4_HOURLY else 0.0
+                daily += (baseHr * mult + ipHr) * 24.0
+            }
+            return daily
+        }
+
+        private fun regionPriceMultiplier(region: String): Double = when (region.lowercase(Locale.US)) {
+            "us-east-1", "us-east-2", "us-west-2" -> 1.00
+            "ap-south-1" -> 1.06
+            "us-west-1", "ca-central-1", "eu-west-1", "eu-central-1", "eu-north-1" -> 1.14
+            "ap-southeast-1", "ap-southeast-2", "ap-east-1" -> 1.24
+            "ap-northeast-1", "ap-northeast-2" -> 1.28
+            else -> 1.15
+        }
+
+        private const val PUBLIC_IPV4_HOURLY = 0.005
+        private const val DEFAULT_EC2_HOURLY = 0.0104
+        private val EC2_US_EAST_1_HOURLY = mapOf(
+            "t4g.nano" to 0.0042,
+            "t4g.micro" to 0.0084,
+            "t4g.small" to 0.0168,
+            "t4g.medium" to 0.0336,
+            "t4g.large" to 0.0672,
+            "t3.nano" to 0.0052,
+            "t3.micro" to 0.0104,
+            "t3.small" to 0.0208,
+            "t3.medium" to 0.0416,
+            "t3.large" to 0.0832,
+            "t3a.nano" to 0.0047,
+            "t3a.micro" to 0.0094,
+            "t3a.small" to 0.0188,
+            "t3a.medium" to 0.0376,
+            "t3a.large" to 0.0752,
+            "t2.nano" to 0.0058,
+            "t2.micro" to 0.0116,
+            "t2.small" to 0.0230,
+            "t2.medium" to 0.0464,
+            "c6g.medium" to 0.0340,
+            "c7g.medium" to 0.0361,
+            "m6g.medium" to 0.0385,
+            "m7g.medium" to 0.0408,
+        )
+
+        /** 产出赠金余额（按日费自动扣减）+ 日费 + 预计月费，与阿里云复用 METRIC_DAILY_SPEND / METRIC_MONTH_SPEND。 */
+        fun appendCreditAndCostMetrics(
+            metrics: MutableList<MonitorMetric>,
+            creditBalance: Double,
+            creditAnchorAt: Long,
+            effectiveDailyCost: Double,
+            isManualDaily: Boolean,
+            nowMs: Long,
+        ) {
+            if (!creditBalance.isNaN() && creditBalance >= 0.0) {
+                val deducted = if (effectiveDailyCost > 0.0 && creditAnchorAt > 0L && nowMs > creditAnchorAt) {
+                    ((nowMs - creditAnchorAt) / 86_400_000.0) * effectiveDailyCost
+                } else {
+                    0.0
+                }
+                val remaining = (creditBalance - deducted).coerceAtLeast(0.0)
+                val label = if (deducted > 0.005) "赠金余额（按日扣减）" else "赠金余额"
+                metrics += creditMetric(balance = remaining, anchorTotal = creditBalance, label = label)
+            }
+            if (effectiveDailyCost > 0.0) {
+                metrics += MonitorMetric(
+                    id = AliyunCloudAdapter.METRIC_DAILY_SPEND,
+                    label = if (isManualDaily) "每日计费（手动）" else "估算日费",
+                    type = MetricType.AMOUNT,
+                    currentValue = effectiveDailyCost,
+                    totalValue = effectiveDailyCost,
+                    unit = "USD",
+                    resetAt = 0,
+                    remainingPercent = null,
+                )
+                val monthly = effectiveDailyCost * 30.0
+                metrics += MonitorMetric(
+                    id = AliyunCloudAdapter.METRIC_MONTH_SPEND,
+                    label = "预计月费",
+                    type = MetricType.AMOUNT,
+                    currentValue = monthly,
+                    totalValue = monthly,
+                    unit = "USD",
+                    resetAt = 0,
+                    remainingPercent = null,
+                )
+            }
+        }
 
         // ── SigV4 原语（纯函数，可单测） ──────────────────────────────
 
@@ -429,12 +558,14 @@ class AwsCloudAdapter : MonitorAdapter {
                             }
                         }
                     }
+                    val publicIp = el.getElementsByTagName("ipAddress").item(0)?.textContent.orEmpty().trim()
                     details += InstanceDetail(
                         id = instId,
                         name = tagName,
                         type = instType,
                         state = stateName,
                         region = region,
+                        hasPublicIp = publicIp.isNotBlank(),
                     )
                 }
 
