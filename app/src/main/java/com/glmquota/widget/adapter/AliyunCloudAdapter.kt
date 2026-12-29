@@ -54,36 +54,120 @@ class AliyunCloudAdapter : MonitorAdapter {
             )
 
         val meta = runCatching { JSONObject(metaJson.ifBlank { "{}" }) }.getOrNull() ?: JSONObject()
-        val region = meta.optString("region").ifBlank { DEFAULT_REGION }
+        val rawRegion = meta.optString("region").trim()
         val manualExpiryAt = meta.optLong("expiryAt", 0L)
         // 阿里云 BSS OpenAPI 官方外网域名为 business.aliyuncs.com（兼容旧版已落库的 bssopenapi.aliyuncs.com）
         val bssHost = if (host.isBlank() || host == "bssopenapi.aliyuncs.com") defaultHost() else host
 
         val coupons = rpcGet(bssHost, ACTION_COUPONS, BSS_VERSION, mapOf("EffectiveOrNot" to "true"), key)
+        val prepaid = rpcGet(bssHost, ACTION_PREPAID, BSS_VERSION, mapOf("EffectiveOrNot" to "true"), key)
+        val redeem = rpcGet(bssHost, ACTION_REDEEM, BSS_VERSION, mapOf("EffectiveOrNot" to "true"), key)
         val balance = rpcGet(bssHost, ACTION_BALANCE, BSS_VERSION, emptyMap(), key)
-        val ecs = rpcGet(
-            "ecs.$region.aliyuncs.com", ACTION_INSTANCES, ECS_VERSION,
-            mapOf("RegionId" to region, "PageSize" to "10", "PageNumber" to "1"), key,
-        )
 
-        val errors = listOf(coupons, balance, ecs).filterIsInstance<RpcResult.Err>()
-        if (errors.size == 3) {
-            val first = errors.first()
+        // ECS 查询：先查用户填的 Region（支持逗号多区）；若填错/为空/0台，自动扫常用地域找出真实 ECS
+        val (ecsBodies, ecsErr) = fetchEcsSmart(rawRegion, key)
+
+        val coreResults = listOf(coupons, prepaid, balance)
+        val allBssFailed = coreResults.all { it is RpcResult.Err }
+        if (allBssFailed && ecsBodies.isEmpty()) {
+            val first = (coreResults.firstOrNull { it is RpcResult.Err } as? RpcResult.Err)
+                ?: ecsErr
+                ?: RpcResult.Err("API", "未知错误")
             return AdapterResult.Failure(first.kind, "阿里云接口全部失败：${first.message}")
+        }
+
+        val diagnostics = ArrayList<Pair<String, String>>()
+        if (coupons is RpcResult.Err && prepaid is RpcResult.Err) {
+            diagnostics += "卡券诊断" to coupons.message
+        }
+        if (ecsBodies.isEmpty() && ecsErr != null) {
+            diagnostics += "ECS 诊断" to ecsErr.message
         }
 
         val metrics = parseMetrics(
             couponJson = (coupons as? RpcResult.Ok)?.body,
             balanceJson = (balance as? RpcResult.Ok)?.body,
-            ecsJson = (ecs as? RpcResult.Ok)?.body,
+            ecsJson = ecsBodies.firstOrNull(),
             manualExpiryAt = manualExpiryAt,
             nowMs = System.currentTimeMillis(),
+            prepaidJson = (prepaid as? RpcResult.Ok)?.body,
+            redeemJson = (redeem as? RpcResult.Ok)?.body,
+            extraEcsJsons = ecsBodies.drop(1),
+            diagnostics = diagnostics,
         )
         if (metrics.isEmpty()) {
             return AdapterResult.Failure("API", "未获取到任何账户或实例信息（检查 RAM 只读权限或手动锚定到期日）")
         }
         return AdapterResult.Success("阿里云", metrics)
     }
+
+    /** 智能查询 ECS：先查用户指定 Region；若失败或 0 台，自动并发扫描常用国内/海外地域找出真实实例。 */
+    private fun fetchEcsSmart(rawRegion: String, key: Pair<String, String>): Pair<List<String>, RpcResult.Err?> {
+        val userRegions = rawRegion.split(",", "，", " ")
+            .map { it.trim() }
+            .filter { it.matches(Regex("^[a-z]{2}-[a-z0-9-]+$")) }
+            .distinct()
+
+        val found = ArrayList<String>()
+        var anyOk = false
+        var firstErr: RpcResult.Err? = null
+
+        fun queryRegion(reg: String): Pair<String?, RpcResult.Err?> {
+            val res = rpcGet(
+                "ecs.$reg.aliyuncs.com", ACTION_INSTANCES, ECS_VERSION,
+                mapOf("RegionId" to reg, "PageSize" to "20", "PageNumber" to "1"), key,
+            )
+            return when (res) {
+                is RpcResult.Ok -> res.body to null
+                is RpcResult.Err -> null to res
+            }
+        }
+
+        for (reg in userRegions) {
+            val (body, err) = queryRegion(reg)
+            if (body != null) {
+                anyOk = true
+                if (hasInstances(body)) found += body
+            } else if (err != null && firstErr == null) {
+                firstErr = err
+            }
+        }
+
+        // 若已找到实例，直接返回；若是 AUTH 权限不足（如未授 AliyunECSReadOnlyAccess），没必要再扫其他区
+        if (found.isNotEmpty() || firstErr?.kind == "AUTH") {
+            return found to firstErr
+        }
+
+        // 自动扫描常用地域（并行提速，避免串行超时）
+        val scanRegions = COMMON_ECS_REGIONS.filter { it !in userRegions }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        try {
+            val futures = scanRegions.map { reg -> pool.submit<Pair<String?, RpcResult.Err?>> { queryRegion(reg) } }
+            for (f in futures) {
+                val (body, err) = runCatching { f.get() }.getOrElse { null to null }
+                if (body != null) {
+                    anyOk = true
+                    if (hasInstances(body)) found += body
+                } else if (err != null && firstErr == null) {
+                    firstErr = err
+                }
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+
+        // 若全部区域都成功且确实 0 台，塞一个空结果以展示 "0 台运行"（而非 "—"）
+        if (found.isEmpty() && anyOk) {
+            found += """{"TotalCount":0,"Instances":{"Instance":[]}}"""
+        }
+        return found to if (anyOk) null else firstErr
+    }
+
+    private fun hasInstances(ecsJson: String): Boolean = runCatching {
+        val root = JSONObject(ecsJson)
+        root.optInt("TotalCount", 0) > 0 ||
+            (root.optJSONObject("Instances")?.optJSONArray("Instance")?.length() ?: 0) > 0
+    }.getOrDefault(false)
 
     /** 单次 RPC 调用结果：Ok 成功体 / Err 分类失败（AUTH/RATE/API/NETWORK）。 */
     sealed class RpcResult {
@@ -95,9 +179,16 @@ class AliyunCloudAdapter : MonitorAdapter {
         const val BSS_VERSION = "2017-12-14"
         const val ECS_VERSION = "2014-05-26"
         const val ACTION_COUPONS = "QueryCashCoupons"
+        const val ACTION_PREPAID = "QueryPrepaidCards"
+        const val ACTION_REDEEM = "QueryRedeem"
         const val ACTION_BALANCE = "QueryAccountBalance"
         const val ACTION_INSTANCES = "DescribeInstances"
         const val DEFAULT_REGION = "cn-hangzhou"
+        private val COMMON_ECS_REGIONS = listOf(
+            "cn-hangzhou", "cn-shanghai", "cn-beijing", "cn-shenzhen",
+            "cn-guangzhou", "cn-qingdao", "cn-chengdu", "cn-zhangjiakou",
+            "cn-wulanchabu", "cn-hongkong", "ap-southeast-1", "ap-northeast-1",
+        )
 
         /** 添加页 Host 预填：BSS 端点与 Region 无关（ECS 子请求内部按 Region 派生）。 */
         @Suppress("UNUSED_PARAMETER")
@@ -255,7 +346,8 @@ class AliyunCloudAdapter : MonitorAdapter {
                 val root = runCatching { JSONObject(body) }.getOrNull()
                 val apiCode = root?.optString("Code").orEmpty()
                 if (root != null && apiCode.isNotBlank() && !apiCode.equals("Success", ignoreCase = true) &&
-                    !body.contains("CashCoupon") && !body.contains("Instances") &&
+                    !body.contains("CashCoupon") && !body.contains("PrepaidCard") &&
+                    !body.contains("Redeem") && !body.contains("Instances") &&
                     !body.contains("AvailableAmount")
                 ) {
                     return RpcResult.Err(
@@ -281,8 +373,8 @@ class AliyunCloudAdapter : MonitorAdapter {
         // ── 指标解析（纯函数，可单测） ────────────────────────────────
 
         /**
-         * 三个接口响应 → 指标列表；任一响应为 null 仅跳过对应指标。
-         * 主指标 expiry_main：各张券 ExpiryTime / ECS ExpiredTime（排除 2999 永久）/ 手动锚定 expiryAt 取最早。
+         * 阿里云 BSS（代金券 / 储值卡 / 兑换券 / 现金余额）+ 多地域 ECS 响应 → 指标列表。
+         * 主指标 expiry_main：各张券/卡 ExpiryTime / ECS ExpiredTime（排除 2999 永久）/ 手动锚定 expiryAt 取最早。
          */
         fun parseMetrics(
             couponJson: String?,
@@ -290,34 +382,67 @@ class AliyunCloudAdapter : MonitorAdapter {
             ecsJson: String?,
             manualExpiryAt: Long,
             nowMs: Long,
+            prepaidJson: String? = null,
+            redeemJson: String? = null,
+            extraEcsJsons: List<String> = emptyList(),
+            diagnostics: List<Pair<String, String>> = emptyList(),
         ): List<MonitorMetric> {
             val metrics = ArrayList<MonitorMetric>()
 
             var couponSum = 0.0
             var earliest = Long.MAX_VALUE
-            if (couponJson != null) runCatching {
-                val root = JSONObject(couponJson)
-                // 真实 BSS QueryCashCoupons 在 Data.CashCoupon；兼容旧测试的 CashCoupons.CashCoupon
-                val arr = root.optJSONObject("Data")?.optJSONArray("CashCoupon")
-                    ?: root.optJSONObject("CashCoupons")?.optJSONArray("CashCoupon")
-                    ?: return@runCatching
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val amount = o.optString("Balance")
-                        .ifBlank { o.optString("ApplicableAmount") }
-                        .replace(",", "")
-                        .toDoubleOrNull() ?: 0.0
-                    couponSum += amount
-                    parseAliyunTime(o.optString("ExpiryTime"))?.let { t ->
-                        if (t > nowMs) earliest = min(earliest, t)
+
+            fun collectVoucherArray(json: String?, arrayKeys: List<String>, containerKeys: List<String>) {
+                if (json == null) return
+                runCatching {
+                    val root = JSONObject(json)
+                    val arr = run {
+                        var found: org.json.JSONArray? = null
+                        for (ck in containerKeys) {
+                            val sub = root.optJSONObject(ck) ?: continue
+                            for (ak in arrayKeys) {
+                                found = sub.optJSONArray(ak)
+                                if (found != null) break
+                            }
+                            if (found != null) break
+                        }
+                        if (found == null) {
+                            for (ck in containerKeys) {
+                                found = root.optJSONArray(ck)
+                                if (found != null) break
+                            }
+                        }
+                        found
+                    } ?: return@runCatching
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val status = o.optString("Status")
+                        if (status.isNotBlank() &&
+                            !status.equals("Available", ignoreCase = true) &&
+                            !status.equals("Effective", ignoreCase = true)
+                        ) {
+                            continue
+                        }
+                        val amount = o.optString("Balance")
+                            .ifBlank { o.optString("ApplicableAmount") }
+                            .ifBlank { o.optString("NominalValue") }
+                            .replace(",", "")
+                            .toDoubleOrNull() ?: 0.0
+                        couponSum += amount
+                        parseAliyunTime(o.optString("ExpiryTime"))?.let { t ->
+                            if (t > nowMs) earliest = min(earliest, t)
+                        }
                     }
                 }
             }
 
+            collectVoucherArray(couponJson, listOf("CashCoupon"), listOf("Data", "CashCoupons"))
+            collectVoucherArray(prepaidJson, listOf("PrepaidCard"), listOf("Data", "PrepaidCards"))
+            collectVoucherArray(redeemJson, listOf("Redeem"), listOf("Data", "Redeems"))
+
             var cash = Double.NaN
             if (balanceJson != null) runCatching {
                 val root = JSONObject(balanceJson)
-                // 真实 BSS QueryAccountBalance 在 Data.AvailableAmount；兼容根级 AvailableAmount
                 val rawAmt = root.optJSONObject("Data")?.optString("AvailableAmount")
                     ?.takeIf { it.isNotBlank() }
                     ?: root.optString("AvailableAmount")
@@ -327,46 +452,49 @@ class AliyunCloudAdapter : MonitorAdapter {
             var running = -1
             var total = -1
             val ecsDetails = ArrayList<MonitorMetric>()
-            if (ecsJson != null) runCatching {
-                val root = JSONObject(ecsJson)
-                total = root.optInt("TotalCount", -1)
-                val arr = root.optJSONObject("Instances")?.optJSONArray("Instance") ?: return@runCatching
-                if (running < 0) running = 0
-                if (total < 0) total = arr.length()
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val st = o.optString("Status")
-                    val isRun = st.equals("Running", ignoreCase = true)
-                    if (isRun) running++
-                    parseAliyunTime(o.optString("ExpiredTime"))?.let { t ->
-                        // 按量实例 ExpiredTime=2999-01-01（永久），2100 年后视为无到期
-                        if (t > nowMs && t < earliestOf(PERPETUAL_EXPIRY_YEAR)) earliest = min(earliest, t)
-                    }
-                    if (ecsDetails.size < 6) {
-                        val name = o.optString("InstanceName").ifBlank { o.optString("InstanceId") }
-                        val spec = o.optString("InstanceType")
-                        val reg = o.optString("RegionId")
-                        if (name.isNotBlank() || spec.isNotBlank()) {
-                            val title = buildString {
-                                append(name.ifBlank { "ECS #${ecsDetails.size + 1}" })
-                                if (spec.isNotBlank()) append(" ($spec)")
+            val allEcs = listOfNotNull(ecsJson) + extraEcsJsons
+            for (body in allEcs) {
+                runCatching {
+                    val root = JSONObject(body)
+                    val pageTotal = root.optInt("TotalCount", -1)
+                    val arr = root.optJSONObject("Instances")?.optJSONArray("Instance") ?: return@runCatching
+                    if (running < 0) running = 0
+                    if (total < 0) total = 0
+                    total += if (pageTotal >= 0) pageTotal else arr.length()
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val st = o.optString("Status")
+                        val isRun = st.equals("Running", ignoreCase = true)
+                        if (isRun) running++
+                        parseAliyunTime(o.optString("ExpiredTime"))?.let { t ->
+                            if (t > nowMs && t < earliestOf(PERPETUAL_EXPIRY_YEAR)) earliest = min(earliest, t)
+                        }
+                        if (ecsDetails.size < 6) {
+                            val name = o.optString("InstanceName").ifBlank { o.optString("InstanceId") }
+                            val spec = o.optString("InstanceType")
+                            val reg = o.optString("RegionId")
+                            if (name.isNotBlank() || spec.isNotBlank()) {
+                                val title = buildString {
+                                    append(name.ifBlank { "ECS #${ecsDetails.size + 1}" })
+                                    if (spec.isNotBlank()) append(" ($spec)")
+                                }
+                                val stLabel = when {
+                                    isRun -> "运行中"
+                                    st.equals("Stopped", ignoreCase = true) -> "已停止"
+                                    else -> st.ifBlank { "未知" }
+                                }
+                                val sub = listOfNotNull(stLabel, reg.takeIf { it.isNotBlank() }).joinToString(" · ")
+                                ecsDetails += MonitorMetric(
+                                    id = "inst_${ecsDetails.size}_info",
+                                    label = title,
+                                    type = MetricType.STATUS,
+                                    currentValue = if (isRun) 1.0 else 0.0,
+                                    totalValue = 1.0,
+                                    unit = sub,
+                                    resetAt = 0,
+                                    remainingPercent = null,
+                                )
                             }
-                            val stLabel = when {
-                                isRun -> "运行中"
-                                st.equals("Stopped", ignoreCase = true) -> "已停止"
-                                else -> st.ifBlank { "未知" }
-                            }
-                            val sub = listOfNotNull(stLabel, reg.takeIf { it.isNotBlank() }).joinToString(" · ")
-                            ecsDetails += MonitorMetric(
-                                id = "inst_${ecsDetails.size}_info",
-                                label = title,
-                                type = MetricType.STATUS,
-                                currentValue = if (isRun) 1.0 else 0.0,
-                                totalValue = 1.0,
-                                unit = sub,
-                                resetAt = 0,
-                                remainingPercent = null,
-                            )
                         }
                     }
                 }
@@ -404,6 +532,18 @@ class AliyunCloudAdapter : MonitorAdapter {
                     resetAt = 0, remainingPercent = null,
                 )
                 metrics.addAll(ecsDetails)
+            }
+            diagnostics.forEachIndexed { idx, (label, msg) ->
+                metrics += MonitorMetric(
+                    id = "diag_${idx}_info",
+                    label = label,
+                    type = MetricType.STATUS,
+                    currentValue = 0.0,
+                    totalValue = 0.0,
+                    unit = msg.take(64),
+                    resetAt = 0,
+                    remainingPercent = null,
+                )
             }
             return metrics
         }

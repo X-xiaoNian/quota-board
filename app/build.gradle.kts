@@ -23,8 +23,8 @@ android {
         applicationId = "com.glmquota.widget"
         minSdk = 26
         targetSdk = 35
-        versionCode = 46
-        versionName = "1.44"
+        versionCode = 47
+        versionName = "1.45"
     }
 
     signingConfigs {

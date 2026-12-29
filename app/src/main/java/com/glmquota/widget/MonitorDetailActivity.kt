@@ -875,8 +875,9 @@ private fun metricValueText(m: com.glmquota.widget.data.MonitorMetric): String =
     else -> "${m.remainingPercent?.roundToInt() ?: m.currentValue.roundToInt()}%"
 }
 
-/** 云账户单条指标展示（Phase 2 · 到期日 / 赠金 / 运行实例 / 逐台实例明细）。 */
+/** 云账户单条指标展示（Phase 2 · 到期日 / 赠金 / 运行实例 / 逐台实例明细 / 子接口诊断）。 */
 private fun cloudMetricText(m: com.glmquota.widget.data.MonitorMetric): String = when {
+    m.id.startsWith("diag_") && m.id.endsWith("_info") -> m.unit.ifBlank { "异常" }
     m.id.startsWith("inst_") && m.id.endsWith("_info") ->
         (if (m.currentValue >= 1.0) "● " else "○ ") + m.unit.ifBlank { "未知" }
     m.type == MetricType.DURATION && m.unit == "天" ->
