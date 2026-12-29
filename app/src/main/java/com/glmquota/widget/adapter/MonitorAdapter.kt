@@ -28,6 +28,13 @@ interface MonitorAdapter {
 
     /** 同步拉取（后台线程调用）；实现内部自行完成鉴权重试与解析容错。 */
     fun fetch(apiKey: String, host: String): AdapterResult
+
+    /**
+     * 带扩展配置的同步拉取（Phase 2）：云账户适配器从 metaJson 读取 Region、
+     * 手动锚定的赠金到期时间戳等非密钥配置；旧适配器默认忽略 metaJson。
+     */
+    fun fetch(apiKey: String, host: String, metaJson: String): AdapterResult =
+        fetch(apiKey, host)
 }
 
 /** 平台注册表：来源顺序 = 添加监控时的选择顺序。 */
@@ -36,6 +43,7 @@ object MonitorAdapterRegistry {
         listOf(
             GlmAdapter(), DeepSeekAdapter(), OpenRouterAdapter(), SiliconFlowAdapter(), MoonshotAdapter(),
             OpenCodeGoAdapter(), CommandCodeAdapter(), ServerAgentAdapter(),
+            AliyunCloudAdapter(), AwsCloudAdapter(),
         )
     }
 

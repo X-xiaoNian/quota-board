@@ -136,6 +136,10 @@ object QBFluid {
     const val LOAD_CAUTION_AT = 60f
     const val LOAD_ALERT_AT = 80f
 
+    /** 到期型分档阈值（天）：> 30 充裕；8–30 观察；≤ 7 预警。 */
+    const val EXPIRY_CAUTION_AT = 30.0
+    const val EXPIRY_ALERT_AT = 7.0
+
     /**
      * 负载型（USAGE_PERCENT）状态判定：方向与余量型相反 —— 百分比越高越危险。
      * 独立于 [stateOf]：余量型 / 余额型逻辑不受影响；离线态由调用方用 failed → STALE 处理。
@@ -149,6 +153,23 @@ object QBFluid {
     /** loadStateOf + tone 一步到位。 */
     fun loadToneFor(usage: Double, failed: Boolean = false): Tone =
         if (failed) tone(FluidState.STALE) else tone(loadStateOf(usage))
+
+    // ── 8.3c 到期倒计时状态（Phase 2 云账户） ───────────────────────────
+
+    /**
+     * 到期型（DURATION · 单位"天"）状态判定：剩余越多越健康。
+     * > 30 天 HEALTHY / 8–30 天 CAUTION / ≤ 7 天（含已过期）ALERT。
+     * 独立于余量型 [stateOf] 与负载型 [loadStateOf]，互不影响。
+     */
+    fun expiryStateOf(daysLeft: Double): FluidState = when {
+        daysLeft <= EXPIRY_ALERT_AT -> FluidState.ALERT
+        daysLeft <= EXPIRY_CAUTION_AT -> FluidState.CAUTION
+        else -> FluidState.HEALTHY
+    }
+
+    /** expiryStateOf + tone 一步到位。 */
+    fun expiryToneFor(daysLeft: Double, failed: Boolean = false): Tone =
+        if (failed) tone(FluidState.STALE) else tone(expiryStateOf(daysLeft))
 
     // ── 8.4 液位映射 ─────────────────────────────────────────────────────
 

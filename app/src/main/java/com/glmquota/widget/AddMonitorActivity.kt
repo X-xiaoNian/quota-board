@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.glmquota.widget.adapter.AdapterResult
 import com.glmquota.widget.adapter.Capability
+import com.glmquota.widget.adapter.AliyunCloudAdapter
+import com.glmquota.widget.adapter.AwsCloudAdapter
 import com.glmquota.widget.adapter.MonitorAdapter
 import com.glmquota.widget.adapter.MonitorAdapterRegistry
 import com.glmquota.widget.adapter.SourceCategory
@@ -82,6 +84,7 @@ import com.glmquota.widget.ui.components.qbErrorShake
 import com.glmquota.widget.ui.components.qbPressable
 import com.glmquota.widget.ui.rememberReducedMotion
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
 /**
  * server-agent/README.md 的「AI 部署提示词」原文（server_agent 一键复制用）。
@@ -117,6 +120,33 @@ private const val AGENT_DEPLOY_PROMPT = """请帮我在这台 Linux 服务器上
    - Bearer Token：<Token>
    - 云控制台是否还需要放行安全组端口：是/否（具体端口号）"""
 
+/** 阿里云只读 RAM 子账号创建提示词（aliyun_cloud 一键复制用）。 */
+private const val AGENT_ALIYUN_PROMPT = """请帮我在阿里云创建一个仅能只读查询费用与 ECS 状态的 RAM 子账号，用于手机端 quota-board 监控赠金到期防反薅。要求如下：
+
+1. 登录阿里云控制台，进入 RAM 访问控制 → 用户 → 创建用户：登录名 qb-monitor，勾选「OpenAPI 调用访问」，自动生成 AccessKey。
+2. 为该用户授予最小只读权限（系统策略两条）：
+   - AliyunBSSReadOnlyAccess（费用中心只读：查现金余额与代金券/赠金）
+   - AliyunECSReadOnlyAccess（ECS 只读：查实例运行状态）
+3. 完成后按下面格式输出给我，方便我直接填进手机 App：
+   - 云账户名称（如 我的阿里云）
+   - AccessKey ID：<ID>
+   - AccessKey Secret：<Secret>（只在创建时完整可见，请一并给出）
+   - Region（建议账号默认地域，如 cn-hangzhou）
+4. 安全提醒：这对 Key 只读、不能创建或释放任何资源；如怀疑泄露请在 RAM 控制台立即禁用或删除。"""
+
+/** AWS 只读 IAM 用户创建提示词（aws_cloud 一键复制用）。 */
+private const val AGENT_AWS_PROMPT = """请帮我在 AWS 创建一个仅能只读查询的 IAM 用户，用于手机端 quota-board 监控免费套餐用量与 EC2 实例状态。要求如下：
+
+1. 登录 AWS 控制台，进入 IAM → Users → Create user：用户名 qb-monitor，不勾选控制台登录（仅 programmatic access）。
+2. 权限最小化：直接附加只读策略 AmazonEC2ReadOnlyAccess；如需查询免费套餐用量再内联允许 billing:GetFreeTierUsage；如需查账户账单可加 ViewBilling。
+3. 在该用户的 Security credentials → Create access key，用途选「Application running outside AWS」。
+4. 完成后按下面格式输出给我，方便我直接填进手机 App：
+   - 云账户名称（如 我的AWS）
+   - Access Key ID：<ID>
+   - Secret Access Key：<Secret>（只在创建时完整可见，请一并给出）
+   - Region（建议常用区域，如 ap-northeast-1 东京）
+5. 安全提醒：这对 Key 只读、不能启停或释放任何实例；如怀疑泄露请立即在 IAM 使其失效。"""
+
 /**
  * 添加监控 · 三步引导（v1.36 · Design System v3）：
  *  1 选择平台（2 列品牌网格 + 能力摘要）
@@ -147,6 +177,7 @@ private class WizardState {
     var step by mutableStateOf(1)
     var sourceId by mutableStateOf(SourceRegistry.all.first().id)
     var key by mutableStateOf("")
+    var secret by mutableStateOf("")
     var keyVisible by mutableStateOf(false)
     var host by mutableStateOf("")
     var showAdvanced by mutableStateOf(false)
@@ -154,6 +185,11 @@ private class WizardState {
     var verifyFail by mutableStateOf<String?>(null)
     var preview by mutableStateOf<AdapterResult.Success?>(null)
     var copiedPrompt by mutableStateOf(false)
+    // 云账户（Phase 2）：Region 与手动锚定（到期日 / 初始赠金 / AWS 免费套餐开关）
+    var region by mutableStateOf("")
+    var expiryDate by mutableStateOf("")
+    var creditBalance by mutableStateOf("")
+    var freeTier by mutableStateOf(false)
     var name by mutableStateOf("")
     var threshold by mutableStateOf("")
     var saving by mutableStateOf(false)
@@ -166,6 +202,8 @@ private fun AddWizardScreen(onDone: () -> Unit) {
     val qb = LocalQBColors.current
     val titles = if (specOf(st.sourceId).category == SourceCategory.SERVER_NODE) {
         listOf("选择平台", "连接服务器", "命名与预警")
+    } else if (specOf(st.sourceId).category == SourceCategory.CLOUD_ACCOUNT) {
+        listOf("选择平台", "连接云账户", "命名与预警")
     } else {
         listOf("选择平台", "验证 Key", "命名与预警")
     }
@@ -213,7 +251,11 @@ private fun AddWizardScreen(onDone: () -> Unit) {
         Crossfade(targetState = st.step, label = "wizard-step") { step ->
             when (step) {
                 1 -> StepPlatform(st)
-                2 -> if (specOf(st.sourceId).category == SourceCategory.SERVER_NODE) StepServer(st) else StepKey(st)
+                2 -> when (specOf(st.sourceId).category) {
+                    SourceCategory.SERVER_NODE -> StepServer(st)
+                    SourceCategory.CLOUD_ACCOUNT -> StepCloud(st)
+                    else -> StepKey(st)
+                }
                 else -> StepConfirm(st, ctx, onDone)
             }
         }
@@ -230,6 +272,7 @@ private fun StepPlatform(st: WizardState) {
     val groups = remember {
         listOf(
             "AI 订阅" to SourceRegistry.all.filter { it.category == SourceCategory.AI_QUOTA },
+            "云账户" to SourceRegistry.all.filter { it.category == SourceCategory.CLOUD_ACCOUNT },
             "服务器" to SourceRegistry.all.filter { it.category == SourceCategory.SERVER_NODE },
         ).filter { it.second.isNotEmpty() }
     }
@@ -291,7 +334,14 @@ private fun StepPlatform(st: WizardState) {
         }
 
         Spacer(Modifier.height(QB.Space.s4))
-        QBPrimaryButton("下一步：验证 API Key", height = 50.dp) { st.step = 2 }
+        QBPrimaryButton(
+            when (selectedSpec.category) {
+                SourceCategory.SERVER_NODE -> "下一步：连接服务器"
+                SourceCategory.CLOUD_ACCOUNT -> "下一步：连接云账户"
+                else -> "下一步：验证 API Key"
+            },
+            height = 50.dp,
+        ) { st.step = 2 }
     }
 }
 
@@ -757,13 +807,336 @@ private fun copyAgentPrompt(ctx: Context) {
     android.widget.Toast.makeText(ctx, "已复制 AI 部署提示词", android.widget.Toast.LENGTH_SHORT).show()
 }
 
+// ── Step 2 · 云账户：AK/Secret + Region + 手动锚定 + 一键复制 AI 配置提示词 ──
+
+private fun defaultRegionOf(sourceId: String): String = when (sourceId) {
+    "aws_cloud" -> "ap-northeast-1"
+    else -> "cn-hangzhou"
+}
+
+private fun cloudHostFor(st: WizardState): String {
+    val region = st.region.trim().ifBlank { defaultRegionOf(st.sourceId) }
+    return when (st.sourceId) {
+        "aws_cloud" -> AwsCloudAdapter.endpointFor(region)
+        else -> AliyunCloudAdapter.endpointFor(region)
+    }
+}
+
+/** 云账户手动锚定值（可选）→ metaJson；非云来源恒返回 ""。 */
+private fun buildCloudMetaJson(st: WizardState): String {
+    if (specOf(st.sourceId).category != SourceCategory.CLOUD_ACCOUNT) return ""
+    val parts = mutableListOf<String>()
+    parseDateToMillis(st.expiryDate)?.let { ms -> parts.add("\"expiryAt\":$ms") }
+    st.creditBalance.trim().toDoubleOrNull()?.let { b -> parts.add("\"creditBalance\":$b") }
+    if (st.sourceId == "aws_cloud" && st.freeTier) parts.add("\"freeTier\":true")
+    if (parts.isEmpty()) return ""
+    return "{${parts.joinToString(",")}}"
+}
+
+private fun parseDateToMillis(raw: String): Long? {
+    val s = raw.trim()
+    if (s.isBlank()) return null
+    return try {
+        java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply { isLenient = false }
+            .parse(s)?.time
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+private fun copyCloudPrompt(ctx: Context, isAws: Boolean) {
+    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    val text = if (isAws) AGENT_AWS_PROMPT else AGENT_ALIYUN_PROMPT
+    cm.setPrimaryClip(android.content.ClipData.newPlainText("云账户配置提示词", text))
+    android.widget.Toast.makeText(ctx, "已复制云账户配置提示词", android.widget.Toast.LENGTH_SHORT).show()
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StepCloud(st: WizardState) {
+    val qb = LocalQBColors.current
+    val ctx = LocalContext.current
+    val spec = specOf(st.sourceId)
+    val adapter = MonitorAdapterRegistry.require(st.sourceId)
+    val isAws = spec.id == "aws_cloud"
+    val hasAnchors = st.expiryDate.isNotBlank() || st.creditBalance.isNotBlank() || st.freeTier
+    val expiryOk = parseDateToMillis(st.expiryDate) != null
+    val canVerify = !st.verifying && expiryOk && when {
+        isAws -> st.key.isNotBlank() || hasAnchors
+        else -> st.key.isNotBlank() && st.secret.isNotBlank()
+    }
+
+    Column {
+        QBSectionCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                QBBrandBadge(spec.id, size = 30.dp)
+                Spacer(Modifier.width(QB.Space.s2))
+                Text(
+                    "云账户连接",
+                    color = qb.ink,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                if (isAws) {
+                    "创建只读 IAM 用户（EC2 只读 + 免费套餐查询），AccessKey 仅存本机 KeyStore 加密存储；也可不填 Key，只手动锚定免费额度与到期日。"
+                } else {
+                    "创建只读 RAM 子账号（费用中心 + ECS 只读），自动查询赠金到期、现金余额与运行实例数；AccessKey 仅存本机 KeyStore 加密存储。"
+                },
+                color = qb.muted,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+            )
+            Spacer(Modifier.height(QB.Space.s3))
+
+            Text(if (isAws) "Access Key ID" else "AccessKey ID", color = qb.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(QB.Space.s1))
+            OutlinedTextField(
+                value = st.key,
+                onValueChange = { st.key = it; st.verifyFail = null; st.preview = null },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text(spec.keyHint, color = qb.caption, fontSize = 13.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(QB.Radius.input),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = qb.brand,
+                    unfocusedBorderColor = qb.stroke,
+                    focusedContainerColor = qb.inputBg,
+                    unfocusedContainerColor = qb.inputBg,
+                    cursorColor = qb.brand,
+                    focusedTextColor = qb.ink,
+                    unfocusedTextColor = qb.ink,
+                ),
+            )
+            Spacer(Modifier.height(QB.Space.s3))
+
+            Text(if (isAws) "Secret Access Key" else "AccessKey Secret", color = qb.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(QB.Space.s1))
+            OutlinedTextField(
+                value = st.secret,
+                onValueChange = { st.secret = it; st.verifyFail = null; st.preview = null },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text(if (isAws) "纯手动模式可留空" else "创建用户时一次性生成", color = qb.caption, fontSize = 13.sp) },
+                visualTransformation =
+                    if (st.keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                singleLine = true,
+                shape = RoundedCornerShape(QB.Radius.input),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = qb.brand,
+                    unfocusedBorderColor = qb.stroke,
+                    focusedContainerColor = qb.inputBg,
+                    unfocusedContainerColor = qb.inputBg,
+                    cursorColor = qb.brand,
+                    focusedTextColor = qb.ink,
+                    unfocusedTextColor = qb.ink,
+                ),
+                trailingIcon = {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { st.keyVisible = !st.keyVisible }
+                            .padding(8.dp),
+                    ) {
+                        QBIcon(
+                            id = if (st.keyVisible) R.drawable.ic_qb_eye_off else R.drawable.ic_qb_eye,
+                            tint = qb.muted,
+                            size = 18.dp,
+                        )
+                    }
+                },
+            )
+            Spacer(Modifier.height(QB.Space.s3))
+
+            Text("Region", color = qb.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(QB.Space.s1))
+            OutlinedTextField(
+                value = st.region,
+                onValueChange = { st.region = it; st.verifyFail = null; st.preview = null },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text(defaultRegionOf(spec.id), color = qb.caption, fontSize = 13.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(QB.Radius.input),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = qb.brand,
+                    unfocusedBorderColor = qb.stroke,
+                    focusedContainerColor = qb.inputBg,
+                    unfocusedContainerColor = qb.inputBg,
+                    cursorColor = qb.brand,
+                    focusedTextColor = qb.ink,
+                    unfocusedTextColor = qb.ink,
+                ),
+            )
+            Spacer(Modifier.height(QB.Space.s3))
+
+            Text("手动锚定（可选）", color = qb.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(QB.Space.s1))
+            Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                OutlinedTextField(
+                    value = st.expiryDate,
+                    onValueChange = { st.expiryDate = it; st.verifyFail = null; st.preview = null },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("到期 yyyy-MM-dd", color = qb.caption, fontSize = 12.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(QB.Radius.input),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = if (expiryOk) qb.brand else qb.err,
+                        unfocusedBorderColor = if (expiryOk) qb.stroke else qb.err,
+                        focusedContainerColor = qb.inputBg,
+                        unfocusedContainerColor = qb.inputBg,
+                        cursorColor = qb.brand,
+                        focusedTextColor = qb.ink,
+                        unfocusedTextColor = qb.ink,
+                    ),
+                )
+                OutlinedTextField(
+                    value = st.creditBalance,
+                    onValueChange = { st.creditBalance = it.filter { ch -> ch.isDigit() || ch == '.' }; st.verifyFail = null; st.preview = null },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("赠金余额", color = qb.caption, fontSize = 12.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(QB.Radius.input),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = qb.brand,
+                        unfocusedBorderColor = qb.stroke,
+                        focusedContainerColor = qb.inputBg,
+                        unfocusedContainerColor = qb.inputBg,
+                        cursorColor = qb.brand,
+                        focusedTextColor = qb.ink,
+                        unfocusedTextColor = qb.ink,
+                    ),
+                )
+            }
+            Spacer(Modifier.height(QB.Space.s2))
+            Text(
+                if (expiryOk) "锚定值优先于自动查询，用于无法走 API 的场景；留空则完全自动。" else "到期日格式应为 yyyy-MM-dd",
+                color = if (expiryOk) qb.caption else qb.err,
+                fontSize = 11.sp,
+            )
+            if (isAws) {
+                Spacer(Modifier.height(QB.Space.s2))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(qb.tile)
+                        .clickable { st.freeTier = !st.freeTier; st.verifyFail = null; st.preview = null }
+                        .padding(horizontal = QB.Space.s2, vertical = 8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(if (st.freeTier) qb.brand else qb.stroke),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (st.freeTier) {
+                            QBIcon(id = R.drawable.ic_qb_check, tint = Color.White, size = 10.dp)
+                        }
+                    }
+                    Spacer(Modifier.width(QB.Space.s2))
+                    Text(
+                        "跟踪 AWS 免费套餐用量（12 个月内）",
+                        color = qb.secondary,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(QB.Space.s3))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(QB.Radius.input))
+                    .background(qb.brandSoft)
+                    .qbPressable(haptic = true) {
+                        copyCloudPrompt(ctx, isAws)
+                        st.copiedPrompt = true
+                    }
+                    .padding(horizontal = QB.Space.s3, vertical = 12.dp),
+            ) {
+                QBIcon(id = R.drawable.ic_qb_copy, tint = qb.brand, size = 15.dp)
+                Spacer(Modifier.width(QB.Space.s2))
+                Text(
+                    if (st.copiedPrompt) "已复制 · 整段发给 AI 即可" else "一键复制 AI 配置提示词",
+                    color = qb.brand,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (st.copiedPrompt) {
+                Spacer(Modifier.height(QB.Space.s2))
+                Text(
+                    "提示词已进剪贴板：发给任意 AI 助手，按它的输出回填 AccessKey / Region。",
+                    color = qb.caption,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                )
+            }
+
+            st.verifyFail?.let { msg ->
+                Spacer(Modifier.height(QB.Space.s3))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .qbErrorShake(msg, rememberReducedMotion())
+                        .clip(RoundedCornerShape(QB.Radius.input))
+                        .background(qb.errSoft)
+                        .border(1.dp, qb.err.copy(alpha = 0.25f), RoundedCornerShape(QB.Radius.input))
+                        .padding(QB.Space.s3),
+                ) { Text(msg, color = qb.err, fontSize = 12.sp, lineHeight = 18.sp) }
+            }
+        }
+
+        st.preview?.let { succ ->
+            Spacer(Modifier.height(QB.Space.s3))
+            PreviewCard(succ, spec)
+        }
+
+        Spacer(Modifier.height(QB.Space.s4))
+        QBPrimaryButton(
+            text = when {
+                st.verifying -> "正在查询云账户…"
+                st.preview != null -> "继续：命名与预警"
+                else -> "验证并继续"
+            },
+            enabled = canVerify,
+            height = 50.dp,
+        ) {
+            if (st.preview != null) {
+                st.step = 3
+            } else {
+                verify(ctx, st, adapter)
+            }
+        }
+        Spacer(Modifier.height(QB.Space.s2))
+        Text(
+            "还没创建只读 Key？点上方按钮复制提示词，发给 AI 自动完成 RAM / IAM 配置。",
+            color = qb.caption,
+            fontSize = 11.sp,
+        )
+    }
+}
+
 private fun verify(ctx: Context, st: WizardState, adapter: MonitorAdapter) {
     st.verifying = true
     st.verifyFail = null
     val key = st.key.trim()
-    val host = st.host.trim().ifBlank { adapter.defaultHost() }
+    val host = when (specOf(st.sourceId).category) {
+        SourceCategory.CLOUD_ACCOUNT -> cloudHostFor(st)
+        else -> st.host.trim().ifBlank { adapter.defaultHost() }
+    }
+    val metaJson = buildCloudMetaJson(st)
     Thread {
-        val result = adapter.fetch(key, host)
+        val result = adapter.fetch(key, host, metaJson)
         ctx.postMessage {
             st.verifying = false
             when (result) {
@@ -773,6 +1146,7 @@ private fun verify(ctx: Context, st: WizardState, adapter: MonitorAdapter) {
                         ?: result.metrics.firstOrNull()
                     st.threshold = when {
                         specOf(st.sourceId).category == SourceCategory.SERVER_NODE -> "80"
+                        specOf(st.sourceId).category == SourceCategory.CLOUD_ACCOUNT -> "30"
                         main?.remainingPercent != null -> "20"
                         else -> floor((main?.currentValue ?: 0.0) * 0.2).toInt().coerceAtLeast(1).toString()
                     }
@@ -815,6 +1189,12 @@ private fun PreviewCard(succ: AdapterResult.Success, spec: SourceSpec) {
                 label = m.label,
                 value = when (m.type) {
                     MetricType.AMOUNT -> QuotaFormat.moneyUnit(m.unit, m.currentValue)
+                    MetricType.DURATION ->
+                        if (m.unit == "天") "剩 ${m.currentValue.roundToInt()} 天"
+                        else QuotaFormat.number(m.currentValue.toLong())
+                    MetricType.STATUS ->
+                        if (m.unit.isNotBlank()) "${QuotaFormat.number(m.currentValue.toLong())} ${m.unit}"
+                        else QuotaFormat.number(m.currentValue.toLong())
                     else -> m.remainingPercent?.let { "${it.toInt()}%" }
                         ?: QuotaFormat.number(m.currentValue.toLong())
                 },
@@ -830,8 +1210,9 @@ private fun PreviewCard(succ: AdapterResult.Success, spec: SourceSpec) {
 private fun StepConfirm(st: WizardState, ctx: Context, onDone: () -> Unit) {
     val qb = LocalQBColors.current
     val spec = specOf(st.sourceId)
-    val isAmount = !spec.capabilities.contains(Capability.WINDOW_QUOTA)
     val isServer = spec.category == SourceCategory.SERVER_NODE
+    val isCloud = spec.category == SourceCategory.CLOUD_ACCOUNT
+    val isAmount = !spec.capabilities.contains(Capability.WINDOW_QUOTA) && !isCloud
     val previewMain = st.preview?.metrics?.firstOrNull { it.id.endsWith("_main") }
     val sym = QuotaFormat.currencySymbol(previewMain?.unit)
     val defaultName = remember(st.sourceId) { MonitorRepository.defaultName(ctx, st.sourceId) }
@@ -839,6 +1220,7 @@ private fun StepConfirm(st: WizardState, ctx: Context, onDone: () -> Unit) {
 
     val presets: List<Pair<String, String>> = when {
         isServer -> listOf("70%（偏高）" to "70", "80%（过高）" to "80", "90%（危险）" to "90")
+        isCloud -> emptyList()
         isAmount -> {
             val p10 = floor(balance * 0.1).toInt().coerceAtLeast(1)
             val p20 = floor(balance * 0.2).toInt().coerceAtLeast(1)
@@ -874,78 +1256,94 @@ private fun StepConfirm(st: WizardState, ctx: Context, onDone: () -> Unit) {
                 ),
             )
             Spacer(Modifier.height(QB.Space.s4))
-            Text(
-                when {
-                    isServer -> "负载预警阈值（%）"
-                    isAmount -> "预警线（$sym）"
-                    else -> "低量预警阈值（%）"
-                },
-                color = qb.ink,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.height(QB.Space.s2))
-            OutlinedTextField(
-                value = st.threshold,
-                onValueChange = { st.threshold = it.filter { ch -> ch.isDigit() }.take(5) },
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text(if (isServer) "80" else if (isAmount) "10" else "20", color = qb.caption, fontSize = 13.sp) },
-                singleLine = true,
-                shape = RoundedCornerShape(QB.Radius.input),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = qb.brand,
-                    unfocusedBorderColor = qb.stroke,
-                    focusedContainerColor = qb.inputBg,
-                    unfocusedContainerColor = qb.inputBg,
-                    cursorColor = qb.brand,
-                    focusedTextColor = qb.ink,
-                    unfocusedTextColor = qb.ink,
-                ),
-            )
-            Spacer(Modifier.height(QB.Space.s2))
-            Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
-                presets.forEach { (label, v) ->
-                    val picked = st.threshold == v
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (picked) qb.brandSoft else qb.tile)
-                            .border(
-                                width = 1.dp,
-                                color = if (picked) qb.brand.copy(alpha = 0.45f) else Color.Transparent,
-                                shape = RoundedCornerShape(8.dp),
-                            )
-                            .clickable { st.threshold = v }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                    ) {
-                        Text(
-                            label,
-                            color = if (picked) qb.brand else qb.secondary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(QB.Space.s2))
-            if (isServer) {
+            if (isCloud) {
                 Text(
-                    "内存 / 磁盘占用达到该阈值时标红提醒并发送系统通知（建议 80%）",
-                    color = qb.muted,
-                    fontSize = 12.sp,
+                    "到期预警已自动启用",
+                    color = qb.ink,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
                 )
-            } else if (isAmount && st.preview != null) {
-                val pct: Int = if (balance > 0) {
-                    ((st.threshold.toIntOrNull() ?: 0) / balance * 100).toInt()
-                } else 0
+                Spacer(Modifier.height(QB.Space.s2))
                 Text(
-                    "≈ 当前余额的 " + (if (pct >= 1) "$pct%" else "<1%") + " · 低于此值标黄提醒并发送系统通知",
+                    "赠金剩 30 / 7 / 3 / 1 天跨级提醒并推送系统通知；如检测到仍有运行实例，将同时提醒关机 / 释放防扣费。",
                     color = qb.muted,
                     fontSize = 12.sp,
+                    lineHeight = 18.sp,
                 )
             } else {
-                Text("低于该百分比标黄提醒并发送系统通知", color = qb.muted, fontSize = 12.sp)
+                Text(
+                    when {
+                        isServer -> "负载预警阈值（%）"
+                        isAmount -> "预警线（$sym）"
+                        else -> "低量预警阈值（%）"
+                    },
+                    color = qb.ink,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(QB.Space.s2))
+                OutlinedTextField(
+                    value = st.threshold,
+                    onValueChange = { st.threshold = it.filter { ch -> ch.isDigit() }.take(5) },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text(if (isServer) "80" else if (isAmount) "10" else "20", color = qb.caption, fontSize = 13.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(QB.Radius.input),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = qb.brand,
+                        unfocusedBorderColor = qb.stroke,
+                        focusedContainerColor = qb.inputBg,
+                        unfocusedContainerColor = qb.inputBg,
+                        cursorColor = qb.brand,
+                        focusedTextColor = qb.ink,
+                        unfocusedTextColor = qb.ink,
+                    ),
+                )
+                Spacer(Modifier.height(QB.Space.s2))
+                Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                    presets.forEach { (label, v) ->
+                        val picked = st.threshold == v
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (picked) qb.brandSoft else qb.tile)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (picked) qb.brand.copy(alpha = 0.45f) else Color.Transparent,
+                                    shape = RoundedCornerShape(8.dp),
+                                )
+                                .clickable { st.threshold = v }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                label,
+                                color = if (picked) qb.brand else qb.secondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(QB.Space.s2))
+                if (isServer) {
+                    Text(
+                        "内存 / 磁盘占用达到该阈值时标红提醒并发送系统通知（建议 80%）",
+                        color = qb.muted,
+                        fontSize = 12.sp,
+                    )
+                } else if (isAmount && st.preview != null) {
+                    val pct: Int = if (balance > 0) {
+                        ((st.threshold.toIntOrNull() ?: 0) / balance * 100).toInt()
+                    } else 0
+                    Text(
+                        "≈ 当前余额的 " + (if (pct >= 1) "$pct%" else "<1%") + " · 低于此值标黄提醒并发送系统通知",
+                        color = qb.muted,
+                        fontSize = 12.sp,
+                    )
+                } else {
+                    Text("低于该百分比标黄提醒并发送系统通知", color = qb.muted, fontSize = 12.sp)
+                }
             }
         }
         Spacer(Modifier.height(QB.Space.s4))
@@ -974,6 +1372,7 @@ private fun saveAndFinish(ctx: Context, st: WizardState, onDone: () -> Unit) {
     val host = st.host.trim().ifBlank { adapter.defaultHost() }
     val fallbackThreshold = when {
         spec.category == SourceCategory.SERVER_NODE -> 80
+        spec.category == SourceCategory.CLOUD_ACCOUNT -> 20
         spec.capabilities.contains(Capability.WINDOW_QUOTA) -> 20
         else -> 1
     }
@@ -989,7 +1388,7 @@ private fun saveAndFinish(ctx: Context, st: WizardState, onDone: () -> Unit) {
             MonitorDatabase.dao(ctx).upsertSnapshot(
                 MonitorSnapshotEntity.of(entity.id, succ.level, succ.metrics, now),
             )
-            succ.metrics.firstOrNull { it.id == "balance_main" }?.let { m ->
+            succ.metrics.firstOrNull { it.id.endsWith("_main") }?.let { m ->
                 MonitorDatabase.dao(ctx).insertTrend(
                     MonitorTrendEntity(
                         monitorId = entity.id,

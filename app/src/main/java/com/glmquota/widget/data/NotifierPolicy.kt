@@ -56,4 +56,16 @@ object NotifierPolicy {
             else -> "ok"
         }
     }
+
+    /**
+     * 到期剩余天数分档（Phase 2 防反薅阶梯）：30 → 7 → 3 → 1 天跨级提醒。
+     * 返回值同时用作提醒冷却 kind，保证同一档位 24h 内只提醒一次、降级立刻再响。
+     */
+    fun expiryTier(daysLeft: Double): String = when {
+        daysLeft <= 1.0 -> "d1"
+        daysLeft <= 3.0 -> "d3"
+        daysLeft <= 7.0 -> "d7"
+        daysLeft <= 30.0 -> "d30"
+        else -> "ok"
+    }
 }

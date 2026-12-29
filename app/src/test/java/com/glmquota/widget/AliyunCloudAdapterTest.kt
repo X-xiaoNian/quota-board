@@ -1,0 +1,178 @@
+package com.glmquota.widget
+
+import com.glmquota.widget.adapter.AliyunCloudAdapter
+import com.glmquota.widget.data.MetricType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 阿里云云账户适配器纯函数单测（Phase 2 · 不打真实 API）：
+ * parseKey / 签名原语 / parseAliyunTime / parseMetrics（券 + 余额 + ECS + 手动锚定）。
+ */
+class AliyunCloudAdapterTest {
+
+    // ── parseKey ──────────────────────────────────────────────────────────────
+
+    @Test
+    fun `parseKey 正常拆分`() {
+        assertEquals("LTAI5t" to "secret123", AliyunCloudAdapter.parseKey("LTAI5t:secret123"))
+        assertEquals("id" to "s e:c", AliyunCloudAdapter.parseKey("id:s e:c")) // limit=2，secret 可含冒号
+    }
+
+    @Test
+    fun `parseKey 非法输入容错`() {
+        assertNull(AliyunCloudAdapter.parseKey(""))
+        assertNull(AliyunCloudAdapter.parseKey("only-id"))
+        assertNull(AliyunCloudAdapter.parseKey(":secret"))
+        assertNull(AliyunCloudAdapter.parseKey("id:"))
+        assertNull(AliyunCloudAdapter.parseKey("  :  "))
+    }
+
+    // ── 签名原语 ──────────────────────────────────────────────────────────────
+
+    @Test
+    fun `percentEncode RFC3986`() {
+        assertEquals("a%20b%2Bc%2Ad~e", AliyunCloudAdapter.percentEncode("a b+c*d~e"))
+        assertEquals("Action", AliyunCloudAdapter.percentEncode("Action"))
+        assertEquals("%E4%BD%99%E9%A2%9D", AliyunCloudAdapter.percentEncode("余额"))
+    }
+
+    @Test
+    fun `sha256Hex 已知向量`() {
+        assertEquals(
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            AliyunCloudAdapter.sha256Hex(ByteArray(0)),
+        )
+        assertEquals(
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            AliyunCloudAdapter.sha256Hex("abc".toByteArray(Charsets.UTF_8)),
+        )
+    }
+
+    @Test
+    fun `canonicalRequest 结构`() {
+        val headers = sortedMapOf("host" to "bssopenapi.aliyuncs.com", "x-acs-date" to "2027-01-01T00:00:00Z")
+        val cr = AliyunCloudAdapter.canonicalRequest(
+            "GET", "/", "Action=QueryCashCoupons&Version=2017-12-14",
+            headers, AliyunCloudAdapter.sha256Hex(ByteArray(0)),
+        )
+        val lines = cr.split("\n")
+        assertEquals("GET", lines[0])
+        assertEquals("/", lines[1])
+        assertEquals("Action=QueryCashCoupons&Version=2017-12-14", lines[2])
+        assertEquals("host:bssopenapi.aliyuncs.com", lines[3])
+        assertEquals("x-acs-date:2027-01-01T00:00:00Z", lines[4])
+        assertEquals("host;x-acs-date", lines[5])
+        assertEquals(AliyunCloudAdapter.sha256Hex(ByteArray(0)), lines[6])
+    }
+
+    @Test
+    fun `acs3Authorization 结构与确定性`() {
+        val headers = sortedMapOf("host" to "h", "x-acs-date" to "t")
+        val a1 = AliyunCloudAdapter.acs3Authorization("AK", "SK", headers, "canonical")
+        val a2 = AliyunCloudAdapter.acs3Authorization("AK", "SK", headers, "canonical")
+        assertEquals(a1, a2)
+        assertTrue(a1.startsWith("ACS3-HMAC-SHA256 Credential=AK, "))
+        assertTrue(a1.contains("SignedHeaders=host;x-acs-date"))
+        val sig = a1.substringAfter("Signature=")
+        assertEquals(64, sig.length)
+        assertTrue(sig.all { it.isDigit() || it in 'a'..'f' })
+    }
+
+    @Test
+    fun `acsTimestamp UTC 格式`() {
+        assertEquals("1970-01-01T00:00:00Z", AliyunCloudAdapter.acsTimestamp(0L))
+        // 2027-01-01T00:00:00Z = 1798761600000
+        assertEquals("2027-01-01T00:00:00Z", AliyunCloudAdapter.acsTimestamp(1_798_761_600_000L))
+    }
+
+    // ── parseAliyunTime ───────────────────────────────────────────────────────
+
+    @Test
+    fun `时间解析兼容两种格式并指向同一 UTC 时刻`() {
+        // 2027-01-15T16:00:00Z（UTC）与 2027-01-16 00:00:00（GMT+8）是同一时刻
+        val expected = 1_800_028_800_000L
+        assertEquals(expected, AliyunCloudAdapter.parseAliyunTime("2027-01-15T16:00:00Z"))
+        assertEquals(expected, AliyunCloudAdapter.parseAliyunTime("2027-01-16 00:00:00"))
+    }
+
+    @Test
+    fun `时间解析缺字段容错`() {
+        assertNull(AliyunCloudAdapter.parseAliyunTime(""))
+        assertNull(AliyunCloudAdapter.parseAliyunTime("not-a-date"))
+        assertNull(AliyunCloudAdapter.parseAliyunTime("2027-13-99 99:99:99"))
+    }
+
+    // ── parseMetrics ──────────────────────────────────────────────────────────
+
+    private val now = 1_798_761_600_000L // 2027-01-01T00:00:00Z
+
+    @Test
+    fun `券求和与最早到期`() {
+        val couponJson = """
+            {"CashCoupons":{"CashCoupon":[
+              {"ApplicableAmount":"100.50","ExpiryTime":"2027-01-15T16:00:00Z"},
+              {"ApplicableAmount":"200","ExpiryTime":"2027-06-01T00:00:00Z"}
+            ]}}
+        """.trimIndent()
+        val metrics = AliyunCloudAdapter.parseMetrics(couponJson, null, null, 0L, now)
+        val coupon = metrics.firstOrNull { it.id == "coupon_second" }
+        assertEquals(300.5, coupon?.currentValue ?: -1.0, 1e-6)
+        assertEquals("CNY", coupon?.unit)
+        val expiry = metrics.firstOrNull { it.id == "expiry_main" }
+        assertEquals("天", expiry?.unit)
+        assertEquals(1_800_028_800_000L, expiry?.resetAt) // 最早的一张券
+        assertEquals(15.0, expiry?.currentValue ?: -1.0, 1e-6) // ceil(14.667) = 15
+        assertEquals(MetricType.DURATION, expiry?.type)
+    }
+
+    @Test
+    fun `余额与 ECS 实例计数`() {
+        val balanceJson = """{"AvailableAmount":"88.20","Currency":"CNY"}"""
+        val ecsJson = """
+            {"TotalCount":3,"Instances":{"Instance":[
+              {"Status":"Running","ExpiredTime":"2999-01-01T00:00:00Z"},
+              {"Status":"Stopped","ExpiredTime":"2999-01-01T00:00:00Z"},
+              {"Status":"Running","ExpiredTime":"2028-01-01T00:00:00Z"}
+            ]}}
+        """.trimIndent()
+        val metrics = AliyunCloudAdapter.parseMetrics(null, balanceJson, ecsJson, 0L, now)
+        val balance = metrics.firstOrNull { it.id == "balance_second" }
+        assertEquals(88.2, balance?.currentValue ?: -1.0, 1e-6)
+        val inst = metrics.firstOrNull { it.id == "instances_second" }
+        assertEquals(2.0, inst?.currentValue ?: -1.0, 1e-6) // 2 台 Running
+        assertEquals(3.0, inst?.totalValue ?: -1.0, 1e-6)
+        assertEquals("台运行", inst?.unit)
+        assertEquals(MetricType.STATUS, inst?.type)
+        // 2999 永久实例的 ExpiredTime 不参与倒计时 → 最早为 2028-01-01（Running 那台）
+        val expiry = metrics.firstOrNull { it.id == "expiry_main" }
+        assertEquals(365.0, expiry?.currentValue ?: -1.0, 1e-6) // ceil(364.96) = 365
+    }
+
+    @Test
+    fun `手动锚定早于券到期则取锚定`() {
+        val couponJson = """{"CashCoupons":{"CashCoupon":[{"ApplicableAmount":"10","ExpiryTime":"2027-06-01T00:00:00Z"}]}}"""
+        val manual = now + 3 * 86_400_000L // 3 天后
+        val metrics = AliyunCloudAdapter.parseMetrics(couponJson, null, null, manual, now)
+        val expiry = metrics.firstOrNull { it.id == "expiry_main" }
+        assertEquals(manual, expiry?.resetAt)
+        assertEquals(3.0, expiry?.currentValue ?: -1.0, 1e-6)
+    }
+
+    @Test
+    fun `无任何数据返回空列表`() {
+        assertTrue(AliyunCloudAdapter.parseMetrics(null, null, null, 0L, now).isEmpty())
+        assertTrue(AliyunCloudAdapter.parseMetrics("not-json", "{}", null, 0L, now).isEmpty())
+    }
+
+    @Test
+    fun `空账户也产出条目但券为零则省略`() {
+        // 券 JSON 存在但数组为空 → couponSum=0 → 不产 coupon_second
+        val emptyCoupons = """{"CashCoupons":{"CashCoupon":[]}}"""
+        val metrics = AliyunCloudAdapter.parseMetrics(emptyCoupons, null, null, 0L, now)
+        assertTrue(metrics.none { it.id == "coupon_second" })
+        assertTrue(metrics.none { it.id == "expiry_main" })
+    }
+}

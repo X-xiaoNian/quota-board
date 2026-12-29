@@ -51,6 +51,10 @@ object AlertNotifier {
             evaluateLoad(context, inst, prevSnap, metrics, now)
             return
         }
+        if (primary.type == MetricType.DURATION && primary.unit == "天") {
+            evaluateExpiry(context, inst, prevSnap, metrics, primary, now)
+            return
+        }
         if (primary.type != MetricType.AMOUNT) return
         val thr = inst.lowThreshold.toDouble()
         val oldState = prevSnap?.primary()
@@ -166,6 +170,58 @@ object AlertNotifier {
         }
         if (prevPhase == MonitorStatusEntity.PHASE_FAIL) return
         post(context, inst, "fail", NotifierPolicy.COOL_FAIL_MS, now, "${inst.name}：刷新失败", message)
+    }
+
+    /**
+     * 到期防反薅预警（Phase 2 云账户）：剩 30 → 7 → 3 → 1 天跨级提醒，
+     * 降级立刻再响（同一档位 24h 冷却）。到期 ≤ 7 天且仍有运行实例时，
+     * 文案明确提醒关机 / 释放防扣费。余量型 / 负载型逻辑不受影响。
+     */
+    private val tierOrder = listOf("ok", "d30", "d7", "d3", "d1")
+
+    private fun tierWorsened(old: String?, new: String): Boolean {
+        if (old == null) return true
+        val oi = tierOrder.indexOf(old).takeIf { it >= 0 } ?: return false
+        val ni = tierOrder.indexOf(new).takeIf { it >= 0 } ?: return false
+        return ni > oi
+    }
+
+    private fun evaluateExpiry(
+        context: Context,
+        inst: MonitorInstanceEntity,
+        prevSnap: MonitorSnapshotEntity?,
+        metrics: List<MonitorMetric>,
+        primary: MonitorMetric,
+        now: Long,
+    ) {
+        val days = primary.currentValue
+        val tier = NotifierPolicy.expiryTier(days)
+        if (tier == "ok") return
+        val oldTier = prevSnap?.primary()
+            ?.takeIf { it.type == MetricType.DURATION && it.unit == "天" }
+            ?.let { NotifierPolicy.expiryTier(it.currentValue) }
+        if (!tierWorsened(oldTier, tier)) return
+        val dateText = if (primary.resetAt > 0L) {
+            java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(primary.resetAt))
+        } else ""
+        val runningN = metrics
+            .firstOrNull { it.id == "instances_second" && it.type == MetricType.STATUS }
+            ?.currentValue ?: 0.0
+        val guard = if (days <= 7.0 && runningN >= 1.0) {
+            "当前仍有 ${runningN.toInt()} 台实例运行中，请及时关机 / 释放防扣费。"
+        } else ""
+        val text = buildString {
+            append("赠金将于 ")
+            append(TrendMath.daysLabel(days))
+            append("后到期")
+            if (dateText.isNotBlank()) append("（$dateText）")
+            append("。")
+            if (guard.isNotBlank()) append(guard)
+        }
+        post(
+            context, inst, tier, NotifierPolicy.COOL_LEVEL_MS, now,
+            "${inst.name}：赠金剩 ${days.roundToInt()} 天", text,
+        )
     }
 
     private fun post(

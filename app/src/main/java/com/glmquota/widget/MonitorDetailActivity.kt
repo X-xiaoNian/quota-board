@@ -98,6 +98,9 @@ import com.glmquota.widget.ui.components.qbPressable
 import com.glmquota.widget.ui.qbEnterReveal
 import com.glmquota.widget.ui.rememberReducedMotion
 import java.util.Locale
+import java.text.SimpleDateFormat
+import java.util.Date
+import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -158,6 +161,7 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
     var refreshing by remember { mutableStateOf(false) }
     var flashTick by remember { mutableStateOf(0) }
     var showRename by remember { mutableStateOf(false) }
+    var showCloudAnchor by remember { mutableStateOf(false) }
     var showThreshold by remember { mutableStateOf(false) }
     var showReplaceKey by remember { mutableStateOf(false) }
     var showDelete by remember { mutableStateOf(false) }
@@ -183,8 +187,10 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
                 .mapNotNull { it.value }
                 .maxOrNull()
         } else null
+        // 云账户（Phase 2）：DURATION 主指标趋势记录的是剩天数（value），余量型记录 pct
+        val isCloudInst = SourceRegistry.byId(inst.sourceId)?.category == SourceCategory.CLOUD_ACCOUNT
         val daySamples = MonitorRepository.trendOf(ctx, id, now - TrendMath.DAY_MS)
-            .mapNotNull { it.pct }
+            .mapNotNull { if (isCloudInst) it.value?.toFloat() else it.pct?.toFloat() }
         val trendStat = if (daySamples.isNotEmpty()) {
             if (SourceRegistry.byId(inst.sourceId)?.category == SourceCategory.SERVER_NODE) {
                 // 服务器占用语义：24h 峰值取最高占用；余量语义仍取最低
@@ -251,6 +257,9 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
     val low = inst.lowThreshold
     val platformName = SourceRegistry.byId(inst.sourceId)?.displayName ?: inst.sourceId
     val isServer = isServerDetail(inst.sourceId)
+    val isCloud = isCloudDetail(inst.sourceId)
+    // 云账户锚定：主指标 DURATION · 天 → 剩余天数（防反薅核心信号）
+    val cloudDays = primary?.takeIf { it.type == MetricType.DURATION && it.unit == "天" }?.currentValue
     val serverMetrics = snap?.metrics().orEmpty()
     fun serverMetric(id: String): com.glmquota.widget.data.MonitorMetric? =
         serverMetrics.firstOrNull { it.id == id }
@@ -267,6 +276,10 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
         isServer && serverLoadState == QBFluid.FluidState.ALERT -> QBState.WARN
         isServer && serverLoadState == QBFluid.FluidState.CAUTION -> QBState.LOW
         isServer -> QBState.OK
+        // 云账户：剩 ≤7 天红 / ≤30 天黄（绝不穿透 AI 的欠费 / 偏低分支）
+        isCloud && cloudDays != null && cloudDays <= QBFluid.EXPIRY_ALERT_AT -> QBState.WARN
+        isCloud && cloudDays != null && cloudDays <= QBFluid.EXPIRY_CAUTION_AT -> QBState.LOW
+        isCloud && snap != null -> QBState.OK
         primary?.type == MetricType.AMOUNT && primary.currentValue < 0 -> QBState.DEBT
         primary?.type == MetricType.AMOUNT && primary.currentValue < low -> QBState.LOW
         primaryRemainingPct(primary)?.let { it < low } == true -> QBState.LOW
@@ -279,6 +292,9 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
         isServer && serverLoadState == QBFluid.FluidState.ALERT -> "负载过高"
         isServer && serverLoadState == QBFluid.FluidState.CAUTION -> "负载偏高"
         isServer && snap != null -> "在线"
+        isCloud && cloudDays != null && cloudDays <= QBFluid.EXPIRY_ALERT_AT -> "即将到期"
+        isCloud && cloudDays != null && cloudDays <= QBFluid.EXPIRY_CAUTION_AT -> "临近到期"
+        isCloud && snap != null -> "正常"
         primary?.type == MetricType.AMOUNT && primary.currentValue < 0 -> "欠费"
         primary?.type == MetricType.AMOUNT && primary.currentValue < low -> "偏低"
         primaryRemainingPct(primary)?.let { it < low } == true -> "偏低"
@@ -387,11 +403,12 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
                     icon = R.drawable.ic_qb_edit,
                     label = stringResource(R.string.action_edit),
                     modifier = Modifier.weight(1f),
-                ) { showRename = true }
+                ) { if (isCloud) showCloudAnchor = true else showRename = true }
                 DetailActionTile(
                     icon = R.drawable.ic_qb_bell,
                     label = when {
                         isServer -> "预警 $low%↑"
+                        isCloud -> if (cloudDays != null) "剩 ${cloudDays.roundToInt()} 天" else "到期预警"
                         primary?.type == MetricType.AMOUNT ->
                             "预警 ${QuotaFormat.moneyUnit(primary.unit, low.toDouble())}"
                         else -> "预警 $low%"
@@ -479,6 +496,15 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
         // ── 主指标 Hero ───────────────────────────────────────────
         if (isServer) {
             ServerHero(metrics = serverMetrics, status = status, phase = phase, low = low, reduced = reduced)
+        } else if (isCloud) {
+            CloudHero(
+                sourceId = inst.sourceId,
+                primary = primary,
+                snap = snap,
+                status = status,
+                phase = phase,
+                reduced = reduced,
+            )
         } else if (primary != null && primary.type == MetricType.AMOUNT) {
             AmountHero(
                 state = state,
@@ -508,6 +534,8 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
                 metrics.forEachIndexed { idx, m ->
                     val valueText = if (isServer) {
                         metricValueText(m)
+                    } else if (isCloud) {
+                        cloudMetricText(m)
                     } else if (m.type == MetricType.AMOUNT) {
                         QuotaFormat.moneyUnit(m.unit, m.currentValue)
                     } else {
@@ -548,27 +576,35 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
             } else {
                 QBSparkline(
                     points = series,
-                    stroke = QBFluid.healthy.end,
+                    stroke = when {
+                        // 云账户：剩天数越少越险（≤7 红 / ≤30 黄）
+                        isCloud && series.last() <= QBFluid.EXPIRY_ALERT_AT -> qb.err
+                        isCloud && series.last() <= QBFluid.EXPIRY_CAUTION_AT -> qb.warn
+                        else -> QBFluid.healthy.end
+                    },
                     fill = true,
                     modifier = Modifier.height(64.dp),
                 )
                 Spacer(Modifier.height(QB.Space.s3))
                 Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
                     QBStatTile(
-                        label = "24h 最低",
-                        value = String.format(Locale.US, "%.0f%%", stat.third),
+                        label = if (isCloud) "24h 最紧" else "24h 最低",
+                        value = if (isCloud) String.format(Locale.US, "%.0f 天", stat.third)
+                        else String.format(Locale.US, "%.0f%%", stat.third),
                         valueTone = qb.warn,
                         modifier = Modifier.weight(1f),
                     )
                     QBStatTile(
-                        label = "24h 均值",
-                        value = String.format(Locale.US, "%.1f%%", stat.second),
+                        label = if (isCloud) "24h 均剩" else "24h 均值",
+                        value = if (isCloud) String.format(Locale.US, "%.1f 天", stat.second)
+                        else String.format(Locale.US, "%.1f%%", stat.second),
                         modifier = Modifier.weight(1f),
                     )
                     QBStatTile(
-                        label = "当前余量",
-                        value = String.format(Locale.US, "%.0f%%", series.last()),
-                        valueTone = qb.success,
+                        label = if (isCloud) "当前剩" else "当前余量",
+                        value = if (isCloud) String.format(Locale.US, "%.0f 天", series.last())
+                        else String.format(Locale.US, "%.0f%%", series.last()),
+                        valueTone = if (isCloud && series.last() <= QBFluid.EXPIRY_ALERT_AT) qb.err else qb.success,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -577,8 +613,8 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
         Spacer(Modifier.height(QB.Space.s4))
 
         // ── 数据洞察（异常消耗 / 30 天热力日历 / 预测线） ───────────
-        // 服务器节点：消耗/热力/预测是额度语义，Phase 1 不展示，避免误导
-        if (!isServer) {
+        // 服务器 / 云账户：消耗/热力/预测是额度语义，不展示，避免误导
+        if (!isServer && !isCloud) {
             InsightSection(
                 state = state,
                 isAmount = primary?.type == MetricType.AMOUNT,
@@ -657,6 +693,20 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
     }
 
     // ── 对话框 ────────────────────────────────────────────────────
+    if (showCloudAnchor) {
+        QBCloudAnchorDialog(
+            sourceId = inst.sourceId,
+            monitorId = inst.id,
+            currentMeta = inst.metaJson,
+            primary = primary,
+            onDismiss = { showCloudAnchor = false },
+            onSaved = {
+                showCloudAnchor = false
+                actionNotice = "锚定信息已更新"
+                render()
+            },
+        )
+    }
     if (showRename) {
         QBInputDialog(
             title = stringResource(R.string.action_edit),
@@ -684,6 +734,7 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
         QBReplaceKeyDialog(
             sourceId = inst.sourceId,
             currentHost = inst.host,
+            metaJson = inst.metaJson,
             onDismiss = { showReplaceKey = false },
             onSaved = { newKey, newHost, succ ->
                 MonitorRepository.updateCredentials(ctx, inst.id, newKey, newHost)
@@ -753,6 +804,10 @@ private fun primaryRemainingPct(primary: com.glmquota.widget.data.MonitorMetric?
 private fun isServerDetail(sourceId: String): Boolean =
     SourceRegistry.byId(sourceId)?.category == SourceCategory.SERVER_NODE
 
+/** 该来源是否为云账户（CLOUD_ACCOUNT · Phase 2）。 */
+private fun isCloudDetail(sourceId: String): Boolean =
+    SourceRegistry.byId(sourceId)?.category == SourceCategory.CLOUD_ACCOUNT
+
 private fun thresholdLine(type: MetricType?, unit: String?, low: Int, isServer: Boolean = false): String = when {
     isServer -> "占用预警线：≥ $low%"
     type == MetricType.AMOUNT -> "余额预警线：" + QuotaFormat.moneyUnit(unit, low.toDouble())
@@ -797,6 +852,231 @@ private fun metricValueText(m: com.glmquota.widget.data.MonitorMetric): String =
     m.id == ServerAgentAdapter.METRIC_LOAD -> String.format(Locale.US, "%,.2f", m.currentValue)
     else -> "${m.remainingPercent?.roundToInt() ?: m.currentValue.roundToInt()}%"
 }
+
+/** 云账户单条指标展示（Phase 2 · 到期日 / 赠金 / 运行实例）。 */
+private fun cloudMetricText(m: com.glmquota.widget.data.MonitorMetric): String = when {
+    m.type == MetricType.DURATION && m.unit == "天" ->
+        if (m.currentValue <= 0.0) "已到期" else String.format(Locale.US, "剩 %,.0f 天", m.currentValue)
+    m.type == MetricType.AMOUNT -> QuotaFormat.moneyUnit(m.unit, m.currentValue)
+    m.type == MetricType.STATUS ->
+        if (m.unit.isNotBlank()) String.format(Locale.US, "%,.0f ${m.unit}", m.currentValue)
+        else String.format(Locale.US, "%,.0f", m.currentValue)
+    else -> QuotaFormat.number(m.currentValue.toLong())
+}
+
+// ── 云账户 Hero（CLOUD_ACCOUNT · Phase 2 防反薅） ───────────────────────────
+
+@Composable
+private fun CloudHero(
+    sourceId: String,
+    primary: com.glmquota.widget.data.MonitorMetric?,
+    snap: MonitorSnapshotEntity?,
+    status: MonitorStatusEntity?,
+    phase: Int,
+    reduced: Boolean,
+) {
+    val qb = LocalQBColors.current
+    val failed = phase == MonitorStatusEntity.PHASE_FAIL
+    val metrics = snap?.metrics().orEmpty()
+    fun metric(id: String): com.glmquota.widget.data.MonitorMetric? = metrics.firstOrNull { it.id == id }
+    val days = primary?.takeIf { it.type == MetricType.DURATION && it.unit == "天" }?.currentValue
+    val expired = days != null && days <= 0.0
+    val coupon = metric("coupon_second") ?: metric("credit_second")
+    val balance = metric("balance_second")
+    val instances = metric("instances_second")
+    val bigTone = when {
+        failed -> qb.err
+        expired || (days ?: 999.0) <= QBFluid.EXPIRY_ALERT_AT -> qb.err
+        (days ?: 999.0) <= QBFluid.EXPIRY_CAUTION_AT -> qb.warn
+        else -> qb.ink
+    }
+
+    QBElevatedCard(
+        glowColor = QB.Brand.fg(sourceId),
+        refreshing = false,
+        flashKey = 0,
+        modifier = Modifier.qbEnterReveal(index = 1, reduced = reduced),
+    ) {
+        Column {
+            Text("到期与赠金", color = qb.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(QB.Space.s3))
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    when {
+                        days == null -> "—"
+                        expired -> "到期"
+                        else -> "剩 ${days.roundToInt()}"
+                    },
+                    style = QB.Type.numeric(if (expired || days == null) 34.sp else 44.sp),
+                    color = bigTone,
+                    fontWeight = FontWeight.Bold,
+                )
+                if (days != null && !expired) {
+                    Spacer(Modifier.width(6.dp))
+                    Text("天", color = qb.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
+                }
+            }
+            primary?.resetAt?.takeIf { it > 0 }?.let { ts ->
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "到期日 " + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(ts)),
+                    color = qb.muted,
+                    fontSize = 12.sp,
+                )
+            }
+            Spacer(Modifier.height(QB.Space.s4))
+            Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                QBStatTile(
+                    label = "赠金余额",
+                    value = coupon?.let { QuotaFormat.moneyUnit(it.unit, it.currentValue) } ?: "—",
+                    modifier = Modifier.weight(1f),
+                )
+                QBStatTile(
+                    label = "现金余额",
+                    value = balance?.let { QuotaFormat.moneyUnit(it.unit, it.currentValue) } ?: "—",
+                    modifier = Modifier.weight(1f),
+                )
+                QBStatTile(
+                    label = "运行实例",
+                    value = instances?.let {
+                        if (it.unit.isNotBlank()) "${it.currentValue.roundToInt()} ${it.unit}"
+                        else it.currentValue.roundToInt().toString()
+                    } ?: "—",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.height(QB.Space.s2))
+            QBStatTile(
+                label = "上次刷新",
+                value = QuotaFormat.clock(status?.lastAttemptAt ?: 0L),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+/** 云账户锚定编辑（Phase 2 · 手动到期日 / 赠金余额，写入 metaJson，密钥不动）。 */
+@Composable
+private fun QBCloudAnchorDialog(
+    sourceId: String,
+    monitorId: String,
+    currentMeta: String,
+    primary: com.glmquota.widget.data.MonitorMetric?,
+    onDismiss: () -> Unit,
+    onSaved: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val qb = LocalQBColors.current
+    val spec = SourceRegistry.byId(sourceId)
+    val base = JSONObject(if (currentMeta.isBlank()) "{}" else currentMeta)
+    var expiry by remember {
+        mutableStateOf(
+            base.optLong("expiryAt", 0L).takeIf { it > 0 }
+                ?.let { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(it)) }
+                ?: "",
+        )
+    }
+    var credit by remember { mutableStateOf(base.optDouble("creditBalance", Double.NaN).let { if (it.isNaN()) "" else it.toString() }) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val hint = primary?.resetAt?.takeIf { it > 0 }
+        ?.let { "当前锚定到期日：" + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(it)) }
+        ?: "未手动锚定，将尝试从厂商 API 自动获取到期日"
+
+    fun save() {
+        val date = if (expiry.isBlank()) null else parseCloudDate(expiry.trim())
+        if (expiry.isNotBlank() && date == null) {
+            error = "日期格式应为 yyyy-MM-dd，例如 2030-01-01"
+            return
+        }
+        val json = JSONObject(if (currentMeta.isBlank()) "{}" else currentMeta)
+        if (date != null && date > 0) json.put("expiryAt", date) else json.remove("expiryAt")
+        val cb = credit.trim().toDoubleOrNull()
+        if (cb != null && cb >= 0.0) json.put("creditBalance", cb) else json.remove("creditBalance")
+        MonitorRepository.setMetaJson(ctx, monitorId, json.toString())
+        onSaved()
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        val shape = RoundedCornerShape(QB.Radius.xl)
+        Column(
+            modifier = Modifier
+                .clip(shape)
+                .background(qb.surfaceElevated)
+                .border(1.dp, qb.stroke, shape)
+                .padding(QB.Space.s5),
+        ) {
+            Text("编辑${spec?.displayName ?: "云账户"}锚定", color = qb.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            Text(hint, color = qb.muted, fontSize = 12.sp, lineHeight = 17.sp)
+            Spacer(Modifier.height(QB.Space.s3))
+            Text("到期日期（yyyy-MM-dd，留空 = 自动获取）", color = qb.muted, fontSize = 11.sp)
+            Spacer(Modifier.height(4.dp))
+            BasicTextField(
+                value = expiry,
+                onValueChange = { expiry = it; error = null },
+                singleLine = true,
+                textStyle = TextStyle(color = qb.ink, fontSize = 14.sp),
+                cursorBrush = SolidColor(qb.brand),
+                decorationBox = { inner ->
+                    if (expiry.isEmpty()) Text("2030-01-01", color = qb.caption, fontSize = 13.sp)
+                    inner()
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(QB.Radius.input))
+                    .background(qb.inputBg)
+                    .border(1.dp, qb.stroke, RoundedCornerShape(QB.Radius.input))
+                    .padding(horizontal = QB.Space.s3, vertical = 10.dp),
+            )
+            Spacer(Modifier.height(QB.Space.s2))
+            Text("赠金余额", color = qb.muted, fontSize = 11.sp)
+            Spacer(Modifier.height(4.dp))
+            BasicTextField(
+                value = credit,
+                onValueChange = { credit = it; error = null },
+                singleLine = true,
+                textStyle = TextStyle(color = qb.ink, fontSize = 14.sp),
+                cursorBrush = SolidColor(qb.brand),
+                decorationBox = { inner ->
+                    if (credit.isEmpty()) Text("0.00", color = qb.caption, fontSize = 13.sp)
+                    inner()
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(QB.Radius.input))
+                    .background(qb.inputBg)
+                    .border(1.dp, qb.stroke, RoundedCornerShape(QB.Radius.input))
+                    .padding(horizontal = QB.Space.s3, vertical = 10.dp),
+            )
+            error?.let { msg ->
+                Spacer(Modifier.height(QB.Space.s2))
+                Text(msg, color = qb.err, fontSize = 12.sp, lineHeight = 17.sp)
+            }
+            Spacer(Modifier.height(QB.Space.s4))
+            Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                QBSecondaryButton(
+                    text = stringResource(R.string.action_cancel),
+                    enabled = true,
+                    modifier = Modifier.weight(1f),
+                    height = 44.dp,
+                ) { onDismiss() }
+                QBPrimaryButton(
+                    text = "保存",
+                    enabled = true,
+                    modifier = Modifier.weight(1f),
+                    height = 44.dp,
+                ) { save() }
+            }
+        }
+    }
+}
+
+/** 解析 yyyy-MM-dd 到毫秒；非法返回 null。 */
+private fun parseCloudDate(text: String): Long? = runCatching {
+    val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    fmt.isLenient = false
+    fmt.parse(text.trim())?.time
+}.getOrNull()
 
 // ── 服务器节点 Hero / 趋势（SERVER_NODE · Phase 1） ─────────────────────────
 
@@ -1205,6 +1485,7 @@ private fun QBInputDialog(
 private fun QBReplaceKeyDialog(
     sourceId: String,
     currentHost: String,
+    metaJson: String = "",
     onDismiss: () -> Unit,
     onSaved: (String, String?, AdapterResult.Success) -> Unit,
 ) {
@@ -1342,7 +1623,7 @@ private fun QBReplaceKeyDialog(
                     val k = key.trim()
                     val h = host.trim().ifBlank { adapter.defaultHost() }
                     Thread {
-                        val res = adapter.fetch(k, h)
+                        val res = adapter.fetch(k, h, metaJson)
                         (ctx as? Activity)?.runOnUiThread {
                             verifying = false
                             when (res) {

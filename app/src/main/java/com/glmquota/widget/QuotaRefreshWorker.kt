@@ -22,7 +22,7 @@ class QuotaRefreshWorker(appContext: Context, params: WorkerParameters) : Worker
                 // 完成后的统一重渲染展示新页；不建高频任务、不发额外请求。
                 QuotaWidgetLargeProvider.advanceAutoCarousel(applicationContext)
                 WidgetPrefs.markBgRefreshNow(applicationContext)
-                RefreshEngine.refreshAllBlocking(applicationContext, "自动")
+                RefreshEngine.refreshAllBlocking(applicationContext, "自动", respectMinInterval = true)
             }
             Result.success()
         } catch (t: Throwable) {

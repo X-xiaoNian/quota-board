@@ -3,6 +3,7 @@ package com.glmquota.widget.data
 import android.content.Context
 import com.glmquota.widget.RefreshFeedback
 import com.glmquota.widget.WidgetUpdater
+import com.glmquota.widget.adapter.SourceRegistry
 import com.glmquota.widget.adapter.AdapterResult
 import com.glmquota.widget.adapter.MonitorAdapterRegistry
 import java.util.Locale
@@ -63,10 +64,26 @@ object RefreshEngine {
     /** 手动全部刷新：只刷启用实例（手动冷却只约束单实例刷新，不拦截全部刷新）。 */
     fun manualRefreshAll(context: Context): Outcome = refreshAllBlocking(context, "手动刷新")
 
-    /** 自动刷新（Worker 调用）：全部启用实例，忽略手动冷却。 */
-    fun refreshAllBlocking(context: Context, source: String): Outcome {
-        val targets = MonitorRepository.enabledMonitors(context)
-        if (targets.isEmpty()) return Outcome(true, "暂无监控实例")
+    /**
+     * 自动刷新（Worker 调用）：全部启用实例，忽略手动冷却。
+     * respectMinInterval = true 时按来源 minAutoRefreshMs 节流（Phase 2 云账户 2h 限频），
+     * 距上次成功快照不足间隔的实例本轮跳过；手动刷新不受此限制。
+     */
+    fun refreshAllBlocking(context: Context, source: String, respectMinInterval: Boolean = false): Outcome {
+        val all = MonitorRepository.enabledMonitors(context)
+        val targets = if (!respectMinInterval) all else {
+            val dao = MonitorDatabase.dao(context)
+            val now = System.currentTimeMillis()
+            all.filter { m ->
+                val minMs = SourceRegistry.byId(m.sourceId)?.minAutoRefreshMs ?: 0L
+                if (minMs <= 0L) return@filter true
+                val last = dao.snapshot(m.id)?.fetchedAt ?: 0L
+                last == 0L || now - last >= minMs
+            }
+        }
+        if (targets.isEmpty()) {
+            return Outcome(true, if (all.isEmpty()) "暂无监控实例" else "全部实例均在刷新间隔内，本轮跳过")
+        }
         enterGlobal(context)
         val results = ConcurrentHashMap<String, Outcome>()
         var okCount = 0
@@ -128,7 +145,7 @@ object RefreshEngine {
         dao.upsertStatus(prev.copy(phase = MonitorStatusEntity.PHASE_RUNNING, lastAttemptAt = now, updatedAt = now))
 
         val adapter = MonitorAdapterRegistry.require(m.sourceId)
-        val result = adapter.fetch(m.apiKey(), m.host)
+        val result = adapter.fetch(m.apiKey(), m.host, m.metaJson)
         val outcome: Outcome = when (result) {
             is AdapterResult.Success -> {
                 val prevSnap = dao.snapshot(monitorId)
@@ -216,8 +233,15 @@ object RefreshEngine {
         metrics.take(2).joinToString(" · ") { m ->
             val v = when (m.type) {
                 MetricType.AMOUNT -> com.glmquota.widget.QuotaFormat.moneyUnit(m.unit, m.currentValue)
-                MetricType.COUNT, MetricType.DURATION ->
+                MetricType.COUNT ->
                     if (m.totalValue > 0) String.format(Locale.US, "%,.0f/%,.0f", m.currentValue, m.totalValue)
+                    else String.format(Locale.US, "%,.0f", m.currentValue)
+                MetricType.DURATION ->
+                    // 到期型（Phase 2）：单位"天"展示倒计时；秒等其他量纲沿用数字格式
+                    if (m.unit == "天") {
+                        if (m.currentValue <= 0.0) "已到期"
+                        else String.format(Locale.US, "剩 %,.0f 天", m.currentValue)
+                    } else if (m.totalValue > 0) String.format(Locale.US, "%,.0f/%,.0f", m.currentValue, m.totalValue)
                     else String.format(Locale.US, "%,.0f", m.currentValue)
                 MetricType.PERCENTAGE -> "${m.remainingPercent?.toInt() ?: 0}%"
                 MetricType.USAGE_PERCENT -> {
@@ -226,8 +250,11 @@ object RefreshEngine {
                     "${pct.toInt()}%"
                 }
                 MetricType.STATUS ->
-                    if (m.unit.isNotBlank()) String.format(Locale.US, "%,.1f %s", m.currentValue, m.unit)
-                    else String.format(Locale.US, "%,.2f", m.currentValue)
+                    if (m.currentValue == m.currentValue.toLong().toDouble()) {
+                        if (m.unit.isNotBlank()) String.format(Locale.US, "%,.0f ${m.unit}", m.currentValue)
+                        else String.format(Locale.US, "%,.0f", m.currentValue)
+                    } else if (m.unit.isNotBlank()) String.format(Locale.US, "%,.1f ${m.unit}", m.currentValue)
+                    else String.format(Locale.US, "%,.1f", m.currentValue)
             }
             if (m.label.isBlank()) v else "${m.label} $v"
         }

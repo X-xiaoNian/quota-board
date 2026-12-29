@@ -1,0 +1,381 @@
+package com.glmquota.widget.adapter
+
+import com.glmquota.widget.data.MetricType
+import com.glmquota.widget.data.MonitorMetric
+import org.json.JSONObject
+import org.w3c.dom.Element
+import org.xml.sax.InputSource
+import java.io.StringReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.SortedMap
+import java.util.TreeMap
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+import javax.xml.parsers.DocumentBuilderFactory
+import kotlin.math.ceil
+
+/**
+ * AWS 云账户适配器（Phase 2 · 云账户层）：纯 Kotlin SigV4 签名，零 AWS SDK 依赖。
+ *
+ * AWS 官方没有公开 REST API 查询 Credits 余额与到期日（Cost Explorer 按次收费且不返回赠金），
+ * 因此本适配器实现「手动锚定赠金」模式：
+ *  - expiry_main（DURATION · 天，resetAt = metaJson.expiryAt）——详情页可随时编辑；
+ *  - credit_second（AMOUNT · USD，metaJson.creditBalance）——可选，用户自填初始赠金余额；
+ *  - instances_second（STATUS，current = 运行中 EC2 数，total = 实例总数）——IAM 只读密钥可用时产出；
+ *  - freetier_second（STATUS · h）——metaJson.freeTier = true 时可选调 GetFreeTierUsage。
+ *
+ * apiKey = "AccessKeyId:SecretAccessKey"（IAM 只读用户，密钥存 apiKeyEnc）；
+ * 留空 apiKey 即「纯手动到期卡」模式：只展示手动锚定的到期倒计时与赠金余额，不联网。
+ * metaJson 可选字段：region（默认从 host 或 expiry 主机推断）、expiryAt、creditBalance、freeTier。
+ */
+class AwsCloudAdapter : MonitorAdapter {
+
+    override val sourceId = "aws_cloud"
+    override fun displayName() = "AWS 账户"
+    override fun summary() = "赠金到期倒计时（手动锚定）+ EC2 运行态 + Free Tier（可选，免 SDK）"
+    override fun defaultHost() = "ec2.ap-northeast-1.amazonaws.com"
+    override fun supportsCustomHost() = true
+
+    override fun fetch(apiKey: String, host: String): AdapterResult = fetch(apiKey, host, metaJson = "")
+
+    override fun fetch(apiKey: String, host: String, metaJson: String): AdapterResult {
+        val meta = runCatching { JSONObject(metaJson.ifBlank { "{}" }) }.getOrNull() ?: JSONObject()
+        val now = System.currentTimeMillis()
+        val manualExpiryAt = meta.optLong("expiryAt", 0L)
+        val creditBalance = meta.optDouble("creditBalance", Double.NaN)
+        val key = parseKey(apiKey)
+
+        // 纯手动模式：不联网，只产出手动锚定的到期与赠金余额。
+        if (key == null) {
+            if (manualExpiryAt <= 0L) {
+                return AdapterResult.Failure(
+                    "PARSE",
+                    "请在详情页「编辑到期日」锚定赠金到期时间，或补填 IAM 只读密钥",
+                )
+            }
+            val metrics = ArrayList<MonitorMetric>()
+            metrics += expiryMetric(manualExpiryAt, now)
+            if (!creditBalance.isNaN() && creditBalance > 0.0) metrics += creditMetric(creditBalance)
+            return AdapterResult.Success("AWS", metrics)
+        }
+
+        val ec2Host = host.ifBlank { defaultHost() }.removePrefix("https://").trim().trimEnd('/')
+        val region = meta.optString("region").ifBlank {
+            ec2Host.split(".").getOrNull(1)?.takeIf { it.isNotBlank() } ?: DEFAULT_REGION
+        }
+
+        val metrics = ArrayList<MonitorMetric>()
+        if (manualExpiryAt > 0L) metrics += expiryMetric(manualExpiryAt, now)
+        if (!creditBalance.isNaN() && creditBalance > 0.0) metrics += creditMetric(creditBalance)
+
+        val ec2 = ec2DescribeInstances(ec2Host, region, key)
+        when (ec2) {
+            is InstancesResult.Ok -> parseInstancesXml(ec2.xml)?.let { inst ->
+                metrics += MonitorMetric(
+                    id = "instances_second", label = "EC2 实例", type = MetricType.STATUS,
+                    currentValue = inst.running.toDouble(),
+                    totalValue = inst.total.coerceAtLeast(inst.running).toDouble(), unit = "台运行",
+                    resetAt = 0, remainingPercent = null,
+                )
+            }
+            is InstancesResult.Err -> if (metrics.none { it.isPrimary }) {
+                // 既没有手动到期也没有 EC2 数据：整体失败，保留旧快照
+                return AdapterResult.Failure(ec2.kind, "EC2 查询失败：${ec2.message}；请在详情页锚定赠金到期日")
+            }
+        }
+
+        if (meta.optBoolean("freeTier", false)) {
+            runCatching { freeTierUsage(key, region = FREE_TIER_REGION) }.getOrNull()
+                ?.let { ft -> parseFreeTier(ft)?.let { u ->
+                    metrics += MonitorMetric(
+                        id = "freetier_second", label = "Free Tier 用量", type = MetricType.STATUS,
+                        currentValue = u.used, totalValue = u.limit, unit = "h",
+                        resetAt = 0, remainingPercent = null,
+                    )
+                } }
+        }
+
+        if (metrics.none { it.isPrimary }) {
+            return AdapterResult.Failure(
+                "PARSE",
+                "缺少赠金到期时间：请在详情页「编辑到期日」手动锚定（AWS 无公开 Credits API）",
+            )
+        }
+        return AdapterResult.Success("AWS", metrics)
+    }
+
+    /** EC2 单次调用结果。 */
+    sealed class InstancesResult {
+        data class Ok(val xml: String) : InstancesResult()
+        data class Err(val kind: String, val message: String) : InstancesResult()
+    }
+
+    data class InstancesXml(val running: Int, val total: Int, val types: List<String>)
+    data class FreeTierUsage(val used: Double, val limit: Double)
+
+    companion object {
+        const val EC2_VERSION = "2016-11-15"
+        const val DEFAULT_REGION = "us-east-1"
+        const val FREE_TIER_REGION = "us-east-1"
+
+        /** 添加页 Host 预填：按 Region 派生 EC2 端点。 */
+        fun endpointFor(region: String): String = "ec2.$region.amazonaws.com"
+
+        private val EMPTY_BODY_SHA256 = sha256Hex(ByteArray(0))
+
+        fun parseKey(raw: String): Pair<String, String>? {
+            val parts = raw.split(":", limit = 2)
+            if (parts.size != 2) return null
+            val id = parts[0].trim()
+            val secret = parts[1].trim()
+            if (id.isBlank() || secret.isBlank()) return null
+            return id to secret
+        }
+
+        private fun expiryMetric(expiryAt: Long, nowMs: Long): MonitorMetric {
+            val daysLeft = ceil(((expiryAt - nowMs) / 86_400_000.0).coerceAtLeast(0.0))
+            return MonitorMetric(
+                id = "expiry_main", label = "赠金到期", type = MetricType.DURATION,
+                currentValue = daysLeft, totalValue = 0.0, unit = "天",
+                resetAt = expiryAt, remainingPercent = null,
+            )
+        }
+
+        private fun creditMetric(balance: Double): MonitorMetric = MonitorMetric(
+            id = "credit_second", label = "赠金余额", type = MetricType.AMOUNT,
+            currentValue = balance, totalValue = balance, unit = "USD",
+            resetAt = 0, remainingPercent = null,
+        )
+
+        // ── SigV4 原语（纯函数，可单测） ──────────────────────────────
+
+        fun percentEncode(s: String): String =
+            URLEncoder.encode(s, "UTF-8")
+                .replace("+", "%20")
+                .replace("*", "%2A")
+                .replace("%7E", "~")
+
+        fun sha256Hex(data: ByteArray): String =
+            MessageDigest.getInstance("SHA-256").digest(data)
+                .joinToString("") { "%02x".format(it) }
+
+        fun hmacSha256(key: ByteArray, data: String): ByteArray {
+            val mac = Mac.getInstance("HmacSHA256")
+            mac.init(SecretKeySpec(key, "HmacSHA256"))
+            return mac.doFinal(data.toByteArray(Charsets.UTF_8))
+        }
+
+        fun hmacSha256Hex(key: ByteArray, data: String): String =
+            hmacSha256(key, data).joinToString("") { "%02x".format(it) }
+
+        fun amzDates(nowMs: Long): Pair<String, String> {
+            val fmt = SimpleDateFormat("yyyyMMdd'T'HHmmss'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            val amzDate = fmt.format(Date(nowMs))
+            val dateStamp = amzDate.substring(0, 8)
+            return amzDate to dateStamp
+        }
+
+        /**
+         * SigV4 Authorization 头。signedHeaders 恒为 "host;x-amz-date"（GET，无 body）；
+         * POST（FreeTier）额外带 content-type / x-amz-target，由 extraHeaders 传入。
+         */
+        fun sigV4Authorization(
+            keyId: String,
+            secret: String,
+            region: String,
+            service: String,
+            host: String,
+            nowMs: Long,
+            method: String,
+            canonicalQuery: String,
+            payloadHash: String,
+            extraHeaders: SortedMap<String, String> = TreeMap(),
+        ): String {
+            val (amzDate, dateStamp) = amzDates(nowMs)
+            val headers = TreeMap<String, String>()
+            headers["host"] = host
+            headers["x-amz-date"] = amzDate
+            headers.putAll(extraHeaders)
+            val canonicalHeaders = headers.entries.joinToString("") { "${it.key}:${it.value.trim()}\n" }
+            val signedHeaders = headers.keys.joinToString(";")
+            val canonicalRequest = buildString {
+                append(method).append('\n')
+                append('/').append('\n')
+                append(canonicalQuery).append('\n')
+                append(canonicalHeaders).append('\n')
+                append(signedHeaders).append('\n')
+                append(payloadHash)
+            }
+            val scope = "$dateStamp/$region/$service/aws4_request"
+            val stringToSign = buildString {
+                append("AWS4-HMAC-SHA256\n")
+                append(amzDate).append('\n')
+                append(scope).append('\n')
+                append(sha256Hex(canonicalRequest.toByteArray(Charsets.UTF_8)))
+            }
+            var signingKey = ("AWS4$secret").toByteArray(Charsets.UTF_8)
+            signingKey = hmacSha256(signingKey, dateStamp)
+            signingKey = hmacSha256(signingKey, region)
+            signingKey = hmacSha256(signingKey, service)
+            signingKey = hmacSha256(signingKey, "aws4_request")
+            val signature = hmacSha256Hex(signingKey, stringToSign)
+            return "AWS4-HMAC-SHA256 Credential=$keyId/$scope, SignedHeaders=$signedHeaders, Signature=$signature"
+        }
+
+        // ── 网络调用 ──────────────────────────────────────────────────
+
+        fun ec2DescribeInstances(host: String, region: String, key: Pair<String, String>): InstancesResult {
+            return try {
+                val params = TreeMap<String, String>()
+                params["Action"] = "DescribeInstances"
+                params["Version"] = EC2_VERSION
+                params["MaxResults"] = "10"
+                val query = params.entries.joinToString("&") {
+                    "${percentEncode(it.key)}=${percentEncode(it.value)}"
+                }
+                val (keyId, secret) = key
+                val auth = sigV4Authorization(
+                    keyId = keyId, secret = secret, region = region, service = "ec2",
+                    host = host, nowMs = System.currentTimeMillis(),
+                    method = "GET", canonicalQuery = query, payloadHash = EMPTY_BODY_SHA256,
+                )
+                val conn = (URL("https://$host/?$query").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 10_000
+                    readTimeout = 15_000
+                    setRequestProperty("Authorization", auth)
+                    setRequestProperty("User-Agent", "quota-board/1.x")
+                }
+                val code = conn.responseCode
+                val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader()?.use { it.readText() }.orEmpty()
+                conn.disconnect()
+                if (code !in 200..299) {
+                    val msg = Regex("<Message>([^<]+)</Message>").find(body)?.groupValues?.get(1)
+                        ?: "HTTP $code"
+                    val kind = when {
+                        code == 401 || code == 403 -> "AUTH"
+                        code == 429 || code == 503 -> "RATE"
+                        else -> "API"
+                    }
+                    InstancesResult.Err(kind, msg)
+                } else InstancesResult.Ok(body)
+            } catch (t: Throwable) {
+                InstancesResult.Err("NETWORK", t.message ?: t.javaClass.simpleName)
+            }
+        }
+
+        /** GetFreeTierUsage（可选接口，仅 us-east-1）；失败由调用方静默吞掉。 */
+        fun freeTierUsage(key: Pair<String, String>, region: String = FREE_TIER_REGION): String? {
+            return try {
+                val host = "freetier.$region.amazonaws.com"
+                val body = """{"filter":{"dimensions":{"key":"SERVICE","matchCat":"SERVICE","matchOptions":["EQUALS"],"values":["EC2"]}}}"""
+                val (keyId, secret) = key
+                val extra = sortedMapOf(
+                    "content-type" to "application/x-amz-json-1.1",
+                    "x-amz-target" to "AWSFreeTier.GetFreeTierUsage",
+                )
+                val auth = sigV4Authorization(
+                    keyId = keyId, secret = secret, region = region, service = "freetier",
+                    host = host, nowMs = System.currentTimeMillis(),
+                    method = "POST", canonicalQuery = "", payloadHash = sha256Hex(body.toByteArray(Charsets.UTF_8)),
+                    extraHeaders = extra,
+                )
+                val conn = (URL("https://$host/").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 10_000
+                    readTimeout = 15_000
+                    extra.forEach { (k, v) -> setRequestProperty(k, v) }
+                    setRequestProperty("Authorization", auth)
+                    setRequestProperty("User-Agent", "quota-board/1.x")
+                    doOutput = true
+                    outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                }
+                val code = conn.responseCode
+                val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader()?.use { it.readText() }.orEmpty()
+                conn.disconnect()
+                text.takeIf { code in 200..299 }
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        // ── 解析（纯函数，可单测） ────────────────────────────────────
+
+        /** EC2 DescribeInstances XML → 运行数 / 总数 / 规格名列表；解析失败返回 null。 */
+        fun parseInstancesXml(xml: String): InstancesXml? {
+            return try {
+                val dbf = DocumentBuilderFactory.newInstance().apply {
+                    isNamespaceAware = false
+                    try {
+                        setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                    } catch (_: Throwable) {
+                    }
+                    try {
+                        setFeature("http://xml.org/sax/features/external-general-entities", false)
+                    } catch (_: Throwable) {
+                    }
+                    try {
+                        setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+                    } catch (_: Throwable) {
+                    }
+                }
+                val doc = dbf.newDocumentBuilder().parse(InputSource(StringReader(xml)))
+                var running = 0
+                val states = doc.getElementsByTagName("instanceState")
+                val total = states.length
+                for (i in 0 until total) {
+                    val el = states.item(i) as? Element ?: continue
+                    val name = el.getElementsByTagName("name").item(0)?.textContent.orEmpty()
+                    if (name.equals("running", ignoreCase = true)) running++
+                }
+                val types = ArrayList<String>()
+                val typeNodes = doc.getElementsByTagName("instanceType")
+                for (i in 0 until typeNodes.length) {
+                    types += typeNodes.item(i).textContent
+                }
+                if (total == 0 && types.isEmpty()) null
+                else InstancesXml(running = running, total = total, types = types)
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        /** GetFreeTierUsage JSON → EC2 用量（used = freeTierAmount，limit = monthlyLimit）；无 EC2 行返回 null。 */
+        fun parseFreeTier(json: String): FreeTierUsage? {
+            return runCatching {
+                val root = JSONObject(json)
+                val usages = root.optJSONArray("freeTierUsages") ?: return null
+                for (i in 0 until usages.length()) {
+                    val o = usages.optJSONObject(i) ?: continue
+                    val service = o.optString("service").orEmpty()
+                    if (service.contains("EC2", ignoreCase = true) || service.contains("Elastic Compute", true)) {
+                        val used = o.optDouble("freeTierAmount", 0.0)
+                        val limit = o.optDouble("monthlyLimit", 0.0)
+                        if (limit > 0.0) return FreeTierUsage(used = used, limit = limit)
+                    }
+                }
+                null
+            }.getOrNull()
+        }
+
+        /** 手动到期 + 赠金余额 → 指标列表（纯手动模式；供单测与详情页编辑回显共用）。 */
+        fun manualMetrics(expiryAt: Long, creditBalance: Double, nowMs: Long): List<MonitorMetric> {
+            if (expiryAt <= 0L) return emptyList()
+            val metrics = ArrayList<MonitorMetric>()
+            metrics += expiryMetric(expiryAt, nowMs)
+            if (!creditBalance.isNaN() && creditBalance > 0.0) metrics += creditMetric(creditBalance)
+            return metrics
+        }
+    }
+}

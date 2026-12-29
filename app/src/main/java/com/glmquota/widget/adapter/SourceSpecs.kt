@@ -209,9 +209,51 @@ object SourceRegistry {
         category = SourceCategory.SERVER_NODE,
     )
 
-    /** 来源顺序 = 添加监控向导里的选择顺序。 */
+    /** Phase 2 云账户监控：阿里云赠金/代金券 + ECS 运行态（RAM 只读子账号）。 */
+    val ALIYUN_CLOUD = SourceSpec(
+        id = "aliyun_cloud",
+        displayName = "阿里云账户",
+        brandMark = R.drawable.ic_source_aliyun,
+        brandColor = 0xFFFF6A00,
+        brandSoftLight = 0xFFFFF1E6,
+        brandSoftDark = 0xFF3F2410,
+        capabilities = setOf(Capability.BALANCE),
+        metricSummary = "代金券 / 赠金 · 现金余额 · ECS 运行数 · 到期倒计时",
+        keyHint = "粘贴 RAM 只读子账号的 AccessKeyId:AccessKeySecret",
+        keyPattern = null,
+        keyDocsUrl = "https://ram.console.aliyun.com/users",
+        keyDocsLabel = "ram.console.aliyun.com → 用户 → 创建 AccessKey",
+        defaultHost = "bssopenapi.aliyuncs.com",
+        supportsCustomHost = false,
+        category = SourceCategory.CLOUD_ACCOUNT,
+        minAutoRefreshMs = 2 * 60_000L,
+    )
+
+    /** Phase 2 云账户监控：AWS 赠金到期（手动锚定）+ EC2 运行态（IAM 只读）。 */
+    val AWS_CLOUD = SourceSpec(
+        id = "aws_cloud",
+        displayName = "AWS 账户",
+        brandMark = R.drawable.ic_source_aws,
+        brandColor = 0xFFFF9900,
+        brandSoftLight = 0xFFFFF6E5,
+        brandSoftDark = 0xFF3B2B08,
+        capabilities = setOf(Capability.BALANCE, Capability.CUSTOM_HOST),
+        metricSummary = "赠金到期倒计时（手动锚定）· EC2 运行数 · Free Tier（可选）",
+        keyHint = "粘贴 IAM 只读用户的 AccessKeyId:SecretAccessKey（可留空纯手动）",
+        keyPattern = null,
+        keyDocsUrl = "https://console.aws.amazon.com/iam/home#/users",
+        keyDocsLabel = "console.aws.amazon.com → IAM → 用户 → Security credentials",
+        defaultHost = "ec2.ap-northeast-1.amazonaws.com",
+        supportsCustomHost = true,
+        hostHint = "填你所在区域的 EC2 端点，如 ec2.ap-northeast-1.amazonaws.com",
+        category = SourceCategory.CLOUD_ACCOUNT,
+        minAutoRefreshMs = 2 * 60_000L,
+    )
+
+    /** 来源顺序 = 添加监控向导里的选择顺序（须在全部来源声明之后初始化）。 */
     val all: List<SourceSpec> =
-        listOf(GLM, DEEPSEEK, OPENROUTER, SILICONFLOW, MOONSHOT, OPENCODE, COMMANDCODE, SERVER_AGENT)
+        listOf(GLM, DEEPSEEK, OPENROUTER, SILICONFLOW, MOONSHOT, OPENCODE, COMMANDCODE, SERVER_AGENT,
+            ALIYUN_CLOUD, AWS_CLOUD)
 
     fun byId(id: String): SourceSpec? = all.firstOrNull { it.id == id }
 }

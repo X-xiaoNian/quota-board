@@ -52,6 +52,21 @@ class NotifierPolicyTest {
     }
 
     @Test
+    fun `到期分级档位（Phase 2 防反薅）`() {
+        assertEquals("d1", NotifierPolicy.expiryTier(1.0))
+        assertEquals("d1", NotifierPolicy.expiryTier(0.5))
+        assertEquals("d1", NotifierPolicy.expiryTier(-2.0)) // 已到期也归最紧档
+        assertEquals("d3", NotifierPolicy.expiryTier(1.1))
+        assertEquals("d3", NotifierPolicy.expiryTier(3.0))
+        assertEquals("d7", NotifierPolicy.expiryTier(3.1))
+        assertEquals("d7", NotifierPolicy.expiryTier(7.0))
+        assertEquals("d30", NotifierPolicy.expiryTier(7.1))
+        assertEquals("d30", NotifierPolicy.expiryTier(30.0))
+        assertEquals("ok", NotifierPolicy.expiryTier(30.1))
+        assertEquals("ok", NotifierPolicy.expiryTier(365.0))
+    }
+
+    @Test
     fun `网络失败静默不通知`() {
         assertFalse(NotifierPolicy.shouldNotifyFailure("NETWORK"))
         assertFalse(NotifierPolicy.shouldNotifyFailure("network"))

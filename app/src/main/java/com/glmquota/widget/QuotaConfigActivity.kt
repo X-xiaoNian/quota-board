@@ -181,6 +181,10 @@ private fun heroQBState(state: HeroState): QBState = when (state) {
 private fun isServerRow(row: MonitorRepository.HomeRow): Boolean =
     SourceRegistry.byId(row.instance.sourceId)?.category == SourceCategory.SERVER_NODE
 
+/** 该行是否为云账户实例（CLOUD_ACCOUNT · Phase 2 到期监控）。 */
+private fun isCloudRow(row: MonitorRepository.HomeRow): Boolean =
+    SourceRegistry.byId(row.instance.sourceId)?.category == SourceCategory.CLOUD_ACCOUNT
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
@@ -259,8 +263,8 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
         val since = now - TrendMath.DAY_MS
         val ranks = list.mapNotNull { row ->
             val snap = row.snapshot ?: return@mapNotNull null
-            // 「近 24h 消耗榜」只统计 AI 订阅额度；服务器节点是负载监控，不参与榜单
-            if (isServerRow(row)) return@mapNotNull null
+            // 「近 24h 消耗榜」只统计 AI 订阅额度；服务器节点与云账户不参与榜单
+            if (isServerRow(row) || isCloudRow(row)) return@mapNotNull null
             val primary = snap.primary() ?: return@mapNotNull null
             if (primary.type == MetricType.AMOUNT) {
                 val samples = MonitorRepository.trendOf(ctx, row.instance.id, now - TrendMath.DAY_MS * 7)
@@ -343,10 +347,12 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
     val running = refreshingAll || rows.any { it.status?.phase == MonitorStatusEntity.PHASE_RUNNING }
     val attention = rows.count { needsAttention(it) }
     val chipListState = rememberLazyListState()
-    // 轻量分类筛选：仅在存在服务器节点时展示「服务器」入口，纯 AI 用户界面保持不变
+    // 轻量分类筛选：仅在存在服务器/云账户时展示对应入口，纯 AI 用户界面保持不变
     val hasServerNodes = rows.any { isServerRow(it) }
+    val hasCloudAccounts = rows.any { isCloudRow(it) }
     val visibleRows = when (categoryFilter) {
-        "ai" -> rows.filterNot { isServerRow(it) }
+        "ai" -> rows.filterNot { isServerRow(it) || isCloudRow(it) }
+        "cloud" -> rows.filter { isCloudRow(it) }
         "server" -> rows.filter { isServerRow(it) }
         else -> rows
     }
@@ -381,9 +387,13 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
                     Spacer(Modifier.height(QB.Space.s3))
                     QBInlineNotice(it)
                 }
-                if (hasServerNodes) {
+                if (hasServerNodes || hasCloudAccounts) {
                     Spacer(Modifier.height(QB.Space.s3))
-                    CategoryFilterChips(current = categoryFilter, onPick = { categoryFilter = it })
+                    CategoryFilterChips(
+                        current = categoryFilter,
+                        showCloud = hasCloudAccounts,
+                        onPick = { categoryFilter = it },
+                    )
                 }
             }
 
@@ -453,7 +463,8 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
                 ) { page ->
                     val row = visibleRows[page]
                     val isServer = isServerRow(row)
-                    val isAmount = !isServer && row.snapshot?.primary()?.type == MetricType.AMOUNT
+                    val isCloud = isCloudRow(row)
+                    val isAmount = !isServer && !isCloud && row.snapshot?.primary()?.type == MetricType.AMOUNT
                     val isRefreshingRow = refreshingAll || row.status?.phase == MonitorStatusEntity.PHASE_RUNNING
                     val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
                     val absOff = abs(pageOffset).coerceIn(0f, 1f)
@@ -472,6 +483,15 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
                     ) {
                         if (isServer) {
                             HeroServerCard(
+                                row = row,
+                                reduced = reduced,
+                                refreshing = isRefreshingRow,
+                                flashKey = flashTick,
+                                parallaxX = parallaxPx,
+                                onOpenDetail = { openDetail(ctx, row.instance.id) },
+                            )
+                        } else if (isCloud) {
+                            CloudHeroCard(
                                 row = row,
                                 reduced = reduced,
                                 refreshing = isRefreshingRow,
@@ -547,14 +567,20 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
     }
 }
 
-/** 首页轻量分类筛选（仅存在服务器节点时展示）：全部 / AI 订阅 / 服务器。 */
+/** 首页轻量分类筛选（仅存在服务器/云账户时展示）：全部 / AI 订阅 / 云账户 / 服务器。 */
 @Composable
 private fun CategoryFilterChips(
     current: String,
+    showCloud: Boolean,
     onPick: (String) -> Unit,
 ) {
     val qb = LocalQBColors.current
-    val options = listOf("all" to "全部", "ai" to "AI 订阅", "server" to "服务器")
+    val options = buildList {
+        add("all" to "全部")
+        add("ai" to "AI 订阅")
+        if (showCloud) add("cloud" to "云账户")
+        add("server" to "服务器")
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
         options.forEach { (key, label) ->
             val selected = key == current
@@ -1228,6 +1254,142 @@ internal fun ServerLoadBar(
     }
 }
 
+// ── Hero：云账户（CLOUD_ACCOUNT · 到期防反薅） ──────────────────────────────
+
+@Composable
+private fun CloudHeroCard(
+    row: MonitorRepository.HomeRow,
+    reduced: Boolean,
+    refreshing: Boolean,
+    flashKey: Int,
+    parallaxX: Float,
+    onOpenDetail: () -> Unit,
+) {
+    val qb = LocalQBColors.current
+    val inst = row.instance
+    val snap = row.snapshot
+    val phase = row.status?.phase ?: MonitorStatusEntity.PHASE_IDLE
+    val fail = phase == MonitorStatusEntity.PHASE_FAIL
+    val running = phase == MonitorStatusEntity.PHASE_RUNNING
+    val ms = snap?.metrics().orEmpty()
+    val primary = snap?.primary()
+    val days = primary?.takeIf { it.type == MetricType.DURATION && it.unit == "天" }?.currentValue
+    val expired = days != null && days <= 0.0
+    val expireState = days?.let { if (fail) QBFluid.FluidState.ALERT else QBFluid.expiryStateOf(it) } ?: QBFluid.FluidState.STALE
+    val dateText = primary?.resetAt?.takeIf { it > 0 }
+        ?.let { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(it)) }
+    val platformName = SourceRegistry.byId(inst.sourceId)?.displayName ?: inst.sourceId
+    val moneyMetric = ms.firstOrNull { it.type == MetricType.AMOUNT }
+    val runningM = ms.firstOrNull { it.id == "instances_second" && it.type == MetricType.STATUS }
+
+    QBElevatedCard(
+        glowColor = QB.Brand.fg(inst.sourceId),
+        refreshing = refreshing,
+        flashKey = flashKey,
+        parallaxX = parallaxX,
+        modifier = Modifier.qbPressable { onOpenDetail() },
+    ) {
+        Column(modifier = Modifier.alpha(if (!inst.enabled) 0.58f else 1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                QBBrandBadge(inst.sourceId, size = 34.dp)
+                Spacer(Modifier.width(QB.Space.s3))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        inst.name,
+                        color = qb.ink,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        when {
+                            fail -> row.status?.lastError?.ifBlank { null }
+                                ?: stringResource(R.string.home_state_fail)
+                            running -> stringResource(R.string.home_state_running)
+                            !inst.enabled -> stringResource(R.string.home_state_disabled)
+                            snap == null -> stringResource(R.string.home_note_wait)
+                            else -> listOfNotNull(
+                                platformName,
+                                dateText?.let { "到期 $it" },
+                                if (snap.fetchedAt > 0) QuotaFormat.clock(snap.fetchedAt) else null,
+                            ).joinToString(" · ").ifEmpty { platformName }
+                        },
+                        color = if (fail) qb.err else qb.muted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                    )
+                }
+                if (fail || running || snap != null) {
+                    QBStatusChip(
+                        state = when {
+                            !inst.enabled -> QBState.FAIL
+                            fail -> QBState.WARN
+                            running -> QBState.RUNNING
+                            expired || expireState == QBFluid.FluidState.ALERT -> QBState.WARN
+                            expireState == QBFluid.FluidState.CAUTION -> QBState.LOW
+                            else -> QBState.OK
+                        },
+                        label = when {
+                            !inst.enabled -> stringResource(R.string.home_state_disabled)
+                            fail -> stringResource(R.string.home_state_fail)
+                            running -> stringResource(R.string.home_state_running)
+                            expired -> "已到期"
+                            expireState == QBFluid.FluidState.ALERT -> "即将到期"
+                            expireState == QBFluid.FluidState.CAUTION -> "临近到期"
+                            else -> "正常"
+                        },
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(QB.Space.s4))
+
+            // 大字：剩余天数 —— 云账户的核心防反薅信号（≤7 天标红 / ≤30 天标黄）
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    when {
+                        days == null -> "—"
+                        expired -> "到期"
+                        else -> "剩 ${days.roundToInt()}"
+                    },
+                    style = QB.Type.numeric(if (expired) 34.sp else 44.sp),
+                    color = when {
+                        fail -> qb.err
+                        expired || expireState == QBFluid.FluidState.ALERT -> qb.err
+                        expireState == QBFluid.FluidState.CAUTION -> qb.warn
+                        else -> qb.ink
+                    },
+                    fontWeight = FontWeight.Bold,
+                )
+                if (days != null && !expired) {
+                    Spacer(Modifier.width(6.dp))
+                    Text("天", color = qb.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
+                }
+            }
+
+            Spacer(Modifier.height(QB.Space.s3))
+            Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                QBStatTile(
+                    label = "赠金",
+                    value = moneyMetric?.let { QuotaFormat.moneyUnit(it.unit, it.currentValue) } ?: "—",
+                    modifier = Modifier.weight(1f),
+                )
+                QBStatTile(
+                    label = "运行实例",
+                    value = runningM?.let { "${it.currentValue.roundToInt()} ${it.unit}" } ?: "—",
+                    modifier = Modifier.weight(1f),
+                )
+                QBStatTile(
+                    label = "更新",
+                    value = if (snap != null && snap.fetchedAt > 0) QuotaFormat.clock(snap.fetchedAt) else "—",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
 // ── Hero：账户余额（余额型） ────────────────────────────────────────────────
 
 @Composable
@@ -1512,7 +1674,8 @@ private fun InstanceRow(
     val phase = row.status?.phase ?: MonitorStatusEntity.PHASE_IDLE
     val primary = snap?.primary()
     val isServer = isServerRow(row)
-    val isAmount = primary?.type == MetricType.AMOUNT
+    val isCloud = isCloudRow(row)
+    val isAmount = primary?.type == MetricType.AMOUNT && !isServer && !isCloud
     val pct = primary?.takeIf { !isAmount }?.remainingPercent
     val curAmt = primary?.takeIf { isAmount }?.currentValue
     val serverMetrics = if (isServer) snap?.metrics().orEmpty() else emptyList()
@@ -1522,6 +1685,8 @@ private fun InstanceRow(
     val rttVal = serverMetrics.firstOrNull { it.id == ServerAgentAdapter.METRIC_RTT }?.currentValue
     val worstServerPct = listOfNotNull(memPct, diskPct).maxOrNull() ?: cpuPct
     val serverLoad = worstServerPct?.let { QBFluid.loadStateOf(it) }
+    // 云账户：主指标剩天数（DURATION · 天），空表示无锚定 / 未解析
+    val daysLeft = primary?.takeIf { it.type == MetricType.DURATION && it.unit == "天" }?.currentValue
 
     val valueTone = when {
         !inst.enabled -> qb.muted
@@ -1529,6 +1694,12 @@ private fun InstanceRow(
         isServer -> when (serverLoad) {
             QBFluid.FluidState.ALERT -> qb.err
             QBFluid.FluidState.CAUTION -> qb.warn
+            else -> qb.ink
+        }
+        isCloud -> when {
+            daysLeft == null -> qb.ink
+            daysLeft <= QBFluid.EXPIRY_ALERT_AT -> qb.err
+            daysLeft <= QBFluid.EXPIRY_CAUTION_AT -> qb.warn
             else -> qb.ink
         }
         isAmount && curAmt != null && curAmt < 0 -> qb.err
@@ -1547,6 +1718,16 @@ private fun InstanceRow(
                 rttVal?.takeIf { it > 0 }?.let { "${it.roundToInt()} ms" },
                 cpuPct?.let { "C ${it.roundToInt()}%" },
                 diskPct?.let { "D ${it.roundToInt()}%" },
+                clk.takeIf { it.isNotEmpty() },
+            ).joinToString(" · ").ifEmpty { stringResource(R.string.home_note_wait) }
+        }
+        isCloud && snap != null -> {
+            val clk = if (snap.fetchedAt > 0) QuotaFormat.clock(snap.fetchedAt) else ""
+            val money = snap.metrics().firstOrNull { it.type == MetricType.AMOUNT }
+                ?.let { QuotaFormat.moneyUnit(it.unit, it.currentValue) }
+            listOfNotNull(
+                daysLeft?.let { if (it <= 0.0) "已到期" else "剩 ${it.roundToInt()} 天" },
+                money,
                 clk.takeIf { it.isNotEmpty() },
             ).joinToString(" · ").ifEmpty { stringResource(R.string.home_note_wait) }
         }
@@ -1644,6 +1825,17 @@ private fun InstanceRow(
                     reduced = reduced,
                     modifier = Modifier.width(48.dp),
                 )
+            } else if (isCloud && snap != null) {
+                Text(
+                    when {
+                        daysLeft == null -> "—"
+                        daysLeft <= 0.0 -> "到期"
+                        else -> "剩 ${daysLeft.roundToInt()}天"
+                    },
+                    style = QB.Type.numeric(16.sp),
+                    color = valueTone,
+                    fontWeight = FontWeight.Bold,
+                )
             } else if (pct != null) {
                 Text(
                     "${pct.roundToInt()}%",
@@ -1692,6 +1884,11 @@ private fun needsAttention(row: MonitorRepository.HomeRow): Boolean {
                     (it.id == ServerAgentAdapter.METRIC_MEM || it.id.startsWith(ServerAgentAdapter.METRIC_DISK_PREFIX))
             }.mapNotNull { it.remainingPercent }.maxOrNull() ?: primary.remainingPercent
             worst != null && worst >= row.instance.lowThreshold
+        }
+        // 云账户（Phase 2）：赠金剩 ≤ 7 天即预警
+        isCloudRow(row) -> {
+            val p = primary
+            p.type == MetricType.DURATION && p.unit == "天" && p.currentValue <= QBFluid.EXPIRY_ALERT_AT
         }
         else -> primary.remainingPercent != null && primary.remainingPercent < row.instance.lowThreshold
     }
