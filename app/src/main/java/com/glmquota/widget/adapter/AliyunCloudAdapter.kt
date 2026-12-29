@@ -41,7 +41,7 @@ class AliyunCloudAdapter : MonitorAdapter {
     override val sourceId = "aliyun_cloud"
     override fun displayName() = "阿里云账户"
     override fun summary() = "代金券 / 赠金 + 到期倒计时 + ECS 运行态（RAM 只读，免 SDK）"
-    override fun defaultHost() = "bssopenapi.aliyuncs.com"
+    override fun defaultHost() = "business.aliyuncs.com"
     override fun supportsCustomHost() = false
 
     override fun fetch(apiKey: String, host: String): AdapterResult = fetch(apiKey, host, metaJson = "")
@@ -56,7 +56,8 @@ class AliyunCloudAdapter : MonitorAdapter {
         val meta = runCatching { JSONObject(metaJson.ifBlank { "{}" }) }.getOrNull() ?: JSONObject()
         val region = meta.optString("region").ifBlank { DEFAULT_REGION }
         val manualExpiryAt = meta.optLong("expiryAt", 0L)
-        val bssHost = host.ifBlank { defaultHost() }
+        // 阿里云 BSS OpenAPI 官方外网域名为 business.aliyuncs.com（兼容旧版已落库的 bssopenapi.aliyuncs.com）
+        val bssHost = if (host.isBlank() || host == "bssopenapi.aliyuncs.com") defaultHost() else host
 
         val coupons = rpcGet(bssHost, ACTION_COUPONS, BSS_VERSION, mapOf("EffectiveOrNot" to "true"), key)
         val balance = rpcGet(bssHost, ACTION_BALANCE, BSS_VERSION, emptyMap(), key)
@@ -78,8 +79,8 @@ class AliyunCloudAdapter : MonitorAdapter {
             manualExpiryAt = manualExpiryAt,
             nowMs = System.currentTimeMillis(),
         )
-        if (metrics.none { it.isPrimary }) {
-            return AdapterResult.Failure("API", "未获取到任何到期信息（检查 RAM 只读权限或手动锚定到期日）")
+        if (metrics.isEmpty()) {
+            return AdapterResult.Failure("API", "未获取到任何账户或实例信息（检查 RAM 只读权限或手动锚定到期日）")
         }
         return AdapterResult.Success("阿里云", metrics)
     }
@@ -100,7 +101,7 @@ class AliyunCloudAdapter : MonitorAdapter {
 
         /** 添加页 Host 预填：BSS 端点与 Region 无关（ECS 子请求内部按 Region 派生）。 */
         @Suppress("UNUSED_PARAMETER")
-        fun endpointFor(region: String): String = "bssopenapi.aliyuncs.com"
+        fun endpointFor(region: String): String = "business.aliyuncs.com"
         /** ECS 按量实例 ExpiredTime 为 2999-01-01（永久），视为无到期不参与倒计时。 */
         const val PERPETUAL_EXPIRY_YEAR = 2100
 

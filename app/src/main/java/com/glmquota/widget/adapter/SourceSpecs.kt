@@ -219,14 +219,14 @@ object SourceRegistry {
         brandSoftDark = 0xFF3F2410,
         capabilities = setOf(Capability.BALANCE),
         metricSummary = "代金券 / 赠金 · 现金余额 · ECS 运行数 · 到期倒计时",
-        keyHint = "粘贴 RAM 只读子账号的 AccessKeyId:AccessKeySecret",
+        keyHint = "LTAI...（RAM 只读子账号 AccessKey ID）",
         keyPattern = null,
         keyDocsUrl = "https://ram.console.aliyun.com/users",
         keyDocsLabel = "ram.console.aliyun.com → 用户 → 创建 AccessKey",
-        defaultHost = "bssopenapi.aliyuncs.com",
+        defaultHost = "business.aliyuncs.com",
         supportsCustomHost = false,
         category = SourceCategory.CLOUD_ACCOUNT,
-        minAutoRefreshMs = 2 * 60_000L,
+        minAutoRefreshMs = 2 * 60 * 60_000L,
     )
 
     /** Phase 2 云账户监控：AWS 赠金到期（手动锚定）+ EC2 运行态（IAM 只读）。 */
@@ -239,7 +239,7 @@ object SourceRegistry {
         brandSoftDark = 0xFF3B2B08,
         capabilities = setOf(Capability.BALANCE, Capability.CUSTOM_HOST),
         metricSummary = "赠金到期倒计时（手动锚定）· EC2 运行数 · Free Tier（可选）",
-        keyHint = "粘贴 IAM 只读用户的 AccessKeyId:SecretAccessKey（可留空纯手动）",
+        keyHint = "AKIA...（纯手动到期卡可留空）",
         keyPattern = null,
         keyDocsUrl = "https://console.aws.amazon.com/iam/home#/users",
         keyDocsLabel = "console.aws.amazon.com → IAM → 用户 → Security credentials",
@@ -247,7 +247,7 @@ object SourceRegistry {
         supportsCustomHost = true,
         hostHint = "填你所在区域的 EC2 端点，如 ec2.ap-northeast-1.amazonaws.com",
         category = SourceCategory.CLOUD_ACCOUNT,
-        minAutoRefreshMs = 2 * 60_000L,
+        minAutoRefreshMs = 2 * 60 * 60_000L,
     )
 
     /** 来源顺序 = 添加监控向导里的选择顺序（须在全部来源声明之后初始化）。 */

@@ -822,15 +822,25 @@ private fun cloudHostFor(st: WizardState): String {
     }
 }
 
-/** 云账户手动锚定值（可选）→ metaJson；非云来源恒返回 ""。 */
+/** 云账户凭证拼装：AccessKey ID 与 Secret 用冒号拼接（若 ID 框已含冒号则原样使用）。 */
+private fun cloudApiKeyFor(st: WizardState): String {
+    val id = st.key.trim()
+    val sec = st.secret.trim()
+    if (id.isEmpty()) return ""
+    if (id.contains(':')) return id
+    return if (sec.isNotEmpty()) "$id:$sec" else id
+}
+
+/** 云账户手动锚定值与 Region → metaJson；非云来源恒返回 ""。 */
 private fun buildCloudMetaJson(st: WizardState): String {
     if (specOf(st.sourceId).category != SourceCategory.CLOUD_ACCOUNT) return ""
-    val parts = mutableListOf<String>()
-    parseDateToMillis(st.expiryDate)?.let { ms -> parts.add("\"expiryAt\":$ms") }
-    st.creditBalance.trim().toDoubleOrNull()?.let { b -> parts.add("\"creditBalance\":$b") }
-    if (st.sourceId == "aws_cloud" && st.freeTier) parts.add("\"freeTier\":true")
-    if (parts.isEmpty()) return ""
-    return "{${parts.joinToString(",")}}"
+    val obj = org.json.JSONObject()
+    val region = st.region.trim().ifBlank { defaultRegionOf(st.sourceId) }
+    obj.put("region", region)
+    parseDateToMillis(st.expiryDate)?.let { ms -> obj.put("expiryAt", ms) }
+    st.creditBalance.trim().toDoubleOrNull()?.let { b -> obj.put("creditBalance", b) }
+    if (st.sourceId == "aws_cloud" && st.freeTier) obj.put("freeTier", true)
+    return obj.toString()
 }
 
 private fun parseDateToMillis(raw: String): Long? {
@@ -860,10 +870,11 @@ private fun StepCloud(st: WizardState) {
     val adapter = MonitorAdapterRegistry.require(st.sourceId)
     val isAws = spec.id == "aws_cloud"
     val hasAnchors = st.expiryDate.isNotBlank() || st.creditBalance.isNotBlank() || st.freeTier
-    val expiryOk = parseDateToMillis(st.expiryDate) != null
+    val expiryOk = st.expiryDate.isBlank() || parseDateToMillis(st.expiryDate) != null
+    val hasCloudCred = st.key.trim().contains(':') || (st.key.isNotBlank() && st.secret.isNotBlank())
     val canVerify = !st.verifying && expiryOk && when {
-        isAws -> st.key.isNotBlank() || hasAnchors
-        else -> st.key.isNotBlank() && st.secret.isNotBlank()
+        isAws -> hasCloudCred || hasAnchors
+        else -> hasCloudCred
     }
 
     Column {
@@ -1129,8 +1140,9 @@ private fun StepCloud(st: WizardState) {
 private fun verify(ctx: Context, st: WizardState, adapter: MonitorAdapter) {
     st.verifying = true
     st.verifyFail = null
-    val key = st.key.trim()
-    val host = when (specOf(st.sourceId).category) {
+    val cat = specOf(st.sourceId).category
+    val key = if (cat == SourceCategory.CLOUD_ACCOUNT) cloudApiKeyFor(st) else st.key.trim()
+    val host = when (cat) {
         SourceCategory.CLOUD_ACCOUNT -> cloudHostFor(st)
         else -> st.host.trim().ifBlank { adapter.defaultHost() }
     }
@@ -1160,7 +1172,7 @@ private fun verify(ctx: Context, st: WizardState, adapter: MonitorAdapter) {
 private fun friendlyError(f: AdapterResult.Failure, host: String): String = when (f.kind) {
     "AUTH" -> "Key 无效：确认已复制完整且未撤销。${f.message}"
     "RATE" -> "请求过于频繁，请 30 秒后重试。"
-    "NETWORK" -> "无法连接 $host，请检查网络后重试。"
+    "NETWORK" -> "无法连接 $host：${f.message.ifBlank { "请检查网络后重试" }}"
     "HTTP" -> "服务异常（${f.message}），请稍后重试。"
     else -> f.message
 }
@@ -1368,7 +1380,7 @@ private fun saveAndFinish(ctx: Context, st: WizardState, onDone: () -> Unit) {
     st.saving = true
     val adapter = MonitorAdapterRegistry.require(st.sourceId)
     val spec = specOf(st.sourceId)
-    val key = st.key.trim()
+    val key = if (spec.category == SourceCategory.CLOUD_ACCOUNT) cloudApiKeyFor(st) else st.key.trim()
     val host = when (spec.category) {
         SourceCategory.CLOUD_ACCOUNT -> cloudHostFor(st)
         else -> st.host.trim().ifBlank { adapter.defaultHost() }
