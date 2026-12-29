@@ -71,7 +71,7 @@
     <color name="ui_success_soft">#E4F5EC</color>
     <color name="ui_warning_soft">#FCF3E2</color>
     <color name="ui_error_soft">#FCEDED</color>
-    <color name="ic_launcher_bg">#4268F5</color>
+    <color name="ic_launcher_bg">#FFFFFF</color>
 
     <!-- ── v17 首页重设计（暖灰画布 · 白承载面 · 柔绿强调 · 深色余额视觉） ── -->
     <color name="hb_bg">#F3F4F0</color>

@@ -1,17 +1,59 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 前景：白色圆环 + 品牌弧线（沿用原 drawable/ic_launcher 的图形，居中 108dp 画布安全区内） -->
+<!-- 前景（v1.43）：手绘粗描边四色 Q 形余量仪表图标，白底自适应安全区光学居中 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,22a32,32 0 1,0 0,64a32,32 0 1,0 0,-64z" />
-    <path
-        android:fillColor="@color/ic_launcher_bg"
-        android:pathData="M54,30a24,24 0 1,0 0,48a24,24 0 1,0 0,-48z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,34a20,20 0 0,1 20,20h-8a12,12 0 0,0 -12,-12z" />
+
+    <group
+        android:translateX="-1.5"
+        android:translateY="-1.5">
+
+        <!-- 顶部珊瑚红弧 -->
+        <path
+            android:fillColor="#EB6155"
+            android:strokeColor="#111111"
+            android:strokeWidth="2.6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M35.16,40.81 A23.00,23.00 0 0,1 72.84,40.81 L64.65,46.54 A13.00,13.00 0 0,0 43.35,46.54 Z" />
+
+        <!-- 右侧晴空蓝弧 -->
+        <path
+            android:fillColor="#5D9BF8"
+            android:strokeColor="#111111"
+            android:strokeWidth="2.6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M72.84,40.81 A23.00,23.00 0 0,1 70.26,70.26 L63.19,63.19 A13.00,13.00 0 0,0 64.65,46.54 Z" />
+
+        <!-- 底部薄荷绿弧 -->
+        <path
+            android:fillColor="#6DD37E"
+            android:strokeColor="#111111"
+            android:strokeWidth="2.6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M70.26,70.26 A23.00,23.00 0 0,1 35.16,67.19 L43.35,61.46 A13.00,13.00 0 0,0 63.19,63.19 Z" />
+
+        <!-- 左侧暖阳黄弧 -->
+        <path
+            android:fillColor="#F7C948"
+            android:strokeColor="#111111"
+            android:strokeWidth="2.6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M35.16,67.19 A23.00,23.00 0 0,1 35.16,40.81 L43.35,46.54 A13.00,13.00 0 0,0 43.35,61.46 Z" />
+
+        <!-- 右下 Q 尾 / 仪表指针 -->
+        <path
+            android:fillColor="#5D9BF8"
+            android:strokeColor="#111111"
+            android:strokeWidth="2.6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M60.29,66.80 L71.61,78.11 A4.60,4.60 0 0,0 78.11,71.61 L66.80,60.29 A4.60,4.60 0 0,0 60.29,66.80 Z" />
+
+    </group>
 </vector>
