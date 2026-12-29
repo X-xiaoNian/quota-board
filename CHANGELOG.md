@@ -2,7 +2,8 @@
 
 记录 quota-board 的全部版本迭代。新条目追加在最上方；当前版本号见 `app/build.gradle.kts` 的 `versionCode` / `versionName`。发布新版本时同步更新本文件。
 
-- 1.46（2026-12-29）· versionCode 48 ← 当前
+- 1.47（2026-12-29）· versionCode 49 ← 当前
+- 1.46（2026-12-29）· versionCode 48
 - 1.45（2026-12-29）· versionCode 47
 - 1.44（2026-12-29）· versionCode 46
 - 1.43（2026-12-29）· versionCode 45
@@ -40,6 +41,12 @@
 - v1–v8 内部迭代（2026-12-19）
 
 ---
+
+## 1.47（2026-12-29）
+
+### 修复云账户详情页「实例监控 / 关联节点」板块未渲染
+
+- **补全云账户详情页渲染调用**：修复 `v1.46` 中 [`CloudLinkedNodesSection`](app/src/main/java/com/glmquota/widget/MonitorDetailActivity.kt) 在 `DetailScreen` 漏挂载导致「实例监控（CPU / 内存 / 磁盘 / 网络）」与「关联节点」按钮未显示的问题。
 
 ## 1.46（2026-12-29）
 

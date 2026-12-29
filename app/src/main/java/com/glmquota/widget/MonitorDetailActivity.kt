@@ -554,6 +554,20 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
                 phase = phase,
                 reduced = reduced,
             )
+            Spacer(Modifier.height(QB.Space.s4))
+            CloudLinkedNodesSection(
+                linkedNodes = state.linkedNodes,
+                hasAnyServerNode = state.allServerNodes.isNotEmpty(),
+                reduced = reduced,
+                onOpenNode = { nodeId ->
+                    ctx.startActivity(
+                        Intent(ctx, MonitorDetailActivity::class.java)
+                            .putExtra(MonitorDetailActivity.EXTRA_MONITOR_ID, nodeId),
+                    )
+                },
+                onManageLinks = { showLinkNodes = true },
+                onAddServerNode = { ctx.startActivity(Intent(ctx, AddMonitorActivity::class.java)) },
+            )
         } else if (primary != null && primary.type == MetricType.AMOUNT) {
             AmountHero(
                 state = state,
