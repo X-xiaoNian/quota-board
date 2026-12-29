@@ -42,6 +42,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.glmquota.widget.adapter.ServerAgentAdapter
+import com.glmquota.widget.adapter.SourceCategory
 import com.glmquota.widget.adapter.SourceRegistry
 import com.glmquota.widget.data.MetricType
 import com.glmquota.widget.data.MonitorRepository
@@ -170,11 +172,17 @@ private fun ConfigScreen(appWidgetId: Int, onClose: () -> Unit) {
                     val m = row.instance
                     val picked = m.id in selected
                     val primary = row.snapshot?.primary()
-                    val isAmount = primary?.type == MetricType.AMOUNT
-                    val threshText = if (isAmount) {
-                        "预警线 ${QuotaFormat.moneyUnit(primary?.unit, m.lowThreshold.toDouble())}"
-                    } else {
-                        "低量阈值 ${m.lowThreshold}%"
+                    val threshText = when {
+                        SourceRegistry.byId(m.sourceId)?.category == SourceCategory.CLOUD_ACCOUNT ->
+                            "赠金到期 · " + (primary
+                                ?.takeIf { it.type == MetricType.DURATION }
+                                ?.let { WidgetServerFormat.countdownText(it.currentValue) }
+                                ?: "待锚定")
+                        SourceRegistry.byId(m.sourceId)?.category == SourceCategory.SERVER_NODE ->
+                            "内存 / CPU / 磁盘 · 预警 ≥${WidgetServerFormat.LOAD_ALERT_AT.roundToInt()}%"
+                        primary?.type == MetricType.AMOUNT ->
+                            "预警线 ${QuotaFormat.moneyUnit(primary.unit, m.lowThreshold.toDouble())}"
+                        else -> "低量阈值 ${m.lowThreshold}%"
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -236,7 +244,7 @@ private fun ConfigScreen(appWidgetId: Int, onClose: () -> Unit) {
                 ) { idx -> overviewMode = idx == 1 }
                 Spacer(Modifier.height(QB.Space.s2))
                 Text(
-                    if (overviewMode) "一屏同时显示最多 4 个监控余量/余额，点击任意行直达详情。"
+                    if (overviewMode) "一屏同显最多 4 个监控：AI 余量/余额、服务器负载、云账户到期，点击任意行直达详情。"
                     else "一页展示 1 个完整圆环/余额大卡，支持定时自动轮换或点击边缘翻页。",
                     color = qb.muted,
                     fontSize = 11.sp,
@@ -271,6 +279,7 @@ private fun BindingPreviewCard(
     val first = pickedRows.firstOrNull()
     val primary = first?.snapshot?.primary()
     val isAmount = primary?.type == MetricType.AMOUNT
+    val firstCat = first?.let { SourceRegistry.byId(it.instance.sourceId)?.category }
 
     QBElevatedCard(
         glowColor = first?.let { QB.Brand.fg(it.instance.sourceId) } ?: qb.brand,
@@ -289,10 +298,36 @@ private fun BindingPreviewCard(
             Spacer(Modifier.height(QB.Space.s2))
             pickedRows.take(4).forEachIndexed { idx, row ->
                 val p = row.snapshot?.primary()
-                val valText = when {
-                    p == null -> "—"
-                    p.type == MetricType.AMOUNT -> QuotaFormat.moneyUnit(p.unit, p.currentValue)
-                    else -> "${p.remainingPercent?.roundToInt() ?: 0}%"
+                var valText = "—"
+                var valTone: WidgetServerFormat.ToneKind = WidgetServerFormat.ToneKind.MUTED
+                when {
+                    p == null -> {}
+                    SourceRegistry.byId(row.instance.sourceId)?.category == SourceCategory.SERVER_NODE -> {
+                        val metrics = row.snapshot?.metrics().orEmpty()
+                        fun pct(id: String) = metrics.firstOrNull { it.id == id }?.remainingPercent
+                        val segs = WidgetServerFormat.serverMetricSegs(
+                            pct(ServerAgentAdapter.METRIC_MEM),
+                            pct(ServerAgentAdapter.METRIC_CPU),
+                            pct(ServerAgentAdapter.METRIC_DISK_ROOT),
+                            offline = false,
+                            includeDisk = false,
+                        )
+                        valText = segs.joinToString(" · ") { it.text }
+                        valTone = WidgetServerFormat.worstTone(segs.map { it.tone })
+                    }
+                    SourceRegistry.byId(row.instance.sourceId)?.category == SourceCategory.CLOUD_ACCOUNT -> {
+                        val days = p.takeIf { it.type == MetricType.DURATION }?.currentValue
+                        valText = WidgetServerFormat.countdownText(days)
+                        valTone = WidgetServerFormat.expiryTone(days)
+                    }
+                    p.type == MetricType.AMOUNT -> {
+                        valText = QuotaFormat.moneyUnit(p.unit, p.currentValue)
+                        valTone = if (p.currentValue < 0) WidgetServerFormat.ToneKind.ERR else WidgetServerFormat.ToneKind.GOOD
+                    }
+                    else -> {
+                        valText = "${p.remainingPercent?.roundToInt() ?: 0}%"
+                        valTone = WidgetServerFormat.ToneKind.GOOD
+                    }
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -312,7 +347,12 @@ private fun BindingPreviewCard(
                     Text(
                         valText,
                         style = QB.Type.numeric(12.sp),
-                        color = qb.success,
+                        color = when (valTone) {
+                            WidgetServerFormat.ToneKind.ERR -> qb.err
+                            WidgetServerFormat.ToneKind.WARN -> qb.warn
+                            WidgetServerFormat.ToneKind.GOOD -> qb.success
+                            else -> qb.muted
+                        },
                         fontWeight = FontWeight.Bold,
                     )
                 }
@@ -353,7 +393,12 @@ private fun BindingPreviewCard(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 Column {
                     Text(
-                        if (isAmount) "计费模式 · 余额大卡" else "余量模式 · 圆环双窗口",
+                        when {
+                            firstCat == SourceCategory.SERVER_NODE -> "服务器 · 负载三行"
+                            firstCat == SourceCategory.CLOUD_ACCOUNT -> "云账户 · 到期倒计时"
+                            isAmount -> "计费模式 · 余额大卡"
+                            else -> "余量模式 · 圆环双窗口"
+                        },
                         color = qb.muted,
                         fontSize = 11.sp,
                     )
@@ -361,6 +406,9 @@ private fun BindingPreviewCard(
                     Text(
                         when {
                             primary == null -> "等待首次刷新"
+                            firstCat == SourceCategory.SERVER_NODE -> "${primary.remainingPercent?.roundToInt() ?: 0}%"
+                            firstCat == SourceCategory.CLOUD_ACCOUNT ->
+                                WidgetServerFormat.countdownText(primary.takeIf { it.type == MetricType.DURATION }?.currentValue)
                             isAmount -> QuotaFormat.moneyUnit(primary.unit, primary.currentValue)
                             else -> "${primary.remainingPercent?.roundToInt() ?: 0}%"
                         },
