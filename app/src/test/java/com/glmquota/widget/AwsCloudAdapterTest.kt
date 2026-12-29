@@ -167,4 +167,16 @@ class AwsCloudAdapterTest {
         assertTrue(AwsCloudAdapter.manualMetrics(0L, 100.0, now).isEmpty())
         assertTrue(AwsCloudAdapter.manualMetrics(-1L, 100.0, now).isEmpty())
     }
+
+    @Test
+    fun `parseFreeTier_兼容真实AWS的actualUsageAmount与limit字段`() {
+        val json = """
+            {"freeTierUsages":[
+              {"service":"Amazon Elastic Compute Cloud","actualUsageAmount":312.5,"limit":750.0,"unit":"Hrs"}
+            ]}
+        """.trimIndent()
+        val u = AwsCloudAdapter.parseFreeTier(json)
+        assertEquals(312.5, u?.used ?: -1.0, 1e-6)
+        assertEquals(750.0, u?.limit ?: -1.0, 1e-6)
+    }
 }

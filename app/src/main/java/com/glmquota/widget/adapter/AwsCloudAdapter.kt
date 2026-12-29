@@ -243,15 +243,18 @@ class AwsCloudAdapter : MonitorAdapter {
                     "${percentEncode(it.key)}=${percentEncode(it.value)}"
                 }
                 val (keyId, secret) = key
+                val nowMs = System.currentTimeMillis()
+                val (amzDate, _) = amzDates(nowMs)
                 val auth = sigV4Authorization(
                     keyId = keyId, secret = secret, region = region, service = "ec2",
-                    host = host, nowMs = System.currentTimeMillis(),
+                    host = host, nowMs = nowMs,
                     method = "GET", canonicalQuery = query, payloadHash = EMPTY_BODY_SHA256,
                 )
                 val conn = (URL("https://$host/?$query").openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 10_000
                     readTimeout = 15_000
+                    setRequestProperty("X-Amz-Date", amzDate)
                     setRequestProperty("Authorization", auth)
                     setRequestProperty("User-Agent", "quota-board/1.x")
                 }
@@ -278,15 +281,17 @@ class AwsCloudAdapter : MonitorAdapter {
         fun freeTierUsage(key: Pair<String, String>, region: String = FREE_TIER_REGION): String? {
             return try {
                 val host = "freetier.$region.amazonaws.com"
-                val body = """{"filter":{"dimensions":{"key":"SERVICE","matchCat":"SERVICE","matchOptions":["EQUALS"],"values":["EC2"]}}}"""
+                val body = "{}"
                 val (keyId, secret) = key
+                val nowMs = System.currentTimeMillis()
+                val (amzDate, _) = amzDates(nowMs)
                 val extra = sortedMapOf(
                     "content-type" to "application/x-amz-json-1.1",
-                    "x-amz-target" to "AWSFreeTier.GetFreeTierUsage",
+                    "x-amz-target" to "AWSFreeTierService.GetFreeTierUsage",
                 )
                 val auth = sigV4Authorization(
                     keyId = keyId, secret = secret, region = region, service = "freetier",
-                    host = host, nowMs = System.currentTimeMillis(),
+                    host = host, nowMs = nowMs,
                     method = "POST", canonicalQuery = "", payloadHash = sha256Hex(body.toByteArray(Charsets.UTF_8)),
                     extraHeaders = extra,
                 )
@@ -295,6 +300,7 @@ class AwsCloudAdapter : MonitorAdapter {
                     connectTimeout = 10_000
                     readTimeout = 15_000
                     extra.forEach { (k, v) -> setRequestProperty(k, v) }
+                    setRequestProperty("X-Amz-Date", amzDate)
                     setRequestProperty("Authorization", auth)
                     setRequestProperty("User-Agent", "quota-board/1.x")
                     doOutput = true
@@ -351,7 +357,7 @@ class AwsCloudAdapter : MonitorAdapter {
             }
         }
 
-        /** GetFreeTierUsage JSON → EC2 用量（used = freeTierAmount，limit = monthlyLimit）；无 EC2 行返回 null。 */
+        /** GetFreeTierUsage JSON → EC2 用量（兼容真实 AWS actualUsageAmount/limit 与旧测试字段）。 */
         fun parseFreeTier(json: String): FreeTierUsage? {
             return runCatching {
                 val root = JSONObject(json)
@@ -360,8 +366,10 @@ class AwsCloudAdapter : MonitorAdapter {
                     val o = usages.optJSONObject(i) ?: continue
                     val service = o.optString("service").orEmpty()
                     if (service.contains("EC2", ignoreCase = true) || service.contains("Elastic Compute", true)) {
-                        val used = o.optDouble("freeTierAmount", 0.0)
-                        val limit = o.optDouble("monthlyLimit", 0.0)
+                        val used = if (o.has("actualUsageAmount")) o.optDouble("actualUsageAmount", 0.0)
+                        else o.optDouble("freeTierAmount", 0.0)
+                        val limit = if (o.has("limit")) o.optDouble("limit", 0.0)
+                        else o.optDouble("monthlyLimit", 0.0)
                         if (limit > 0.0) return FreeTierUsage(used = used, limit = limit)
                     }
                 }

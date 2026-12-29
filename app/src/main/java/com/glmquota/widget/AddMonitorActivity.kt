@@ -1369,17 +1369,21 @@ private fun saveAndFinish(ctx: Context, st: WizardState, onDone: () -> Unit) {
     val adapter = MonitorAdapterRegistry.require(st.sourceId)
     val spec = specOf(st.sourceId)
     val key = st.key.trim()
-    val host = st.host.trim().ifBlank { adapter.defaultHost() }
+    val host = when (spec.category) {
+        SourceCategory.CLOUD_ACCOUNT -> cloudHostFor(st)
+        else -> st.host.trim().ifBlank { adapter.defaultHost() }
+    }
+    val metaJson = if (spec.category == SourceCategory.CLOUD_ACCOUNT) buildCloudMetaJson(st) else ""
     val fallbackThreshold = when {
         spec.category == SourceCategory.SERVER_NODE -> 80
-        spec.category == SourceCategory.CLOUD_ACCOUNT -> 20
+        spec.category == SourceCategory.CLOUD_ACCOUNT -> 30
         spec.capabilities.contains(Capability.WINDOW_QUOTA) -> 20
         else -> 1
     }
     val threshold = st.threshold.toIntOrNull()?.coerceIn(1, 10000) ?: fallbackThreshold
 
     val entity = MonitorRepository.createMonitor(
-        ctx, st.sourceId, st.name, key, host, threshold,
+        ctx, st.sourceId, st.name, key, host, threshold, metaJson,
     )
 
     st.preview?.let { succ ->

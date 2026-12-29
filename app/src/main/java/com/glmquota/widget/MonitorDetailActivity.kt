@@ -547,7 +547,7 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
                         label = m.label.ifBlank { m.id.removeSuffix("_main") },
                         value = valueText,
                         secondary = if (m.resetAt > 0) QuotaFormat.resetText(m.resetAt) else null,
-                        valueTone = metricTone(qb, m, low, isServer),
+                        valueTone = metricTone(qb, m, low, isServer, isCloud),
                     )
                     if (idx < metrics.lastIndex) {
                         Box(
@@ -814,8 +814,24 @@ private fun thresholdLine(type: MetricType?, unit: String?, low: Int, isServer: 
     else -> "低量阈值：$low%"
 }
 
-private fun metricTone(qb: QBColors, m: com.glmquota.widget.data.MonitorMetric, low: Int, isServer: Boolean = false): Color? =
+private fun metricTone(
+    qb: QBColors,
+    m: com.glmquota.widget.data.MonitorMetric,
+    low: Int,
+    isServer: Boolean = false,
+    isCloud: Boolean = false,
+): Color? =
     when {
+        // 云账户：到期天数按 7 / 30 天分级；现金仅欠费（<0）标红，不把赠金账户 0 元现金误标黄
+        isCloud -> when {
+            m.type == MetricType.DURATION && m.unit == "天" -> when {
+                m.currentValue <= QBFluid.EXPIRY_ALERT_AT -> qb.err
+                m.currentValue <= QBFluid.EXPIRY_CAUTION_AT -> qb.warn
+                else -> null
+            }
+            m.type == MetricType.AMOUNT && m.currentValue < 0 -> qb.err
+            else -> null
+        }
         m.type == MetricType.AMOUNT && m.currentValue < 0 -> qb.err
         m.type == MetricType.AMOUNT && m.currentValue < low -> qb.warn
         // 服务器：占用反向语义 —— 达到高危线红、达到预警线黄、其余正常（绝不落入余量型 < low 分支）

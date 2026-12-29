@@ -175,4 +175,21 @@ class AliyunCloudAdapterTest {
         assertTrue(metrics.none { it.id == "coupon_second" })
         assertTrue(metrics.none { it.id == "expiry_main" })
     }
+
+    @Test
+    fun `真实BSS_Data包裹与无秒ExpiredTime均可解析`() {
+        val couponJson = """
+            {"Code":"Success","Success":true,"Data":{"CashCoupon":[
+              {"Balance":"1,186.50","NominalValue":"1,500.00","ExpiryTime":"2027-01-11T00:00Z"}
+            ]}}
+        """.trimIndent()
+        val balanceJson = """{"Code":"Success","Success":true,"Data":{"AvailableAmount":"0.00"}}"""
+        val metrics = AliyunCloudAdapter.parseMetrics(couponJson, balanceJson, null, 0L, now)
+        val expiry = metrics.firstOrNull { it.id == "expiry_main" }
+        val coupon = metrics.firstOrNull { it.id == "coupon_second" }
+        val balance = metrics.firstOrNull { it.id == "balance_second" }
+        assertEquals(10.0, expiry?.currentValue ?: -1.0, 1e-6)
+        assertEquals(1186.5, coupon?.currentValue ?: -1.0, 1e-6)
+        assertEquals(0.0, balance?.currentValue ?: -1.0, 1e-6)
+    }
 }

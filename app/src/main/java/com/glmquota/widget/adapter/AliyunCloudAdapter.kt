@@ -175,13 +175,14 @@ class AliyunCloudAdapter : MonitorAdapter {
             }.format(Date(nowMs))
 
         /**
-         * 阿里云时间解析：兼容 "2026-01-02T16:00:00Z"（UTC）与 "2026-01-02 16:00:00"（GMT+8）。
+         * 阿里云时间解析：兼容 "2026-01-02T16:00:00Z"（UTC）、"2026-01-02T16:00Z"（ECS 常见无秒格式）与 "2026-01-02 16:00:00"（GMT+8）。
          * 解析失败返回 null（缺字段容错）。
          */
         fun parseAliyunTime(raw: String): Long? {
             if (raw.isBlank()) return null
             val formats = listOf(
                 "yyyy-MM-dd'T'HH:mm:ss'Z'" to "UTC",
+                "yyyy-MM-dd'T'HH:mm'Z'" to "UTC",
                 "yyyy-MM-dd HH:mm:ss" to "GMT+8",
             )
             for ((fmt, tz) in formats) {
@@ -248,13 +249,13 @@ class AliyunCloudAdapter : MonitorAdapter {
                     val apiMsg = root?.optString("Message").orEmpty()
                     return RpcResult.Err(kindOf(apiCode, code), apiMsg.ifBlank { "HTTP $code" })
                 }
-                // 业务错误：HTTP 200 但响应体带 Code 字段（无业务数据字段）。
+                // 业务错误：HTTP 200 但响应体带非 Success 的 Code 字段（无业务数据字段）。
                 val root = runCatching { JSONObject(body) }.getOrNull()
-                if (root != null && root.optString("Code").isNotBlank() &&
+                val apiCode = root?.optString("Code").orEmpty()
+                if (root != null && apiCode.isNotBlank() && !apiCode.equals("Success", ignoreCase = true) &&
                     !body.contains("CashCoupon") && !body.contains("Instances") &&
                     !body.contains("AvailableAmount")
                 ) {
-                    val apiCode = root.optString("Code")
                     return RpcResult.Err(
                         kindOf(apiCode, 200),
                         root.optString("Message").ifBlank { apiCode },
@@ -293,12 +294,17 @@ class AliyunCloudAdapter : MonitorAdapter {
             var couponSum = 0.0
             var earliest = Long.MAX_VALUE
             if (couponJson != null) runCatching {
-                val arr = JSONObject(couponJson)
-                    .optJSONObject("CashCoupons")?.optJSONArray("CashCoupon") ?: return@runCatching
+                val root = JSONObject(couponJson)
+                // 真实 BSS QueryCashCoupons 在 Data.CashCoupon；兼容旧测试的 CashCoupons.CashCoupon
+                val arr = root.optJSONObject("Data")?.optJSONArray("CashCoupon")
+                    ?: root.optJSONObject("CashCoupons")?.optJSONArray("CashCoupon")
+                    ?: return@runCatching
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
-                    val amount = o.optString("ApplicableAmount")
-                        .ifBlank { o.optString("Balance") }.toDoubleOrNull() ?: 0.0
+                    val amount = o.optString("Balance")
+                        .ifBlank { o.optString("ApplicableAmount") }
+                        .replace(",", "")
+                        .toDoubleOrNull() ?: 0.0
                     couponSum += amount
                     parseAliyunTime(o.optString("ExpiryTime"))?.let { t ->
                         if (t > nowMs) earliest = min(earliest, t)
@@ -308,7 +314,12 @@ class AliyunCloudAdapter : MonitorAdapter {
 
             var cash = Double.NaN
             if (balanceJson != null) runCatching {
-                cash = JSONObject(balanceJson).optString("AvailableAmount").toDoubleOrNull() ?: Double.NaN
+                val root = JSONObject(balanceJson)
+                // 真实 BSS QueryAccountBalance 在 Data.AvailableAmount；兼容根级 AvailableAmount
+                val rawAmt = root.optJSONObject("Data")?.optString("AvailableAmount")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: root.optString("AvailableAmount")
+                cash = rawAmt.replace(",", "").toDoubleOrNull() ?: Double.NaN
             }
 
             var running = -1
@@ -346,7 +357,7 @@ class AliyunCloudAdapter : MonitorAdapter {
                     resetAt = 0, remainingPercent = null,
                 )
             }
-            if (!cash.isNaN() && cash > 0.0) {
+            if (!cash.isNaN()) {
                 metrics += MonitorMetric(
                     id = "balance_second", label = "现金余额", type = MetricType.AMOUNT,
                     currentValue = cash, totalValue = cash, unit = "CNY",
