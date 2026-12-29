@@ -2,7 +2,8 @@
 
 记录 quota-board 的全部版本迭代。新条目追加在最上方；当前版本号见 `app/build.gradle.kts` 的 `versionCode` / `versionName`。发布新版本时同步更新本文件。
 
-- 1.40（2026-12-27）· versionCode 42 ← 当前
+- 1.41（2026-12-29）· versionCode 43 ← 当前
+- 1.40（2026-12-27）· versionCode 42
 - 1.39（2026-12-27）· versionCode 41
 - 1.38（2026-12-27）· versionCode 40
 - 1.37（2026-12-25）· versionCode 39
@@ -34,6 +35,18 @@
 - v1–v8 内部迭代（2026-12-19）
 
 ---
+
+## 1.41（2026-12-29）
+
+### 服务器与云账户监控全链路落地（Phase 1–3）
+
+- **纯 Python 3 零依赖探针（`server-agent/qb_agent.py`）与节点监控**：新增 `SERVER_AGENT` 来源与 `ServerAgentAdapter`（`qb-agent/v1` 协议），专为 1 GiB 小机（如 AWS `t4g.micro`）优化，监控内存（含 MiB 与 Swap）、CPU、磁盘分区（GiB 保留 1 位小数）、Load、Uptime、实时网速与 RTT；支持负载反向语义色（`<60%` 绿 / `60–79%` 琥珀 / `≥80%` 红）、内存与磁盘独立跨级预警、连续 2 次失败离线防抖告警，并开启 HTTP 明文访问兼容直连探针。
+- **阿里云 & AWS 云账户监控（免 SDK，纯 Kotlin 签名）**：
+  - `AliyunCloudAdapter`（ACS3-HMAC-SHA256）：调用免费只读接口 `QueryCashCoupons`、`QueryAccountBalance`、`DescribeInstances`，自动拉取代金券/赠金总额、最早到期日、现金余额与 ECS 运行实例数（兼容 BSS `Data` 包裹与无秒时间戳）。
+  - `AwsCloudAdapter`（AWS SigV4）：调用免费只读接口 `EC2 DescribeInstances` 与可选 `GetFreeTierUsage`，结合 `metaJson` 手动锚定赠金到期日与余额（亦支持纯手动到期卡模式），提供 `30 / 7 / 3 / 1` 天阶梯防反薅预警（到期 ≤7 天且仍有运行实例时明确提醒关机/释放）。
+  - 自动刷新按来源 `minAutoRefreshMs` 分级节流（云账户 2 小时），手动刷新不受限；Room 数据库无损迁移 v2→v3（新增 `metaJson` 列），同步兼容配置导出导入。
+- **首页 / 详情 / 添加页三域协同**：首页新增 `全部 / AI 订阅 / 服务器` 分类筛选及服务器/云账户专属 Hero 卡与列表行；添加向导按「AI 订阅 / 云账户 / 服务器节点」三分组并内置「一键复制 AI 部署/配置提示词」；详情页支持随时编辑云账户手动到期日与赠金余额。
+- **4×2 服务器桌面小组件**：在现有唯一 4×2 规格内新增服务器节点（`widget_server_large`）、云账户到期（`widget_cloud_large`）与服务器+到期混合总览（`widget_server_overview_large`）三套版式，完整适配浅色/深色/三档不透明度，配置页支持自由组合勾选与实时预览。
 
 ## 1.40（2026-12-27）
 

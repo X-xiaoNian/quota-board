@@ -5,7 +5,7 @@ vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理
 | | |
 |---|---|
 | 包名 | `com.glmquota.widget` |
-| 当前版本 | 1.40（versionCode 42） |
+| 当前版本 | 1.41（versionCode 43） |
 | 技术栈 | Kotlin · Room · WorkManager · KSP，minSdk 26 / targetSdk 35 |
 | 构建 | JDK 17（需 jlink）· Gradle 8.10.2 · AGP 8.x |
 | 版本历史 | [CHANGELOG.md](CHANGELOG.md) · 设计规范 [docs/DESIGN.md](docs/DESIGN.md) |
@@ -44,6 +44,9 @@ vivo 手机桌面的 AI 平台用量看板：Android AppWidget + 应用内管理
 | Moonshot (Kimi) | `GET https://api.moonshot.cn/v1/users/me/balance`（Bearer） | 可用余额（`available_balance`，缺省回退 `total_balance`）+ 代金券（CNY）；余额字段字符串 / 数字双兼容 | `api.moonshot.cn` |
 | OpenCode Go | `GET https://opencode.ai/zen/go/v1/usage`（Bearer + `x-opencode-org-id`） | 5 小时 / 每周 / 月度窗口余量（`percent` 为已用，显示 `100 − percent`）；Console 预算 `GET https://opencode.ai/console/api/policies/current-budgets` 汇总 USD 余额 | `opencode.ai` |
 | Command Code | `GET https://api.commandcode.ai/v1/billing/credits`（Bearer，orgId 来自 `/v1/whoami`） | `windowLimits.fiveHour` / `weekly` 窗口余量 `(cap − used) / cap` + `credits` 三项合计积分余额（USD） | `api.commandcode.ai` |
+| 服务器节点（`qb-agent`） | `GET http(s)://<host>/metrics`（Bearer Token，纯 Python 3 零依赖只读探针 [server-agent/](server-agent/)） | 内存（含 MiB 与 Swap）、CPU、磁盘分区（GiB）、Load、Uptime、网速与延迟；负载反向色与离线防抖告警 | `http://127.0.0.1:19876` |
+| 阿里云账户 | `bssopenapi.aliyuncs.com` + `ecs.<region>.aliyuncs.com`（RAM 只读 AK/SK，纯 Kotlin ACS3 签名） | 代金券/赠金余额与最早到期倒计时、现金余额、ECS 运行实例数 | `bssopenapi.aliyuncs.com` |
+| AWS 账户 | `ec2.<region>.amazonaws.com` + `freetier.us-east-1.amazonaws.com`（IAM 只读 AK/SK，纯 Kotlin SigV4；支持纯手动到期卡） | 赠金到期倒计时（手动锚定）、赠金余额（USD）、EC2 运行实例数、Free Tier 750h 余量（可选） | `ec2.ap-northeast-1.amazonaws.com` |
 
 解析器按社区响应样例做了容错（camelCase / snake_case 都认）；原始 JSON 解析失败会存入 `last_error`。接入新来源（1.22 起）：`adapter/SourceSpecs.kt` 的 `SourceRegistry` 追加一份 `SourceSpec` → 实现 `MonitorAdapter`（HTTP + 纯函数解析）→ 配 `ic_source_*` 品牌矢量标与解析 fixture 单测，UI 零改动。
 
