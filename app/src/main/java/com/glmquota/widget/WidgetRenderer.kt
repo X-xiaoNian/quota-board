@@ -639,10 +639,12 @@ object WidgetRenderer {
         rv.setOnClickPendingIntent(R.id.btn_sv_refresh, refreshPendingIntent(context, appWidgetId))
         applyNavPendingIntents(rv, context, appWidgetId)
 
+        val labels = intArrayOf(R.id.tv_sv_mem_l, R.id.tv_sv_cpu_l, R.id.tv_sv_disk_l)
         val bars = intArrayOf(R.id.bar_sv_mem, R.id.bar_sv_cpu, R.id.bar_sv_disk)
         val vals = intArrayOf(R.id.tv_sv_mem_v, R.id.tv_sv_cpu_v, R.id.tv_sv_disk_v)
         val sources = listOf(mem, cpu, disk)
         for (i in 0 until 3) {
+            rv.setTextColor(labels[i], pal.muted)
             val m = sources[i]
             val pct = if (offline) null else m?.remainingPercent
             val tone = WidgetServerFormat.loadTone(pct, offline)
@@ -834,8 +836,8 @@ object WidgetRenderer {
         val rttIds = intArrayOf(R.id.tv_so_rtt_0, R.id.tv_so_rtt_1, R.id.tv_so_rtt_2, R.id.tv_so_rtt_3)
         val lineIds = intArrayOf(0, R.id.line_so_1, R.id.line_so_2, R.id.line_so_3)
 
-        var latestFetch = 0L
-        var anyBad = false
+        var latestFetch = clouds.maxOfOrNull { MonitorRepository.snapshot(context, it.id)?.fetchedAt ?: 0L } ?: 0L
+        var anyBad = clouds.any { MonitorRepository.status(context, it.id)?.phase == MonitorStatusEntity.PHASE_FAIL }
         for (i in 0 until 4) {
             val row = slice.getOrNull(i)
             if (row == null) {
@@ -870,10 +872,12 @@ object WidgetRenderer {
         val statusWord = when {
             refreshing -> "刷新中…"
             notice != null -> notice
+            ordered.isEmpty() -> if (anyBad) "部分云账户异常" else "云账户 ${clouds.size} 个正常"
             anyBad -> "部分节点异常"
             else -> "节点 ${ordered.size} 台正常"
         }
-        rv.setTextViewText(R.id.tv_so_status, "● $statusWord$pageTag · ${QuotaFormat.clock(latestFetch)}")
+        val clk = QuotaFormat.clock(latestFetch)
+        rv.setTextViewText(R.id.tv_so_status, "● $statusWord$pageTag" + if (clk.isNotBlank()) " · $clk" else "")
         rv.setTextColor(R.id.tv_so_status, if (anyBad) pal.warn else pal.good)
         return rv
     }

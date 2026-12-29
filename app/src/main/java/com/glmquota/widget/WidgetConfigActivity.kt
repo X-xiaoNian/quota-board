@@ -179,7 +179,7 @@ private fun ConfigScreen(appWidgetId: Int, onClose: () -> Unit) {
                                 ?.let { WidgetServerFormat.countdownText(it.currentValue) }
                                 ?: "待锚定")
                         SourceRegistry.byId(m.sourceId)?.category == SourceCategory.SERVER_NODE ->
-                            "内存 / CPU / 磁盘 · 预警 ≥${WidgetServerFormat.LOAD_ALERT_AT.roundToInt()}%"
+                            "内存 / CPU / 磁盘 · 预警 ≥${m.lowThreshold}%"
                         primary?.type == MetricType.AMOUNT ->
                             "预警线 ${QuotaFormat.moneyUnit(primary.unit, m.lowThreshold.toDouble())}"
                         else -> "低量阈值 ${m.lowThreshold}%"
