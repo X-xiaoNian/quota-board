@@ -49,6 +49,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
@@ -419,17 +420,26 @@ fun QBMetricRow(
         modifier = modifier.fillMaxWidth().padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = qb.secondary, fontSize = QB.Type.body)
-        Spacer(Modifier.weight(1f))
+        Text(
+            label,
+            color = qb.secondary,
+            fontSize = QB.Type.body,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(QB.Space.s3))
         Column(horizontalAlignment = Alignment.End) {
             Text(
                 value,
                 style = QB.Type.numeric(QB.Type.body),
                 color = valueTone ?: qb.ink,
                 fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             secondary?.let {
-                Text(it, color = qb.caption, fontSize = 11.sp)
+                Text(it, color = qb.caption, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

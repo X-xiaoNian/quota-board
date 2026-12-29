@@ -593,12 +593,125 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
             val metrics = snap?.metrics() ?: emptyList()
             if (metrics.isEmpty()) {
                 Text("尚未获取到数据，点击右上角按钮立即刷新。", color = qb.muted, fontSize = QB.Type.caption)
+            } else if (isCloud) {
+                val summaryMetrics = metrics.filterNot {
+                    (it.id.startsWith("inst_") || it.id.startsWith("diag_")) && it.id.endsWith("_info")
+                }
+                val instMetrics = metrics.filter { it.id.startsWith("inst_") && it.id.endsWith("_info") }
+                val diagMetrics = metrics.filter { it.id.startsWith("diag_") && it.id.endsWith("_info") }
+
+                summaryMetrics.forEachIndexed { idx, m ->
+                    val secondaryText = if (m.resetAt > 0) {
+                        val raw = QuotaFormat.resetText(m.resetAt)
+                        if (m.type == MetricType.DURATION && m.unit == "天") {
+                            raw.replace("后重置", "后到期")
+                        } else raw
+                    } else null
+                    QBMetricRow(
+                        label = m.label.ifBlank { m.id.removeSuffix("_main") },
+                        value = cloudMetricText(m),
+                        secondary = secondaryText,
+                        valueTone = metricTone(qb, m, low, isServer = false, isCloud = true),
+                    )
+                    if (idx < summaryMetrics.lastIndex) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp)
+                                .height(1.dp)
+                                .background(qb.stroke),
+                        )
+                    }
+                }
+
+                if (instMetrics.isNotEmpty()) {
+                    if (summaryMetrics.isNotEmpty()) {
+                        Spacer(Modifier.height(QB.Space.s3))
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(qb.stroke))
+                        Spacer(Modifier.height(QB.Space.s3))
+                    }
+                    Text(
+                        "云端实例（${instMetrics.size}）",
+                        color = qb.muted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(QB.Space.s2))
+                    instMetrics.forEachIndexed { idx, m ->
+                        if (idx > 0) Spacer(Modifier.height(6.dp))
+                        val isRun = m.currentValue >= 1.0
+                        // 解析 "instance-name (t4g.micro)" → name + spec；"运行中 · ap-southeast-2" → status + region
+                        val rawLabel = m.label.trim()
+                        val openIdx = rawLabel.lastIndexOf('(')
+                        val hasSpec = openIdx > 0 && rawLabel.endsWith(")")
+                        val instName = if (hasSpec) rawLabel.substring(0, openIdx).trim() else rawLabel
+                        val instSpec = if (hasSpec) rawLabel.substring(openIdx + 1, rawLabel.length - 1).trim() else ""
+                        val unitParts = m.unit.split("·").map { it.trim() }.filter { it.isNotEmpty() }
+                        val statusText = unitParts.firstOrNull().orEmpty().ifBlank { if (isRun) "运行中" else "已停止" }
+                        val regionText = unitParts.drop(1).joinToString(" · ")
+                        val metaLine = listOfNotNull(
+                            instSpec.takeIf { it.isNotBlank() },
+                            regionText.takeIf { it.isNotBlank() },
+                        ).joinToString(" · ")
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(qb.tile)
+                                .padding(horizontal = QB.Space.s3, vertical = 9.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    instName.ifBlank { "实例 #${idx + 1}" },
+                                    color = qb.ink,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(Modifier.width(QB.Space.s2))
+                                Text(
+                                    (if (isRun) "● " else "○ ") + statusText,
+                                    color = if (isRun) qb.success else qb.muted,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                            }
+                            if (metaLine.isNotBlank()) {
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    metaLine,
+                                    color = qb.muted,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (diagMetrics.isNotEmpty()) {
+                    Spacer(Modifier.height(QB.Space.s3))
+                    diagMetrics.forEach { d ->
+                        Text(
+                            "${d.label}：${d.unit}",
+                            color = qb.warn,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                        )
+                    }
+                }
             } else {
                 metrics.forEachIndexed { idx, m ->
                     val valueText = if (isServer) {
                         metricValueText(m)
-                    } else if (isCloud) {
-                        cloudMetricText(m)
                     } else if (m.type == MetricType.AMOUNT) {
                         QuotaFormat.moneyUnit(m.unit, m.currentValue)
                     } else {
@@ -606,17 +719,12 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
                             " · " + QuotaFormat.number(m.currentValue.toLong()) +
                             " / " + QuotaFormat.number(m.totalValue.toLong())
                     }
-                    val secondaryText = if (m.resetAt > 0) {
-                        val raw = QuotaFormat.resetText(m.resetAt)
-                        if (isCloud && m.type == MetricType.DURATION && m.unit == "天") {
-                            raw.replace("后重置", "后到期")
-                        } else raw
-                    } else null
+                    val secondaryText = if (m.resetAt > 0) QuotaFormat.resetText(m.resetAt) else null
                     QBMetricRow(
                         label = m.label.ifBlank { m.id.removeSuffix("_main") },
                         value = valueText,
                         secondary = secondaryText,
-                        valueTone = metricTone(qb, m, low, isServer, isCloud),
+                        valueTone = metricTone(qb, m, low, isServer, isCloud = false),
                     )
                     if (idx < metrics.lastIndex) {
                         Box(
@@ -990,10 +1098,14 @@ private fun CloudHero(
     val monthSpend = metric(AliyunCloudAdapter.METRIC_MONTH_SPEND)
     val balance = metric("balance_second")
     val instances = metric("instances_second")
+    val estDays = if (coupon != null && coupon.currentValue > 0.0 && dailySpend != null && dailySpend.currentValue > 0.0) {
+        (coupon.currentValue / dailySpend.currentValue).roundToInt().coerceAtLeast(0)
+    } else null
+    val effectiveDays = days ?: estDays?.toDouble()
     val bigTone = when {
         failed -> qb.err
-        expired || (days ?: 999.0) <= QBFluid.EXPIRY_ALERT_AT -> qb.err
-        (days ?: 999.0) <= QBFluid.EXPIRY_CAUTION_AT -> qb.warn
+        expired || (effectiveDays ?: 999.0) <= QBFluid.EXPIRY_ALERT_AT -> qb.err
+        (effectiveDays ?: 999.0) <= QBFluid.EXPIRY_CAUTION_AT -> qb.warn
         else -> qb.ink
     }
     val deductSummary = buildString {
@@ -1001,10 +1113,12 @@ private fun CloudHero(
             val deducted = (coupon.totalValue - coupon.currentValue).coerceAtLeast(0.0)
             append("锚定 ${QuotaFormat.moneyUnit(coupon.unit, coupon.totalValue)} − 已扣 ${QuotaFormat.moneyUnit(coupon.unit, deducted)}")
         }
-        if (coupon != null && coupon.currentValue > 0.0 && dailySpend != null && dailySpend.currentValue > 0.0) {
-            val estDays = (coupon.currentValue / dailySpend.currentValue).toInt().coerceAtLeast(0)
+        if (days != null && estDays != null) {
             if (isNotEmpty()) append(" · ")
             append("按日均约剩 $estDays 天")
+        } else if (days == null && estDays != null) {
+            if (isNotEmpty()) append(" · ")
+            append("按日均估算 · 未设到期日")
         }
     }
 
@@ -1018,17 +1132,20 @@ private fun CloudHero(
             Text("到期与赠金", color = qb.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(QB.Space.s3))
             Row(verticalAlignment = Alignment.Bottom) {
+                val showUnitDays = (days != null && !expired) || (days == null && estDays != null)
                 Text(
                     when {
-                        days == null -> "—"
-                        expired -> "到期"
-                        else -> "剩 ${days.roundToInt()}"
+                        days != null && expired -> "到期"
+                        days != null -> "剩 ${days.roundToInt()}"
+                        estDays != null -> "约剩 $estDays"
+                        coupon != null -> QuotaFormat.moneyUnit(coupon.unit, coupon.currentValue)
+                        else -> "—"
                     },
-                    style = QB.Type.numeric(if (expired || days == null) 34.sp else 44.sp),
+                    style = QB.Type.numeric(if (expired || (days == null && estDays == null)) 34.sp else 44.sp),
                     color = bigTone,
                     fontWeight = FontWeight.Bold,
                 )
-                if (days != null && !expired) {
+                if (showUnitDays) {
                     Spacer(Modifier.width(6.dp))
                     Text("天", color = qb.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
                 }

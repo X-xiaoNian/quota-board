@@ -89,6 +89,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.glmquota.widget.adapter.AliyunCloudAdapter
 import com.glmquota.widget.adapter.ServerAgentAdapter
 import com.glmquota.widget.adapter.SourceCategory
 import com.glmquota.widget.adapter.SourceRegistry
@@ -124,6 +125,7 @@ import com.glmquota.widget.ui.qbEnterReveal
 import com.glmquota.widget.ui.rememberReducedMotion
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -363,10 +365,43 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
     val aiRows = remember(rows) { rows.filterNot { isServerRow(it) || isCloudRow(it) } }
     val cloudRows = remember(rows) { rows.filter { isCloudRow(it) } }
     val serverNodeRows = remember(rows) { rows.filter { isServerRow(it) } }
-    val serverTabRows = remember(cloudRows, serverNodeRows) { cloudRows + serverNodeRows }
+    val linkedServerIds = remember(cloudRows, serverNodeRows) {
+        val ids = HashSet<String>()
+        for (cloud in cloudRows) {
+            val meta = runCatching { JSONObject(cloud.instance.metaJson.ifBlank { "{}" }) }.getOrNull()
+            val explicitArr = meta?.optJSONArray("linkedNodeIds")
+            if (explicitArr != null) {
+                for (i in 0 until explicitArr.length()) {
+                    explicitArr.optString(i).takeIf(String::isNotBlank)?.let { ids += it }
+                }
+            } else {
+                val instLabels = cloud.snapshot?.metrics().orEmpty()
+                    .filter { it.id.startsWith("inst_") && it.id.endsWith("_info") }
+                    .map { it.label.lowercase(Locale.US) }
+                for (srv in serverNodeRows) {
+                    val hostToken = srv.snapshot?.level?.substringBefore("·")?.trim()?.lowercase(Locale.US).orEmpty()
+                    val nameToken = srv.instance.name.trim().lowercase(Locale.US)
+                    if (instLabels.any { lbl ->
+                            (hostToken.length >= 3 && lbl.contains(hostToken)) ||
+                                (nameToken.length >= 3 && lbl.contains(nameToken))
+                        }
+                    ) {
+                        ids += srv.instance.id
+                    }
+                }
+            }
+        }
+        ids
+    }
+    val unlinkedServerRows = remember(serverNodeRows, linkedServerIds) {
+        serverNodeRows.filterNot { it.instance.id in linkedServerIds }
+    }
+    val serverTabRows = remember(cloudRows, unlinkedServerRows) { cloudRows + unlinkedServerRows }
 
     val aiAttention = remember(aiRows) { aiRows.count { needsAttention(it) } }
-    val serverAttention = remember(serverTabRows) { serverTabRows.count { needsAttention(it) } }
+    val serverAttention = remember(cloudRows, serverNodeRows) {
+        (cloudRows + serverNodeRows).count { needsAttention(it) }
+    }
 
     // 底部导航 Tab：0 = 订阅（AI 订阅），1 = 服务器（云账户 + 服务器节点），彻底分离不混排
     val activeTab = if (categoryFilter == "server") 1 else 0
@@ -610,15 +645,15 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
                                             )
                                         }
                                     }
-                                    if (serverNodeRows.isNotEmpty()) {
+                                    if (unlinkedServerRows.isNotEmpty()) {
                                         Spacer(Modifier.height(QB.Space.s4))
                                         Box(Modifier.qbEnterReveal(index = 3, reduced = reduced)) {
-                                            SectionTitle("服务器节点", serverNodeRows.size)
+                                            SectionTitle("服务器节点", unlinkedServerRows.size)
                                         }
                                         Spacer(Modifier.height(QB.Space.s2))
                                         Box(Modifier.qbEnterReveal(index = 4, reduced = reduced)) {
                                             InstanceGroupCard(
-                                                rows = serverNodeRows,
+                                                rows = unlinkedServerRows,
                                                 burnMap = burnMap,
                                                 reduced = reduced,
                                                 onOpen = { openDetail(ctx, it) },
@@ -1498,12 +1533,19 @@ private fun CloudHeroCard(
     val primary = snap?.primary()
     val days = primary?.takeIf { it.type == MetricType.DURATION && it.unit == "天" }?.currentValue
     val expired = days != null && days <= 0.0
-    val expireState = days?.let { if (fail) QBFluid.FluidState.ALERT else QBFluid.expiryStateOf(it) } ?: QBFluid.FluidState.STALE
     val dateText = primary?.resetAt?.takeIf { it > 0 }
         ?.let { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(it)) }
     val platformName = SourceRegistry.byId(inst.sourceId)?.displayName ?: inst.sourceId
-    val moneyMetric = ms.firstOrNull { it.type == MetricType.AMOUNT }
+    val moneyMetric = ms.firstOrNull { it.id == "coupon_second" || it.id == "credit_second" }
+        ?: ms.firstOrNull { it.type == MetricType.AMOUNT }
+    val dailySpend = ms.firstOrNull { it.id == AliyunCloudAdapter.METRIC_DAILY_SPEND }
+    val monthSpend = ms.firstOrNull { it.id == AliyunCloudAdapter.METRIC_MONTH_SPEND }
     val runningM = ms.firstOrNull { it.id == "instances_second" && it.type == MetricType.STATUS }
+    val estDays = if (moneyMetric != null && moneyMetric.currentValue > 0.0 && dailySpend != null && dailySpend.currentValue > 0.0) {
+        (moneyMetric.currentValue / dailySpend.currentValue).roundToInt().coerceAtLeast(0)
+    } else null
+    val effectiveDays = days ?: estDays?.toDouble()
+    val expireState = effectiveDays?.let { if (fail) QBFluid.FluidState.ALERT else QBFluid.expiryStateOf(it) } ?: QBFluid.FluidState.STALE
 
     QBElevatedCard(
         glowColor = QB.Brand.fg(inst.sourceId),
@@ -1534,7 +1576,7 @@ private fun CloudHeroCard(
                             snap == null -> stringResource(R.string.home_note_wait)
                             else -> listOfNotNull(
                                 platformName,
-                                dateText?.let { "到期 $it" },
+                                dateText?.let { "到期 $it" } ?: if (estDays != null) "按日均估算" else null,
                                 if (snap.fetchedAt > 0) QuotaFormat.clock(snap.fetchedAt) else null,
                             ).joinToString(" · ").ifEmpty { platformName }
                         },
@@ -1568,15 +1610,18 @@ private fun CloudHeroCard(
 
             Spacer(Modifier.height(QB.Space.s4))
 
-            // 大字：剩余天数 —— 云账户的核心防反薅信号（≤7 天标红 / ≤30 天标黄）
+            // 大字：剩余天数（优先到期日，无到期日时回退日均估算天数或赠金余额）
             Row(verticalAlignment = Alignment.Bottom) {
+                val showUnitDays = (days != null && !expired) || (days == null && estDays != null)
                 Text(
                     when {
-                        days == null -> "—"
-                        expired -> "到期"
-                        else -> "剩 ${days.roundToInt()}"
+                        days != null && expired -> "到期"
+                        days != null -> "剩 ${days.roundToInt()}"
+                        estDays != null -> "约剩 $estDays"
+                        moneyMetric != null -> QuotaFormat.moneyUnit(moneyMetric.unit, moneyMetric.currentValue)
+                        else -> "—"
                     },
-                    style = QB.Type.numeric(if (expired) 34.sp else 44.sp),
+                    style = QB.Type.numeric(if (expired || (days == null && estDays == null)) 34.sp else 44.sp),
                     color = when {
                         fail -> qb.err
                         expired || expireState == QBFluid.FluidState.ALERT -> qb.err
@@ -1585,7 +1630,7 @@ private fun CloudHeroCard(
                     },
                     fontWeight = FontWeight.Bold,
                 )
-                if (days != null && !expired) {
+                if (showUnitDays) {
                     Spacer(Modifier.width(6.dp))
                     Text("天", color = qb.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
                 }
@@ -1608,6 +1653,25 @@ private fun CloudHeroCard(
                     value = if (snap != null && snap.fetchedAt > 0) QuotaFormat.clock(snap.fetchedAt) else "—",
                     modifier = Modifier.weight(1f),
                 )
+            }
+            if (dailySpend != null || monthSpend != null) {
+                Spacer(Modifier.height(QB.Space.s2))
+                Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
+                    dailySpend?.let { ds ->
+                        QBStatTile(
+                            label = ds.label.ifBlank { "昨日计费" },
+                            value = QuotaFormat.moneyUnit(ds.unit, ds.currentValue),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    monthSpend?.let { ms ->
+                        QBStatTile(
+                            label = ms.label.ifBlank { "本月累计" },
+                            value = QuotaFormat.moneyUnit(ms.unit, ms.currentValue),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
             }
         }
     }
