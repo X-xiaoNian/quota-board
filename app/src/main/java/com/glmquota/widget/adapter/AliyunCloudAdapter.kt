@@ -193,8 +193,8 @@ class AliyunCloudAdapter : MonitorAdapter {
         /** 添加页 Host 预填：BSS 端点与 Region 无关（ECS 子请求内部按 Region 派生）。 */
         @Suppress("UNUSED_PARAMETER")
         fun endpointFor(region: String): String = "business.aliyuncs.com"
-        /** ECS 按量实例 ExpiredTime 为 2999-01-01（永久），视为无到期不参与倒计时。 */
-        const val PERPETUAL_EXPIRY_YEAR = 2100
+        /** ECS 按量实例 ExpiredTime 常为 2099-12-31 或 2999-01-01（永久），2090 年及以后视为无到期不参与倒计时。 */
+        const val PERPETUAL_EXPIRY_YEAR = 2090
 
         private val EMPTY_BODY_SHA256 = sha256Hex(ByteArray(0))
 
@@ -466,8 +466,11 @@ class AliyunCloudAdapter : MonitorAdapter {
                         val st = o.optString("Status")
                         val isRun = st.equals("Running", ignoreCase = true)
                         if (isRun) running++
-                        parseAliyunTime(o.optString("ExpiredTime"))?.let { t ->
-                            if (t > nowMs && t < earliestOf(PERPETUAL_EXPIRY_YEAR)) earliest = min(earliest, t)
+                        val chargeType = o.optString("InstanceChargeType")
+                        if (!chargeType.equals("PostPaid", ignoreCase = true)) {
+                            parseAliyunTime(o.optString("ExpiredTime"))?.let { t ->
+                                if (t > nowMs && t < earliestOf(PERPETUAL_EXPIRY_YEAR)) earliest = min(earliest, t)
+                            }
                         }
                         if (ecsDetails.size < 6) {
                             val name = o.optString("InstanceName").ifBlank { o.optString("InstanceId") }

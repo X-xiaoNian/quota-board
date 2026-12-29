@@ -198,4 +198,17 @@ class AliyunCloudAdapterTest {
         assertEquals(1186.5, coupon?.currentValue ?: -1.0, 1e-6)
         assertEquals(0.0, balance?.currentValue ?: -1.0, 1e-6)
     }
+
+    @Test
+    fun `按量ECS的2099永久到期时间不参与倒计时`() {
+        val ecsJson = """
+            {"TotalCount":1,"Instances":{"Instance":[
+              {"InstanceName":"xixi-hangzhou","InstanceType":"ecs.e-c1m1.large","Status":"Running",
+               "InstanceChargeType":"PostPaid","RegionId":"cn-hangzhou","ExpiredTime":"2099-12-31T15:59Z"}
+            ]}}
+        """.trimIndent()
+        val metrics = AliyunCloudAdapter.parseMetrics(null, null, ecsJson, 0L, now)
+        assertTrue(metrics.none { it.id == "expiry_main" })
+        assertTrue(metrics.any { it.id == "instances_second" && it.currentValue == 1.0 })
+    }
 }
