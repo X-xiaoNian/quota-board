@@ -170,6 +170,86 @@ def _read_primary_net() -> tuple[str, int, int]:
     return best_iface, best_rx, best_tx
 
 
+def _read_top_processes(limit: int = 5) -> list[dict[str, Any]]:
+    """纯 /proc 扫描返回内存占用最高的前 N 个进程（零子进程、零第三方依赖）。"""
+    rows: list[tuple[int, int, str]] = []
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return []
+    for entry in entries:
+        if not entry.isdigit():
+            continue
+        status = _read_text(f"/proc/{entry}/status")
+        if not status:
+            continue
+        name = ""
+        rss_kb = 0
+        for line in status.splitlines():
+            if line.startswith("Name:"):
+                name = line.split(":", 1)[1].strip()
+            elif line.startswith("VmRSS:"):
+                parts = line.split(":", 1)[1].strip().split()
+                if parts and parts[0].isdigit():
+                    rss_kb = int(parts[0])
+                break
+        if name and rss_kb > 0:
+            rows.append((rss_kb, int(entry), name))
+    rows.sort(key=lambda x: x[0], reverse=True)
+    return [
+        {"pid": pid, "name": name[:32], "mem_mb": round(rss_kb / 1024.0, 1)}
+        for rss_kb, pid, name in rows[:limit]
+    ]
+
+
+def _read_docker_containers(limit: int = 8) -> list[dict[str, Any]]:
+    """通过 /var/run/docker.sock 只读查询容器状态（无 Docker 或无权限时静默返回空列表）。"""
+    sock_path = os.environ.get("QB_DOCKER_SOCK", "/var/run/docker.sock").strip()
+    if not sock_path or not os.path.exists(sock_path):
+        return []
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(0.6)
+            s.connect(sock_path)
+            s.sendall(
+                b"GET /containers/json?all=1 HTTP/1.0\r\n"
+                b"Host: localhost\r\n"
+                b"Connection: close\r\n\r\n"
+            )
+            chunks: list[bytes] = []
+            total = 0
+            while total < 512 * 1024:
+                buf = s.recv(8192)
+                if not buf:
+                    break
+                chunks.append(buf)
+                total += len(buf)
+        raw = b"".join(chunks)
+        sep = raw.find(b"\r\n\r\n")
+        if sep < 0:
+            return []
+        body = raw[sep + 4 :].decode("utf-8", errors="ignore")
+        arr = json.loads(body)
+        if not isinstance(arr, list):
+            return []
+        out: list[dict[str, Any]] = []
+        # 运行中的排前面
+        arr.sort(key=lambda c: 0 if str(c.get("State", "")).lower() == "running" else 1)
+        for c in arr[:limit]:
+            names = c.get("Names") or []
+            cname = str(names[0]).lstrip("/") if names else str(c.get("Id", ""))[:12]
+            out.append(
+                {
+                    "name": cname[:32],
+                    "state": str(c.get("State", "")).lower(),
+                    "status": str(c.get("Status", ""))[:40],
+                }
+            )
+        return out
+    except Exception:
+        return []
+
+
 class MetricsSampler:
     """后台每 5 秒采样一次 CPU 与网速差分，HTTP 请求直接零延迟返回。"""
 
@@ -247,6 +327,8 @@ class MetricsSampler:
                 "rx_rate_kbps": rx_kbps,
                 "tx_rate_kbps": tx_kbps,
             },
+            "top_procs": _read_top_processes(5),
+            "docker": _read_docker_containers(8),
         }
 
 

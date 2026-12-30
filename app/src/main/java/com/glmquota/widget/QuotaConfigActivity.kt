@@ -429,6 +429,25 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
     val currentTabRows = if (activeTab == 0) aiRows else serverTabRows
     val currentAttention = if (activeTab == 0) aiAttention else serverAttention
 
+    // 算力小精灵全局情绪态
+    val mascotMood = remember(rows, running, fails) {
+        when {
+            running -> com.glmquota.widget.ui.components.MascotMood.SYNCING
+            fails > 0 -> com.glmquota.widget.ui.components.MascotMood.OFFLINE
+            rows.any { needsAttention(it) } -> com.glmquota.widget.ui.components.MascotMood.ALERT
+            serverNodeRows.any { r ->
+                val p = r.snapshot?.primary()
+                p != null && (p.remainingPercent ?: p.currentValue) >= 65.0
+            } -> com.glmquota.widget.ui.components.MascotMood.TURBO
+            else -> com.glmquota.widget.ui.components.MascotMood.CHILL
+        }
+    }
+
+    // 摇一摇刷新（非减少动效且有监控时生效）
+    com.glmquota.widget.ui.ShakeRefreshEffect(enabled = !reduced && rows.isNotEmpty()) {
+        refreshAll()
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -457,6 +476,14 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
                         onAdd = { openAdd(ctx) },
                         onRefresh = { refreshAll() },
                         onSettings = { openSettings(ctx) },
+                    )
+                    Spacer(Modifier.height(QB.Space.s3))
+                    com.glmquota.widget.ui.components.QBMascotBanner(
+                        mood = mascotMood,
+                        reduced = reduced,
+                        onOpenStandBy = {
+                            ctx.startActivity(Intent(ctx, StandByActivity::class.java))
+                        },
                     )
                     notice?.let {
                         Spacer(Modifier.height(QB.Space.s3))

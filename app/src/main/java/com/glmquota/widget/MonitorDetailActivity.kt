@@ -593,6 +593,11 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
         // ── 主指标 Hero ───────────────────────────────────────────
         if (isServer) {
             ServerHero(metrics = serverMetrics, status = status, phase = phase, low = low, reduced = reduced)
+            Spacer(Modifier.height(QB.Space.s4))
+            com.glmquota.widget.ui.components.QBServerRadarSection(
+                inst = inst,
+                initialMetrics = serverMetrics,
+            )
         } else if (isCloud) {
             CloudHero(
                 sourceId = inst.sourceId,
@@ -757,7 +762,15 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
                     }
                 }
             } else {
-                metrics.forEachIndexed { idx, m ->
+                val displayMetrics = if (isServer) {
+                    metrics.filterNot {
+                        it.id.startsWith(ServerAgentAdapter.METRIC_PROC_PREFIX) ||
+                            it.id.startsWith(ServerAgentAdapter.METRIC_DOCKER_PREFIX)
+                    }
+                } else {
+                    metrics
+                }
+                displayMetrics.forEachIndexed { idx, m ->
                     val valueText = if (isServer) {
                         metricValueText(m)
                     } else if (m.type == MetricType.AMOUNT) {
@@ -774,7 +787,7 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
                         secondary = secondaryText,
                         valueTone = metricTone(qb, m, low, isServer, isCloud = false),
                     )
-                    if (idx < metrics.lastIndex) {
+                    if (idx < displayMetrics.lastIndex) {
                         Box(
                             Modifier
                                 .fillMaxWidth()

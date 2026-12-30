@@ -118,15 +118,20 @@ private fun fluidWavePath(
     amp: Float,
     wavelength: Float,
     phase: Float,
+    tiltSlopePx: Float = 0f,
     closeToBottom: Boolean = true,
 ): Path {
     val path = Path()
     val steps = 48
-    path.moveTo(0f, top + amp * sin(phase))
+    fun yAt(x: Float): Float {
+        val slopeOffset = (x / w - 0.5f) * tiltSlopePx
+        return (top + slopeOffset + amp * sin(2f * PI.toFloat() * x / wavelength + phase))
+            .coerceIn(2f, h)
+    }
+    path.moveTo(0f, yAt(0f))
     for (i in 1..steps) {
         val x = w * i / steps
-        val y = top + amp * sin(2f * PI.toFloat() * x / wavelength + phase)
-        path.lineTo(x, y)
+        path.lineTo(x, yAt(x))
     }
     if (closeToBottom) {
         path.lineTo(w, h)
@@ -149,6 +154,7 @@ fun QBFluidLevel(
 ) {
     val qb = LocalQBColors.current
     val luminescence = rememberLuminescenceEnabled() && !reduced
+    val sensor = com.glmquota.widget.ui.rememberFluidSensorState(enabled = !reduced)
     val animated = qbSpringFloat(level.coerceIn(0f, 1f), reduced)
     val startColor by animateColorAsState(
         targetValue = tone.start,
@@ -188,31 +194,34 @@ fun QBFluidLevel(
                 )
             } else {
                 val top = h * (1f - lvl)
-                val ampDp = if (refreshing) QBFluid.Wave.AMP_REFRESH_DP else QBFluid.Wave.AMP_NORMAL_DP
-                val amp = ampDp.dp.toPx()
+                val baseAmpDp = if (refreshing) QBFluid.Wave.AMP_REFRESH_DP else QBFluid.Wave.AMP_NORMAL_DP
+                val amp = (baseAmpDp + sensor.agitation * 3.2f).dp.toPx()
                 val wavelength = w * QBFluid.Wave.WAVELENGTH_FACTOR
+                // 重力倾斜：最大产生 ±28% 容器高度的液面高差，且随液位接近满/空自然收敛
+                val tiltEnvelope = (minOf(lvl, 1f - lvl) * 3.2f).coerceIn(0.25f, 1f)
+                val tiltSlopePx = sensor.tilt * h * 0.42f * tiltEnvelope
 
                 // 后层错相水波
                 drawPath(
-                    path = fluidWavePath(w, h, top, amp * 0.72f, wavelength * 0.92f, phase + 1.5f),
+                    path = fluidWavePath(w, h, top, amp * 0.72f, wavelength * 0.92f, phase + 1.5f, tiltSlopePx * 0.85f),
                     color = startColor.copy(alpha = if (qb.isDark) 0.28f else 0.22f),
                 )
                 // 主液面填充
                 drawPath(
-                    path = fluidWavePath(w, h, top, amp, wavelength, phase),
+                    path = fluidWavePath(w, h, top, amp, wavelength, phase, tiltSlopePx),
                     brush = Brush.verticalGradient(
                         colors = listOf(
                             startColor.copy(alpha = if (qb.isDark) 0.70f else 0.58f),
                             endColor.copy(alpha = if (qb.isDark) 0.92f else 0.86f),
                         ),
-                        startY = top,
+                        startY = (top - kotlin.math.abs(tiltSlopePx) * 0.5f).coerceAtLeast(0f),
                         endY = h,
                     ),
                 )
                 // 液面顶沿 1.25dp 反光高光边（Meniscus Highlight）
                 if (luminescence) {
                     drawPath(
-                        path = fluidWavePath(w, h, top, amp, wavelength, phase, closeToBottom = false),
+                        path = fluidWavePath(w, h, top, amp, wavelength, phase, tiltSlopePx, closeToBottom = false),
                         color = Color.White.copy(alpha = if (qb.isDark) 0.36f else 0.65f),
                         style = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round),
                     )

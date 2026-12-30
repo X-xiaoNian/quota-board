@@ -157,4 +157,36 @@ class ServerAgentAdapterTest {
         assertTrue(com.glmquota.widget.data.NotifierPolicy.shouldNotifyFailure("NETWORK", serverNode = true))
         assertTrue(!com.glmquota.widget.data.NotifierPolicy.shouldNotifyFailure("NETWORK", serverNode = false))
     }
+
+    @Test
+    fun `解析top_procs与docker容器状态`() {
+        val body = """
+            {
+              "schema": "qb-agent/v1",
+              "cpu_pct": 12.5,
+              "top_procs": [
+                {"pid": 1001, "name": "java", "mem_mb": 256.4},
+                {"pid": 2002, "name": "nginx", "mem_mb": 18.2}
+              ],
+              "docker": [
+                {"name": "caddy", "state": "running", "status": "Up 3 days"},
+                {"name": "redis-old", "state": "exited", "status": "Exited (0) 2 hours ago"}
+              ]
+            }
+        """.trimIndent()
+        val r = adapter.parseMetrics(body)
+        assertTrue(r is AdapterResult.Success)
+        val metrics = (r as AdapterResult.Success).metrics
+        val procs = metrics.filter { it.id.startsWith(ServerAgentAdapter.METRIC_PROC_PREFIX) }
+        val dockers = metrics.filter { it.id.startsWith(ServerAgentAdapter.METRIC_DOCKER_PREFIX) }
+        assertEquals(2, procs.size)
+        assertEquals("java", procs[0].label)
+        assertEquals(256.4, procs[0].currentValue, 1e-6)
+        assertEquals(1001.0, procs[0].totalValue, 1e-6)
+        assertEquals(2, dockers.size)
+        assertEquals("caddy", dockers[0].label)
+        assertEquals(1.0, dockers[0].currentValue, 1e-6)
+        assertEquals("Up 3 days", dockers[0].unit)
+        assertEquals(0.0, dockers[1].currentValue, 1e-6)
+    }
 }

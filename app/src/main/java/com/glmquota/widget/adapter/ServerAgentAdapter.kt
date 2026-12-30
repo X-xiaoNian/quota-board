@@ -213,6 +213,56 @@ class ServerAgentAdapter : MonitorAdapter {
             )
         }
 
+        // 可选扩展：Top 内存进程（qb-agent 进阶透视）
+        val procs = root.optJSONArray("top_procs")
+        if (procs != null) {
+            val count = minOf(procs.length(), 5)
+            for (i in 0 until count) {
+                val p = procs.optJSONObject(i) ?: continue
+                val name = p.optString("name", "").trim()
+                if (name.isEmpty()) continue
+                val memMb = p.optDouble("mem_mb", 0.0)
+                val pid = p.optInt("pid", 0)
+                out.add(
+                    MonitorMetric(
+                        id = "${METRIC_PROC_PREFIX}${i}_info",
+                        label = name,
+                        type = MetricType.STATUS,
+                        currentValue = memMb,
+                        totalValue = pid.toDouble(),
+                        unit = "MiB",
+                        resetAt = 0L,
+                        remainingPercent = null,
+                    )
+                )
+            }
+        }
+
+        // 可选扩展：Docker 容器运行态
+        val containers = root.optJSONArray("docker")
+        if (containers != null) {
+            val count = minOf(containers.length(), 8)
+            for (i in 0 until count) {
+                val c = containers.optJSONObject(i) ?: continue
+                val name = c.optString("name", "").trim()
+                if (name.isEmpty()) continue
+                val state = c.optString("state", "").lowercase()
+                val statusText = c.optString("status", state).trim()
+                out.add(
+                    MonitorMetric(
+                        id = "${METRIC_DOCKER_PREFIX}${i}_info",
+                        label = name,
+                        type = MetricType.STATUS,
+                        currentValue = if (state == "running") 1.0 else 0.0,
+                        totalValue = 0.0,
+                        unit = statusText,
+                        resetAt = 0L,
+                        remainingPercent = null,
+                    )
+                )
+            }
+        }
+
         if (out.isEmpty()) {
             return AdapterResult.Failure("PARSE", "响应里没有任何可用指标字段")
         }
@@ -276,6 +326,8 @@ class ServerAgentAdapter : MonitorAdapter {
         const val METRIC_UPTIME = "uptime_second"
         const val METRIC_NET = "net_second"
         const val METRIC_RTT = "rtt_second"
+        const val METRIC_PROC_PREFIX = "proc_"
+        const val METRIC_DOCKER_PREFIX = "docker_"
         const val CONNECT_TIMEOUT_MS = 8_000
         const val READ_TIMEOUT_MS = 10_000
     }

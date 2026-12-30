@@ -51,6 +51,13 @@
             android:name=".MonitorDetailActivity"
             android:exported="false"
             android:label="@string/detail_title" />
+
+        <activity
+            android:name=".StandByActivity"
+            android:exported="false"
+            android:label="赛博副屏"
+            android:screenOrientation="sensorLandscape"
+            android:launchMode="singleTop" />
         <receiver
             android:name=".QuotaWidgetLargeProvider"
             android:exported="true"
