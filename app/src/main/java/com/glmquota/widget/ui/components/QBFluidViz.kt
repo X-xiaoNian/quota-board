@@ -238,8 +238,10 @@ fun QBFluidLevel(
                     seeds.forEach { (xFrac, offset, rDp) ->
                         val localT = (bubbleT + offset) % 1f
                         val bx = w * xFrac + sin(localT * 2f * PI.toFloat()) * 4.dp.toPx()
-                        val by = h - localT * liquidH
-                        if (by > top + 3.dp.toPx()) {
+                        val surfaceY = (top + (bx / w - 0.5f) * tiltSlopePx).coerceIn(2f, h)
+                        val localLiquidH = (h - surfaceY).coerceAtLeast(8f)
+                        val by = h - localT * localLiquidH
+                        if (by > surfaceY + 3.dp.toPx()) {
                             val fade = sin(localT * PI.toFloat()).coerceIn(0f, 1f)
                             drawCircle(
                                 color = Color.White.copy(alpha = fade * (if (qb.isDark) 0.28f else 0.42f)),

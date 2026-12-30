@@ -132,6 +132,23 @@ private fun StandByScreen(onExit: () -> Unit) {
     var refreshing by remember { mutableStateOf(false) }
     var driftStep by remember { mutableIntStateOf(0) }
 
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    var isResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+    }
+
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> isResumed = true
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> isResumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
     suspend fun reloadLocal() {
         val loaded = withContext(Dispatchers.IO) {
             MonitorRepository.homeRows(ctx).filter { it.instance.enabled }
@@ -140,8 +157,10 @@ private fun StandByScreen(onExit: () -> Unit) {
         if (loaded.isNotEmpty() && pageIdx >= loaded.size) pageIdx = 0
     }
 
-    // 1 秒时钟滴答
-    LaunchedEffect(Unit) {
+    // 1 秒时钟滴答（仅前台运行）
+    LaunchedEffect(isResumed) {
+        if (!isResumed) return@LaunchedEffect
+        nowMs = System.currentTimeMillis()
         reloadLocal()
         while (true) {
             delay(1000L)
@@ -149,25 +168,27 @@ private fun StandByScreen(onExit: () -> Unit) {
         }
     }
 
-    // 每 8 秒自动切换展示的监控卡片
-    LaunchedEffect(rows.size) {
-        if (rows.size <= 1) return@LaunchedEffect
+    // 每 8 秒自动切换展示的监控卡片（仅前台运行）
+    LaunchedEffect(rows.size, isResumed) {
+        if (!isResumed || rows.size <= 1) return@LaunchedEffect
         while (true) {
             delay(8000L)
             pageIdx = (pageIdx + 1) % rows.size
         }
     }
 
-    // 每 60 秒做一次 ±6dp OLED 防烧屏微位移
-    LaunchedEffect(Unit) {
+    // 每 60 秒做一次 ±5dp OLED 防烧屏微位移（仅前台运行）
+    LaunchedEffect(isResumed) {
+        if (!isResumed) return@LaunchedEffect
         while (true) {
             delay(60_000L)
             driftStep = (driftStep + 1) % 4
         }
     }
 
-    // 副屏期间每 3 分钟自动静默刷新一次
-    LaunchedEffect(Unit) {
+    // 副屏期间每 3 分钟自动静默刷新一次（切后台自动停止）
+    LaunchedEffect(isResumed) {
+        if (!isResumed) return@LaunchedEffect
         while (true) {
             delay(180_000L)
             withContext(Dispatchers.IO) {
@@ -550,15 +571,21 @@ private fun StandByMonitorBody(row: MonitorRepository.HomeRow) {
                 val grant = metrics.firstOrNull { it.id == "grant_second" }
                 val running = metrics.firstOrNull { it.id == "instances_second" }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val mainText = if (primary.type == MetricType.DURATION && primary.unit == "天") {
+                    val isDays = primary.type == MetricType.DURATION && primary.unit == "天"
+                    val mainText = if (isDays) {
                         if (primary.currentValue <= 0.0) "已到期" else "剩 ${primary.currentValue.roundToInt()} 天"
                     } else {
                         QuotaFormat.moneyUnit(primary.unit, primary.currentValue)
                     }
+                    val isUrgent = if (isDays) {
+                        primary.currentValue <= 7.0
+                    } else {
+                        primary.currentValue < inst.lowThreshold
+                    }
                     Text(
                         text = mainText,
                         style = QB.Type.numeric(42.sp),
-                        color = if (primary.currentValue <= 7.0) Color(0xFFFB923C) else Color(0xFF34D399),
+                        color = if (isUrgent) Color(0xFFFB923C) else Color(0xFF34D399),
                         fontWeight = FontWeight.Bold,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {

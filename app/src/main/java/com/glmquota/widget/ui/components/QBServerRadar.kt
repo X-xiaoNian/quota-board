@@ -114,9 +114,9 @@ fun QBServerRadarSection(
     LaunchedEffect(inst.id, liveOn, isResumed) {
         if (!liveOn || !isResumed) return@LaunchedEffect
         val adapter = ServerAgentAdapter()
-        val key = inst.apiKey()
         val host = inst.host
         if (host.isBlank()) return@LaunchedEffect
+        val key = withContext(Dispatchers.IO) { inst.apiKey() }
         while (true) {
             val res = withContext(Dispatchers.IO) { adapter.fetch(key, host) }
             when (res) {

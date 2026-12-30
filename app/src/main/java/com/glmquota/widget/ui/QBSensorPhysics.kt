@@ -88,6 +88,8 @@ fun rememberFluidSensorState(enabled: Boolean = true): FluidSensorState {
                 sm.unregisterListener(listener)
                 registered = false
             }
+            tilt = 0f
+            agitation = 0f
         }
 
         val observer = LifecycleEventObserver { _, event ->

@@ -302,9 +302,10 @@ object AlertNotifier {
         val key = cdKey(inst.id, kind)
         if (!NotifierPolicy.cooledDown(p.getLong(key, 0L), now, coolMs)) return
         p.edit().putLong(key, now).apply()
+        val notifId = ("${inst.id}_$kind").hashCode() and 0x7FFFFFFF
         val pi = PendingIntent.getActivity(
             context,
-            abs(inst.id.hashCode()),
+            notifId,
             Intent(context, MonitorDetailActivity::class.java)
                 .putExtra(MonitorDetailActivity.EXTRA_MONITOR_ID, inst.id)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -319,7 +320,7 @@ object AlertNotifier {
             .setContentIntent(pi)
             .build()
         try {
-            NotificationManagerCompat.from(context).notify(abs(inst.id.hashCode()), n)
+            NotificationManagerCompat.from(context).notify(notifId, n)
         } catch (_: SecurityException) {
             // 未授予通知权限：静默跳过，不阻断刷新
         }
