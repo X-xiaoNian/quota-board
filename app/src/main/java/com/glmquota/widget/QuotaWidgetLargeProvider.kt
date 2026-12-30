@@ -55,7 +55,12 @@ class QuotaWidgetLargeProvider : AppWidgetProvider() {
                 if (RefreshEngine.isBusy()) {
                     Toast.makeText(context.applicationContext, "正在刷新中…", Toast.LENGTH_SHORT).show()
                 } else {
-                    RefreshScheduler.scheduleManualRefresh(context)
+                    val id = intent.getIntExtra(
+                        AppWidgetManager.EXTRA_APPWIDGET_ID,
+                        AppWidgetManager.INVALID_APPWIDGET_ID,
+                    )
+                    val targetIds = WidgetRenderer.refreshTargetIds(context, id)
+                    RefreshScheduler.scheduleManualRefresh(context, targetIds)
                 }
             }
 

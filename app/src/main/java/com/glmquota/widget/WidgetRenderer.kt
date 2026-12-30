@@ -143,6 +143,19 @@ object WidgetRenderer {
     private fun pageIndex(context: Context, appWidgetId: Int): Int =
         WidgetPrefs.pageIndex(context, appWidgetId).coerceIn(0, pageCount(context, appWidgetId) - 1)
 
+    /** 桌面小组件点击「刷新」时的定向目标：总览页刷新当前页最多 4 个实例，单卡/轮播仅刷新当前可见实例。 */
+    internal fun refreshTargetIds(context: Context, appWidgetId: Int): List<String> {
+        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return emptyList()
+        val bound = boundMonitors(context, appWidgetId)
+        if (bound.isEmpty()) return emptyList()
+        val idx = pageIndex(context, appWidgetId)
+        return if (WidgetPrefs.overviewMode(context, appWidgetId) && bound.size >= 2) {
+            bound.drop(idx * 4).take(4).map { it.id }
+        } else {
+            listOf(bound[idx].id)
+        }
+    }
+
     private fun withIndicator(
         context: Context,
         appWidgetId: Int,

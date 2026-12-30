@@ -75,4 +75,21 @@ class NotifierPolicyTest {
         assertTrue(NotifierPolicy.shouldNotifyFailure("API"))
         assertTrue(NotifierPolicy.shouldNotifyFailure("PARSE"))
     }
+
+    @Test
+    fun `额度百分比告警态`() {
+        assertEquals("error", NotifierPolicy.quotaState(0.0, 20.0))
+        assertEquals("error", NotifierPolicy.quotaState(-5.0, 20.0))
+        assertEquals("warn", NotifierPolicy.quotaState(19.9, 20.0))
+        assertEquals("warn", NotifierPolicy.quotaState(1.0, 20.0))
+        assertEquals("ok", NotifierPolicy.quotaState(20.0, 20.0))
+        assertEquals("ok", NotifierPolicy.quotaState(85.0, 20.0))
+    }
+
+    @Test
+    fun `自定义免打扰时段判定`() {
+        assertFalse(NotifierPolicy.isQuietHour(noon, zone, fromHour = 0, toHour = 0))
+        assertTrue(NotifierPolicy.isQuietHour(noon, zone, fromHour = 10, toHour = 14))
+        assertFalse(NotifierPolicy.isQuietHour(noon, zone, fromHour = 14, toHour = 18))
+    }
 }

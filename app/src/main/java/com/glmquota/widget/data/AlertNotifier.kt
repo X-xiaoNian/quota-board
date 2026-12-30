@@ -10,6 +10,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.glmquota.widget.MonitorDetailActivity
 import com.glmquota.widget.QuotaFormat
 import com.glmquota.widget.R
+import com.glmquota.widget.WidgetPrefs
 import com.glmquota.widget.adapter.SourceCategory
 import com.glmquota.widget.adapter.SourceRegistry
 import java.util.TimeZone
@@ -17,8 +18,8 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * 刷新后的预警通知（M3）：阈值跨越 / 燃尽预警 / 刷新失败。
- * 免打扰期静默丢弃；同类通知按 NotifierPolicy 冷却。
+ * 刷新后的预警通知（M3）：阈值跨越 / 燃尽预警 / 额度偏低 / 刷新失败。
+ * 受设置页总开关、单实例静音与免打扰控制；同类通知按 NotifierPolicy 冷却。
  */
 object AlertNotifier {
     private const val CHANNEL = "quota_alert"
@@ -29,23 +30,30 @@ object AlertNotifier {
         if (nm.getNotificationChannel(CHANNEL) != null) return
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "额度预警", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "余额跨越预警线、即将耗尽或刷新失败时提醒"
+                description = "余额跨越预警线、额度偏低、即将耗尽或刷新失败时提醒"
             },
         )
     }
 
     private fun cdKey(id: String, kind: String) = "cd_${id}_$kind"
 
-    /** 成功刷新后评估：阈值跨越 + 燃尽。在刷新线程调用。 */
+    private fun shouldSuppress(context: Context, inst: MonitorInstanceEntity, now: Long): Boolean {
+        if (!WidgetPrefs.alertsEnabled(context)) return true
+        if (WidgetPrefs.isMonitorMuted(context, inst.id)) return true
+        if (WidgetPrefs.quietHoursEnabled(context) && NotifierPolicy.isQuietHour(now)) return true
+        return false
+    }
+
+    /** 成功刷新后评估：阈值跨越 + 燃尽 + 额度窗口偏低。在刷新线程调用。 */
     fun evaluate(
         context: Context,
         inst: MonitorInstanceEntity,
         prevSnap: MonitorSnapshotEntity?,
         metrics: List<MonitorMetric>,
     ) {
-        ensureChannel(context)
         val now = System.currentTimeMillis()
-        if (NotifierPolicy.isQuietHour(now)) return
+        if (shouldSuppress(context, inst, now)) return
+        ensureChannel(context)
         val primary = MonitorMetric.primaryOf(metrics) ?: return
         if (primary.type == MetricType.USAGE_PERCENT) {
             evaluateLoad(context, inst, prevSnap, metrics, now)
@@ -53,6 +61,12 @@ object AlertNotifier {
         }
         if (primary.type == MetricType.DURATION && primary.unit == "天") {
             evaluateExpiry(context, inst, prevSnap, metrics, primary, now)
+            return
+        }
+        if (primary.type == MetricType.PERCENTAGE ||
+            (primary.type == MetricType.COUNT && primary.remainingPercent != null)
+        ) {
+            evaluateQuota(context, inst, prevSnap, metrics, primary, now)
             return
         }
         if (primary.type != MetricType.AMOUNT) return
@@ -146,6 +160,57 @@ object AlertNotifier {
         }
     }
 
+    /**
+     * 额度型跨阈值预警：独立评估主窗口（通常 5h）与周窗口（如有），各自冷却。
+     * 仅在从正常跨入低于预警线，或从低于预警线跨入已耗尽（≤0%）时通知。
+     */
+    private fun evaluateQuota(
+        context: Context,
+        inst: MonitorInstanceEntity,
+        prevSnap: MonitorSnapshotEntity?,
+        metrics: List<MonitorMetric>,
+        primary: MonitorMetric,
+        now: Long,
+    ) {
+        val thr = inst.lowThreshold.toDouble()
+        val prevMetrics = prevSnap?.metrics().orEmpty()
+
+        fun checkWindow(cur: MonitorMetric, prev: MonitorMetric?, coolKind: String) {
+            val pct = cur.remainingPercent ?: return
+            val prevPct = prev?.remainingPercent
+            val oldState = prevPct?.let { NotifierPolicy.quotaState(it, thr) }
+            val newState = NotifierPolicy.quotaState(pct, thr)
+            if (!NotifierPolicy.worsened(oldState, newState)) return
+            val label = cur.label.ifBlank { "当前额度" }
+            val resetHint = if (cur.resetAt > now) {
+                val left = QuotaFormat.resetText(cur.resetAt, now)
+                if (left.isNotBlank()) "，预计 $left" else ""
+            } else ""
+            when (newState) {
+                "error" -> post(
+                    context, inst, coolKind, NotifierPolicy.COOL_LEVEL_MS, now,
+                    "${inst.name}：${label}已耗尽",
+                    "当前${label}剩余 0%${resetHint}，请留意限流或切换备用账号。",
+                )
+                "warn" -> post(
+                    context, inst, coolKind, NotifierPolicy.COOL_LEVEL_MS, now,
+                    "${inst.name}：${label}余量偏低",
+                    "当前${label}仅剩 ${pct.roundToInt()}%（低于预警线 ${thr.roundToInt()}%）${resetHint}。",
+                )
+            }
+        }
+
+        val prevPrimary = prevMetrics.firstOrNull { it.id == primary.id } ?: prevSnap?.primary()
+        checkWindow(primary, prevPrimary, "quota_primary")
+
+        val weekly = MonitorMetric.weeklyOf(metrics)
+        if (weekly != null && weekly.id != primary.id && weekly.remainingPercent != null) {
+            val prevWeekly = prevMetrics.firstOrNull { it.id == weekly.id }
+                ?: MonitorMetric.weeklyOf(prevMetrics)
+            checkWindow(weekly, prevWeekly, "quota_weekly")
+        }
+    }
+
     /** 刷新失败通知：AI 来源 NETWORK 静默；服务器节点 NETWORK = 离线提醒，且连续第 2 次失败才发（防单次抖动误报）。 */
     fun evaluateFail(
         context: Context,
@@ -156,9 +221,9 @@ object AlertNotifier {
     ) {
         val isServer = SourceRegistry.byId(inst.sourceId)?.category == SourceCategory.SERVER_NODE
         if (!NotifierPolicy.shouldNotifyFailure(kind, serverNode = isServer)) return
-        ensureChannel(context)
         val now = System.currentTimeMillis()
-        if (NotifierPolicy.isQuietHour(now)) return
+        if (shouldSuppress(context, inst, now)) return
+        ensureChannel(context)
         if (isServer) {
             if (prevPhase != MonitorStatusEntity.PHASE_FAIL) return
             post(

@@ -83,6 +83,59 @@ object WidgetPrefs {
         sp(context).edit().putLong(KEY_LAST_BG_REFRESH, System.currentTimeMillis()).apply()
     }
 
+    // ── 通知与自动刷新策略偏好 ──
+
+    private const val KEY_ALERTS_ENABLED = "alerts_enabled"
+    private const val KEY_QUIET_HOURS_ENABLED = "quiet_hours_enabled"
+    private const val KEY_REFRESH_INTERVAL_MIN = "refresh_interval_min"
+    private const val KEY_WIFI_ONLY_AUTO_REFRESH = "wifi_only_auto_refresh"
+
+    fun alertsEnabled(context: Context): Boolean =
+        sp(context).getBoolean(KEY_ALERTS_ENABLED, true)
+
+    fun setAlertsEnabled(context: Context, on: Boolean) {
+        sp(context).edit().putBoolean(KEY_ALERTS_ENABLED, on).apply()
+    }
+
+    fun quietHoursEnabled(context: Context): Boolean =
+        sp(context).getBoolean(KEY_QUIET_HOURS_ENABLED, true)
+
+    fun setQuietHoursEnabled(context: Context, on: Boolean) {
+        sp(context).edit().putBoolean(KEY_QUIET_HOURS_ENABLED, on).apply()
+    }
+
+    fun refreshIntervalMinutes(context: Context): Long {
+        val v = sp(context).getLong(KEY_REFRESH_INTERVAL_MIN, 15L)
+        return when (v) {
+            15L, 30L, 60L -> v
+            else -> 15L
+        }
+    }
+
+    fun setRefreshIntervalMinutes(context: Context, minutes: Long) {
+        val clamped = when (minutes) {
+            15L, 30L, 60L -> minutes
+            else -> 15L
+        }
+        sp(context).edit().putLong(KEY_REFRESH_INTERVAL_MIN, clamped).apply()
+    }
+
+    fun wifiOnlyAutoRefresh(context: Context): Boolean =
+        sp(context).getBoolean(KEY_WIFI_ONLY_AUTO_REFRESH, false)
+
+    fun setWifiOnlyAutoRefresh(context: Context, on: Boolean) {
+        sp(context).edit().putBoolean(KEY_WIFI_ONLY_AUTO_REFRESH, on).apply()
+    }
+
+    private fun muteKey(monitorId: String) = "monitor_muted_$monitorId"
+
+    fun isMonitorMuted(context: Context, monitorId: String): Boolean =
+        sp(context).getBoolean(muteKey(monitorId), false)
+
+    fun setMonitorMuted(context: Context, monitorId: String, muted: Boolean) {
+        sp(context).edit().putBoolean(muteKey(monitorId), muted).apply()
+    }
+
     /** 删除组件时清理它的分页、轮播与展示模式状态。 */
     fun clearWidgetState(context: Context, appWidgetId: Int) {
         sp(context).edit()

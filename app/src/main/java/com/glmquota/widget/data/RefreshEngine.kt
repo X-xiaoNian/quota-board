@@ -27,7 +27,7 @@ object RefreshEngine {
     private const val MANUAL_COOLDOWN_MS = 60_000L
     private const val HISTORY_KEEP = 20
 
-    private val executor = Executors.newFixedThreadPool(2)
+    private val executor = Executors.newFixedThreadPool(4)
     private val running = AtomicInteger(0)
     private val inFlight = ConcurrentHashMap.newKeySet<String>()
 
@@ -64,13 +64,27 @@ object RefreshEngine {
     /** 手动全部刷新：只刷启用实例（手动冷却只约束单实例刷新，不拦截全部刷新）。 */
     fun manualRefreshAll(context: Context): Outcome = refreshAllBlocking(context, "手动刷新")
 
+    /** 定向手动刷新子集（供桌面 4×2 小组件使用）：单实例走 60s 冷却单刷，多实例仅刷新指定集合。 */
+    fun manualRefreshSubset(context: Context, monitorIds: List<String>): Outcome {
+        val distinct = monitorIds.distinct()
+        if (distinct.isEmpty()) return manualRefreshAll(context)
+        if (distinct.size == 1) return manualRefreshOne(context, distinct[0])
+        return refreshAllBlocking(context, "小组件刷新", respectMinInterval = false, onlyIds = distinct.toSet())
+    }
+
     /**
      * 自动刷新（Worker 调用）：全部启用实例，忽略手动冷却。
      * respectMinInterval = true 时按来源 minAutoRefreshMs 节流（Phase 2 云账户 2h 限频），
      * 距上次成功快照不足间隔的实例本轮跳过；手动刷新不受此限制。
      */
-    fun refreshAllBlocking(context: Context, source: String, respectMinInterval: Boolean = false): Outcome {
-        val all = MonitorRepository.enabledMonitors(context)
+    fun refreshAllBlocking(
+        context: Context,
+        source: String,
+        respectMinInterval: Boolean = false,
+        onlyIds: Set<String>? = null,
+    ): Outcome {
+        val enabled = MonitorRepository.enabledMonitors(context)
+        val all = if (onlyIds == null) enabled else enabled.filter { it.id in onlyIds }
         val targets = if (!respectMinInterval) all else {
             val dao = MonitorDatabase.dao(context)
             val now = System.currentTimeMillis()

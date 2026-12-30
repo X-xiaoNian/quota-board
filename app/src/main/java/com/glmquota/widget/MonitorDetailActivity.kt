@@ -494,6 +494,7 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
                 ) { showDelete = true }
             }
             Spacer(Modifier.height(QB.Space.s2))
+            var muted by remember(inst.id) { mutableStateOf(WidgetPrefs.isMonitorMuted(ctx, inst.id)) }
             Row(horizontalArrangement = Arrangement.spacedBy(QB.Space.s2)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -515,12 +516,42 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
                         tint = if (state.isTopPinned) qb.brand else qb.secondary,
                         size = 14.dp,
                     )
-                    Spacer(Modifier.width(5.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(
-                        if (state.isTopPinned) "已置顶首位" else "置顶到首位",
+                        if (state.isTopPinned) "已置顶" else "置顶",
                         color = if (state.isTopPinned) qb.brand else qb.ink,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (muted) qb.warnSoft else qb.tile)
+                        .qbPressable(haptic = true) {
+                            val next = !muted
+                            muted = next
+                            WidgetPrefs.setMonitorMuted(ctx, inst.id, next)
+                            actionNotice = if (next) "已静音此监控的预警通知" else "已恢复此监控的预警通知"
+                        }
+                        .padding(vertical = 8.dp),
+                ) {
+                    QBIcon(
+                        id = R.drawable.ic_qb_bell,
+                        tint = if (muted) qb.warn else qb.secondary,
+                        size = 14.dp,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        if (muted) "已静音" else "通知开",
+                        color = if (muted) qb.warn else qb.ink,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
                     )
                 }
                 Row(
@@ -542,12 +573,13 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
                         tint = if (inst.enabled) qb.secondary else qb.success,
                         size = 14.dp,
                     )
-                    Spacer(Modifier.width(5.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(
                         if (inst.enabled) "暂停监控" else "恢复监控",
                         color = if (inst.enabled) qb.ink else qb.success,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
+                        maxLines = 1,
                     )
                 }
             }

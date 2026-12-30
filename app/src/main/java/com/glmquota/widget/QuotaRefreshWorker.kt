@@ -13,7 +13,12 @@ class QuotaRefreshWorker(appContext: Context, params: WorkerParameters) : Worker
         val manual = inputData.getBoolean(KEY_MANUAL, false)
         return try {
             if (manual) {
-                val outcome = RefreshEngine.manualRefreshAll(applicationContext)
+                val ids = inputData.getStringArray(KEY_MONITOR_IDS)?.toList().orEmpty()
+                val outcome = if (ids.isEmpty()) {
+                    RefreshEngine.manualRefreshAll(applicationContext)
+                } else {
+                    RefreshEngine.manualRefreshSubset(applicationContext, ids)
+                }
                 Handler(Looper.getMainLooper()).post {
                     Toast.makeText(applicationContext, outcome.message, Toast.LENGTH_SHORT).show()
                 }
@@ -32,5 +37,6 @@ class QuotaRefreshWorker(appContext: Context, params: WorkerParameters) : Worker
 
     companion object {
         const val KEY_MANUAL = "manual"
+        const val KEY_MONITOR_IDS = "monitor_ids"
     }
 }

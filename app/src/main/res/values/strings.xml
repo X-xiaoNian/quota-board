@@ -8,9 +8,9 @@
     <string name="hero_features">5 小时窗口  ·  每周窗口  ·  自动刷新</string>
     <string name="field_api_key">API Key</string>
     <string name="tag_private">仅保存在本机</string>
-    <string name="key_hint">仅保存在本机 SharedPreferences，不会上传或写入日志</string>
+    <string name="key_hint">仅使用 AndroidKeyStore 加密保存在本机，不会上传或写入日志</string>
     <string name="key_placeholder">粘贴当前来源的 API Key</string>
-    <string name="host_label">API Host（GLM 留空默认 open.bigmodel.cn，国际版 api.z.ai；DeepSeek 固定官方地址）</string>
+    <string name="host_label">API Host（留空使用对应来源的官方默认地址）</string>
     <string name="host_placeholder">open.bigmodel.cn</string>
     <string name="threshold_label">低余量预警阈值（%，1–100，默认 20）</string>
     <string name="threshold_placeholder">20</string>
@@ -19,7 +19,7 @@
     <string name="action_clear">清除 Key</string>
     <string name="section_history">最近刷新记录</string>
     <string name="history_empty">暂无刷新记录</string>
-    <string name="background_hint">提示：vivo 等机型请在「i 管家 → 自启动 / 后台高耗电」中允许本应用。自动刷新由 WorkManager 每 15 分钟执行，桌面系统更新周期约 30 分钟。</string>
+    <string name="background_hint">提示：vivo 等机型请在「i 管家 → 自启动 / 后台高耗电」中允许本应用。可在设置中调整自动刷新频率与仅 Wi-Fi 策略。</string>
 
     <string name="widget_title">余量看板</string>
 
@@ -54,7 +54,7 @@
     <string name="history_result_ok">成功</string>
     <string name="history_result_fail">失败</string>
     <string name="widget_label_large">余量看板 · 大尺寸 (4×2)</string>
-    <string name="widget_description_large">4×2 大尺寸：余量型为状态圆环 + 两个完整指标；余额型为大金额 + 约 N 天 + 7 天面积 + 指标行</string>
+    <string name="widget_description_large">4×2 桌面看板：支持 AI 额度与余额、阿里云/AWS 赠金到期、Linux 服务器节点及多实例同屏总览</string>
     <string name="widget_billing_today_label">今日</string>
     <string name="widget_billing_avg_label">日均</string>
     <string name="widget_billing_topup_label">今日充值</string>

@@ -123,8 +123,12 @@ import com.glmquota.widget.ui.components.qbPressable
 import com.glmquota.widget.ui.qbAnimatedFloat
 import com.glmquota.widget.ui.qbEnterReveal
 import com.glmquota.widget.ui.rememberReducedMotion
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -309,18 +313,31 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
         return ranks.sortedWith(compareBy<BurnRank> { it.percent }.thenByDescending { it.amount })
     }
 
+    var loadJob by remember { mutableStateOf<Job?>(null) }
+    var noticeJob by remember { mutableStateOf<Job?>(null) }
+
     fun load() {
-        val loaded = MonitorRepository.homeRows(ctx)
-        rows = loaded
-        val remembered = prefs.getString(QuotaConfigActivity.KEY_LAST_SELECTED, null)
-        val sel = loaded.firstOrNull { it.instance.id == selectedId }
-            ?: loaded.firstOrNull { it.instance.id == remembered && it.instance.enabled }
-            ?: loaded.firstOrNull { it.instance.enabled }
-            ?: loaded.firstOrNull()
-        selectedId = sel?.instance?.id
-        burnMap = computeBurnMap(loaded)
-        burnRank = computeBurnRank(loaded)
-        spendSummaries = computeSpendSummaries(loaded)
+        loadJob?.cancel()
+        val prevSelected = selectedId
+        loadJob = scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val loaded = MonitorRepository.homeRows(ctx)
+                val remembered = prefs.getString(QuotaConfigActivity.KEY_LAST_SELECTED, null)
+                val sel = loaded.firstOrNull { it.instance.id == prevSelected }
+                    ?: loaded.firstOrNull { it.instance.id == remembered && it.instance.enabled }
+                    ?: loaded.firstOrNull { it.instance.enabled }
+                    ?: loaded.firstOrNull()
+                val burn = computeBurnMap(loaded)
+                val rank = computeBurnRank(loaded)
+                val spend = computeSpendSummaries(loaded)
+                Triple(loaded to sel?.instance?.id, burn to rank, spend)
+            }
+            rows = result.first.first
+            selectedId = result.first.second
+            burnMap = result.second.first
+            burnRank = result.second.second
+            spendSummaries = result.third
+        }
     }
 
     fun pick(id: String) {
@@ -333,7 +350,11 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
         notice = outcome.message
         flashTick += 1
         load()
-        main.postDelayed({ notice = null }, 4000L)
+        noticeJob?.cancel()
+        noticeJob = scope.launch {
+            delay(4000L)
+            notice = null
+        }
     }
 
     fun refreshAll() {
@@ -341,20 +362,20 @@ private fun HomeScreen(registerReload: (() -> Unit) -> Unit) {
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         refreshingAll = true
         notice = syncingText
-        Thread {
-            val outcome = RefreshEngine.manualRefreshAll(ctx)
-            main.post { postRefreshOutcome(outcome) }
-        }.start()
+        scope.launch {
+            val outcome = withContext(Dispatchers.IO) { RefreshEngine.manualRefreshAll(ctx) }
+            postRefreshOutcome(outcome)
+        }
     }
 
     fun refreshOne(id: String) {
         if (refreshingAll) return
         refreshingAll = true
         notice = syncingText
-        Thread {
-            val outcome = RefreshEngine.manualRefreshOne(ctx, id)
-            main.post { postRefreshOutcome(outcome) }
-        }.start()
+        scope.launch {
+            val outcome = withContext(Dispatchers.IO) { RefreshEngine.manualRefreshOne(ctx, id) }
+            postRefreshOutcome(outcome)
+        }
     }
 
     LaunchedEffect(Unit) { load() }

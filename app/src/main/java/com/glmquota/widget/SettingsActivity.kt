@@ -139,6 +139,18 @@ private fun SettingsScreen(resumeTick: Int, onBack: () -> Unit) {
     var notice by remember { mutableStateOf<String?>(null) }
     var smoothMotion by remember { mutableStateOf(!QBMotion.reduced(ctx)) }
     var luminescenceOn by remember { mutableStateOf(QBMotion.luminescence(ctx)) }
+    var alertsEnabled by remember { mutableStateOf(WidgetPrefs.alertsEnabled(ctx)) }
+    var quietHoursOn by remember { mutableStateOf(WidgetPrefs.quietHoursEnabled(ctx)) }
+    var refreshIntervalIdx by remember {
+        mutableIntStateOf(
+            when (WidgetPrefs.refreshIntervalMinutes(ctx)) {
+                30L -> 1
+                60L -> 2
+                else -> 0
+            },
+        )
+    }
+    var wifiOnlyAuto by remember { mutableStateOf(WidgetPrefs.wifiOnlyAutoRefresh(ctx)) }
     var dataNotice by remember { mutableStateOf<String?>(null) }
     var clearArmed by remember { mutableStateOf(false) }
 
@@ -284,6 +296,101 @@ private fun SettingsScreen(resumeTick: Int, onBack: () -> Unit) {
 
         // ── 后台保活与刷新健康检查（vivo / OriginOS 适配） ───────────
         BackgroundHealthCard(resumeTick = resumeTick)
+        Spacer(Modifier.height(QB.Space.s4))
+
+        // ── 预警通知与自动刷新策略 ──────────────────────────────────
+        QBSectionCard(title = "预警与自动刷新") {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "开启预警通知",
+                        color = qb.ink,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "余额/额度跨预警线、燃尽 ≤3 天、云赠金到期及节点离线提醒",
+                        color = qb.muted,
+                        fontSize = 12.sp,
+                    )
+                }
+                Spacer(Modifier.width(QB.Space.s3))
+                QBToggle(checked = alertsEnabled) { next ->
+                    alertsEnabled = next
+                    WidgetPrefs.setAlertsEnabled(ctx, next)
+                }
+            }
+            Box(Modifier.fillMaxWidth().padding(vertical = 10.dp).height(1.dp).background(qb.stroke))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "夜间免打扰（23:00–08:00）",
+                        color = if (alertsEnabled) qb.ink else qb.muted,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "免打扰时段内静默丢弃预警，次日刷新若仍异常再补发",
+                        color = qb.muted,
+                        fontSize = 12.sp,
+                    )
+                }
+                Spacer(Modifier.width(QB.Space.s3))
+                QBToggle(checked = alertsEnabled && quietHoursOn) { next ->
+                    if (!alertsEnabled && next) {
+                        alertsEnabled = true
+                        WidgetPrefs.setAlertsEnabled(ctx, true)
+                    }
+                    quietHoursOn = next
+                    WidgetPrefs.setQuietHoursEnabled(ctx, next)
+                }
+            }
+            Box(Modifier.fillMaxWidth().padding(vertical = 10.dp).height(1.dp).background(qb.stroke))
+            Text("后台自动刷新频率", color = qb.secondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(QB.Space.s2))
+            QBSegmented(listOf("15 分钟", "30 分钟", "60 分钟"), refreshIntervalIdx) { i ->
+                if (i != refreshIntervalIdx) {
+                    refreshIntervalIdx = i
+                    val mins = when (i) {
+                        1 -> 30L
+                        2 -> 60L
+                        else -> 15L
+                    }
+                    WidgetPrefs.setRefreshIntervalMinutes(ctx, mins)
+                    RefreshScheduler.ensureScheduled(ctx)
+                }
+            }
+            Spacer(Modifier.height(QB.Space.s3))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "仅在 Wi-Fi 下自动刷新",
+                        color = qb.ink,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text("手动刷新不受限制，适合省流量场景", color = qb.muted, fontSize = 12.sp)
+                }
+                Spacer(Modifier.width(QB.Space.s3))
+                QBToggle(checked = wifiOnlyAuto) { next ->
+                    wifiOnlyAuto = next
+                    WidgetPrefs.setWifiOnlyAutoRefresh(ctx, next)
+                    RefreshScheduler.ensureScheduled(ctx)
+                }
+            }
+        }
         Spacer(Modifier.height(QB.Space.s4))
 
         // ── 动效与光影 ─────────────────────────────────────────────

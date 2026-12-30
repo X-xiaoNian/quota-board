@@ -17,10 +17,20 @@ object NotifierPolicy {
     const val QUIET_FROM = 23
     const val QUIET_TO = 8
 
-    /** 免打扰（23:00–08:00，含端点）。 */
-    fun isQuietHour(now: Long, zone: TimeZone = TimeZone.getDefault()): Boolean {
+    /** 免打扰（默认 23:00–08:00，含起始整点、不含结束整点）。 */
+    fun isQuietHour(
+        now: Long,
+        zone: TimeZone = TimeZone.getDefault(),
+        fromHour: Int = QUIET_FROM,
+        toHour: Int = QUIET_TO,
+    ): Boolean {
+        if (fromHour == toHour) return false
         val h = Calendar.getInstance(zone).apply { timeInMillis = now }.get(Calendar.HOUR_OF_DAY)
-        return h >= QUIET_FROM || h < QUIET_TO
+        return if (fromHour > toHour) {
+            h >= fromHour || h < toHour
+        } else {
+            h in fromHour until toHour
+        }
     }
 
     /** 距上次同类通知是否已过冷却期。 */
@@ -31,6 +41,16 @@ object NotifierPolicy {
         balance < 0.0 -> "error"
         balance < threshold -> "warn"
         else -> "ok"
+    }
+
+    /** 额度百分比告警态：error（已耗尽 ≤0%）/ warn（低于预警线）/ ok。 */
+    fun quotaState(remainingPercent: Double, threshold: Double): String {
+        val warnLine = threshold.coerceIn(1.0, 99.0)
+        return when {
+            remainingPercent <= 0.0 -> "error"
+            remainingPercent < warnLine -> "warn"
+            else -> "ok"
+        }
     }
 
     /** 是否比 old 更糟；old 为 null（无旧快照）不视为跨越。 */
