@@ -1972,8 +1972,22 @@ private fun InstanceRow(
     val rttVal = serverMetrics.firstOrNull { it.id == ServerAgentAdapter.METRIC_RTT }?.currentValue
     val worstServerPct = listOfNotNull(memPct, diskPct).maxOrNull() ?: cpuPct
     val serverLoad = worstServerPct?.let { QBFluid.loadStateOf(it) }
-    // 云账户：主指标剩天数（DURATION · 天），空表示无锚定 / 未解析
+    // 云账户：主指标剩天数（DURATION · 天）；未设到期日时回退日均估算天数或赠金余额
+    val cloudMetrics = if (isCloud) snap?.metrics().orEmpty() else emptyList()
     val daysLeft = primary?.takeIf { it.type == MetricType.DURATION && it.unit == "天" }?.currentValue
+    val cloudCoupon = if (isCloud) {
+        cloudMetrics.firstOrNull { it.id == "coupon_second" || it.id == "credit_second" }
+            ?: cloudMetrics.firstOrNull { it.type == MetricType.AMOUNT }
+    } else null
+    val cloudDailySpend = if (isCloud) {
+        cloudMetrics.firstOrNull { it.id == AliyunCloudAdapter.METRIC_DAILY_SPEND }
+    } else null
+    val cloudEstDays = if (cloudCoupon != null && cloudCoupon.currentValue > 0.0 &&
+        cloudDailySpend != null && cloudDailySpend.currentValue > 0.0
+    ) {
+        (cloudCoupon.currentValue / cloudDailySpend.currentValue).roundToInt().coerceAtLeast(0)
+    } else null
+    val effectiveCloudDays = daysLeft ?: cloudEstDays?.toDouble()
 
     val valueTone = when {
         !inst.enabled -> qb.muted
@@ -1984,9 +1998,9 @@ private fun InstanceRow(
             else -> qb.ink
         }
         isCloud -> when {
-            daysLeft == null -> qb.ink
-            daysLeft <= QBFluid.EXPIRY_ALERT_AT -> qb.err
-            daysLeft <= QBFluid.EXPIRY_CAUTION_AT -> qb.warn
+            effectiveCloudDays == null -> qb.ink
+            effectiveCloudDays <= QBFluid.EXPIRY_ALERT_AT -> qb.err
+            effectiveCloudDays <= QBFluid.EXPIRY_CAUTION_AT -> qb.warn
             else -> qb.ink
         }
         isAmount && curAmt != null && curAmt < 0 -> qb.err
@@ -2010,10 +2024,14 @@ private fun InstanceRow(
         }
         isCloud && snap != null -> {
             val clk = if (snap.fetchedAt > 0) QuotaFormat.clock(snap.fetchedAt) else ""
-            val money = snap.metrics().firstOrNull { it.type == MetricType.AMOUNT }
-                ?.let { QuotaFormat.moneyUnit(it.unit, it.currentValue) }
+            val money = cloudCoupon?.let { QuotaFormat.moneyUnit(it.unit, it.currentValue) }
+            val daysPart = when {
+                daysLeft != null -> if (daysLeft <= 0.0) "已到期" else "剩 ${daysLeft.roundToInt()} 天"
+                cloudEstDays != null -> "约剩 $cloudEstDays 天"
+                else -> null
+            }
             listOfNotNull(
-                daysLeft?.let { if (it <= 0.0) "已到期" else "剩 ${it.roundToInt()} 天" },
+                daysPart,
                 money,
                 clk.takeIf { it.isNotEmpty() },
             ).joinToString(" · ").ifEmpty { stringResource(R.string.home_note_wait) }
@@ -2115,9 +2133,11 @@ private fun InstanceRow(
             } else if (isCloud && snap != null) {
                 Text(
                     when {
-                        daysLeft == null -> "—"
-                        daysLeft <= 0.0 -> "到期"
-                        else -> "剩 ${daysLeft.roundToInt()}天"
+                        daysLeft != null && daysLeft <= 0.0 -> "到期"
+                        daysLeft != null -> "剩 ${daysLeft.roundToInt()}天"
+                        cloudEstDays != null -> "约 ${cloudEstDays}天"
+                        cloudCoupon != null -> QuotaFormat.moneyUnit(cloudCoupon.unit, cloudCoupon.currentValue)
+                        else -> "—"
                     },
                     style = QB.Type.numeric(16.sp),
                     color = valueTone,

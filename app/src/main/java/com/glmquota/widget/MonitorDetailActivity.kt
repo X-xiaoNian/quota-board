@@ -282,8 +282,24 @@ private fun DetailScreen(monitorId: String?, onClose: () -> Unit) {
         val id = monitorId ?: return
         if (refreshing) return
         refreshing = true
+        val linkedIds = state.linkedNodes.map { it.instance.id }
         Thread {
-            RefreshEngine.manualRefreshOne(ctx, id)
+            if (linkedIds.isEmpty()) {
+                RefreshEngine.manualRefreshOne(ctx, id)
+            } else {
+                val allIds = listOf(id) + linkedIds
+                val latch = java.util.concurrent.CountDownLatch(allIds.size)
+                allIds.forEach { targetId ->
+                    Thread {
+                        try {
+                            RefreshEngine.manualRefreshOne(ctx, targetId)
+                        } finally {
+                            latch.countDown()
+                        }
+                    }.start()
+                }
+                runCatching { latch.await(25, java.util.concurrent.TimeUnit.SECONDS) }
+            }
             (ctx as? Activity)?.runOnUiThread {
                 refreshing = false
                 flashTick += 1
