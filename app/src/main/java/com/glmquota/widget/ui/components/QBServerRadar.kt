@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -33,10 +34,13 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.glmquota.widget.adapter.AdapterResult
 import com.glmquota.widget.adapter.ServerAgentAdapter
 import com.glmquota.widget.data.MonitorInstanceEntity
@@ -58,7 +62,7 @@ private data class HeartbeatPoint(
 
 /**
  * 服务器进阶雷达板块：
- *  - 实时心跳 ECG 波形：每 2.5 秒轻探针一次（可一键启停，离开页面自动停），实时滚屏展示 RTT 延迟与上下行网速；
+ *  - 实时心跳 ECG 波形：每 2.5 秒轻探针一次（可一键启停，切后台或离开页面自动停），实时滚屏展示 RTT 延迟与上下行网速；
  *  - Top 5 内存进程透视（纯 /proc 采集，兼容旧版探针自动隐藏）；
  *  - Docker 容器运行态透视（兼容无 Docker 主机自动隐藏）。
  */
@@ -68,9 +72,25 @@ fun QBServerRadarSection(
     initialMetrics: List<MonitorMetric>,
 ) {
     val qb = LocalQBColors.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var liveOn by remember(inst.id) { mutableStateOf(true) }
+    var isResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
     var liveMetrics by remember(inst.id, initialMetrics) { mutableStateOf(initialMetrics) }
     val history = remember(inst.id) { mutableStateListOf<HeartbeatPoint>() }
+
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> isResumed = true
+                Lifecycle.Event.ON_PAUSE -> isResumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
 
     // 预填初始快照作为第 1 个心跳点
     LaunchedEffect(inst.id) {
@@ -90,9 +110,9 @@ fun QBServerRadarSection(
         }
     }
 
-    // 实时 ECG 采样循环（每 2.5 秒拉取一次 /metrics，不写库不扰乱历史表，离开页面协程自动取消）
-    LaunchedEffect(inst.id, liveOn) {
-        if (!liveOn) return@LaunchedEffect
+    // 实时 ECG 采样循环（每 2.5 秒拉取一次 /metrics，切后台或离开页面自动停止，不写库不扰乱历史表）
+    LaunchedEffect(inst.id, liveOn, isResumed) {
+        if (!liveOn || !isResumed) return@LaunchedEffect
         val adapter = ServerAgentAdapter()
         val key = inst.apiKey()
         val host = inst.host

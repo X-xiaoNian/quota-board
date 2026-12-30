@@ -14,6 +14,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -30,15 +33,17 @@ data class FluidSensorState(
 
 /**
  * 监听重力/加速度传感器，驱动 Fluid Glass 液面真实倾斜与晃动。
- * 离开组合时自动注销监听，不耗后台电量；减少动效开启或设备无传感器时静默返回零态。
+ * 绑定 Lifecycle ON_RESUME / ON_PAUSE：切到后台或息屏立即注销监听，零后台耗电；
+ * 减少动效开启或设备无传感器时静默返回零态。
  */
 @Composable
 fun rememberFluidSensorState(enabled: Boolean = true): FluidSensorState {
     val ctx = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var tilt by remember { mutableFloatStateOf(0f) }
     var agitation by remember { mutableFloatStateOf(0f) }
 
-    DisposableEffect(ctx, enabled) {
+    DisposableEffect(ctx, lifecycleOwner, enabled) {
         if (!enabled) {
             tilt = 0f
             agitation = 0f
@@ -54,14 +59,12 @@ fun rememberFluidSensorState(enabled: Boolean = true): FluidSensorState {
         var filteredX = 0f
         var lastX = 0f
         var energy = 0f
+        var registered = false
 
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
                 val rawX = event.values.getOrNull(0) ?: return
-                // 一阶低通滤波，手抖不锯齿
                 filteredX = filteredX * 0.84f + rawX * 0.16f
-                // 重力加速度约 9.81；±5.6 m/s²（约 ±35°）映射到 [-1, 1]
-                // 向左倾斜时 rawX > 0，液面左侧抬高 → 负斜率
                 val normTilt = (-filteredX / 5.6f).coerceIn(-1f, 1f)
                 val delta = abs(filteredX - lastX)
                 lastX = filteredX
@@ -73,8 +76,35 @@ fun rememberFluidSensorState(enabled: Boolean = true): FluidSensorState {
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
 
-        sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
-        onDispose { sm.unregisterListener(listener) }
+        fun register() {
+            if (!registered) {
+                sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
+                registered = true
+            }
+        }
+
+        fun unregister() {
+            if (registered) {
+                sm.unregisterListener(listener)
+                registered = false
+            }
+        }
+
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> register()
+                Lifecycle.Event.ON_PAUSE -> unregister()
+                else -> Unit
+            }
+        }
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            register()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            unregister()
+        }
     }
 
     return FluidSensorState(tilt = tilt, agitation = agitation)
@@ -82,6 +112,7 @@ fun rememberFluidSensorState(enabled: Boolean = true): FluidSensorState {
 
 /**
  * 摇一摇刷新监听器：需在 650ms 内出现 2 次 ≥2.25G 的明显晃动峰值，且带 3 秒冷却防误触。
+ * 绑定 Lifecycle ON_RESUME / ON_PAUSE，仅在前台可见时生效，切后台立即注销防误触与省电。
  */
 @Composable
 fun ShakeRefreshEffect(
@@ -89,9 +120,10 @@ fun ShakeRefreshEffect(
     onShake: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnShake by rememberUpdatedState(onShake)
 
-    DisposableEffect(ctx, enabled) {
+    DisposableEffect(ctx, lifecycleOwner, enabled) {
         if (!enabled) return@DisposableEffect onDispose {}
         val sm = ctx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         val accel = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -99,6 +131,7 @@ fun ShakeRefreshEffect(
 
         var firstSpikeAt = 0L
         var lastTriggerAt = 0L
+        var registered = false
 
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
@@ -122,7 +155,34 @@ fun ShakeRefreshEffect(
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
 
-        sm.registerListener(listener, accel, SensorManager.SENSOR_DELAY_UI)
-        onDispose { sm.unregisterListener(listener) }
+        fun register() {
+            if (!registered) {
+                sm.registerListener(listener, accel, SensorManager.SENSOR_DELAY_UI)
+                registered = true
+            }
+        }
+
+        fun unregister() {
+            if (registered) {
+                sm.unregisterListener(listener)
+                registered = false
+            }
+        }
+
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> register()
+                Lifecycle.Event.ON_PAUSE -> unregister()
+                else -> Unit
+            }
+        }
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            register()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            unregister()
+        }
     }
 }

@@ -101,7 +101,7 @@ class StandByActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemBars()
         setContent {
-            QBTheme {
+            QBTheme(forceDark = true) {
                 StandByScreen(onExit = { finish() })
             }
         }

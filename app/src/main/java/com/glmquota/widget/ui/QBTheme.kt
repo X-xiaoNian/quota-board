@@ -351,16 +351,23 @@ object QBThemeState {
 }
 
 @Composable
-fun QBTheme(content: @Composable () -> Unit) {
+fun QBTheme(
+    forceDark: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     val ctx = LocalContext.current
     val systemDark = isSystemInDarkTheme()
     val ver = QBThemeState.version
     val pref = if (ver >= 0) WidgetStyle.theme(ctx) else WidgetStyle.THEME_AUTO
     val preset = if (ver >= 0) QBThemePreset.byId(WidgetStyle.preset(ctx)) else QBThemePreset.OCEAN
-    val dark = when (pref) {
-        WidgetStyle.THEME_DARK -> true
-        WidgetStyle.THEME_LIGHT -> false
-        else -> systemDark
+    val dark = if (forceDark) {
+        true
+    } else {
+        when (pref) {
+            WidgetStyle.THEME_DARK -> true
+            WidgetStyle.THEME_LIGHT -> false
+            else -> systemDark
+        }
     }
     val target = qbColorsOf(preset, dark)
     val reduced = rememberReducedMotion()
