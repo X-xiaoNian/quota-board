@@ -132,62 +132,74 @@ private fun lightPalette(preset: QBThemePreset): QBColors {
     val chipBg: Color
     val chipBorder: Color
     val chipInk: Color
+    val glassBottom: Color
+    val glassShadow: Color
 
     when (preset) {
         QBThemePreset.OCEAN -> {
-            bg = Color(0xFFF2F7FB)
-            stroke = Color(0xFFDFEAEF)
-            tile = Color(0xFFE9F1F6)
-            btn = Color(0xFF0EA5E9)
+            bg = Color(0xFFE9F0F7)
+            stroke = Color(0xFFCFDDE9)
+            tile = Color(0xFFF0F5FA)
+            btn = Color(0xFF0284C7)
             brand = Color(0xFF0284C7)
-            brandSoft = Color(0xFFE0F2FE)
-            chipBg = Color(0xFFE0F2FE)
-            chipBorder = Color(0xFF7DD3FC)
+            brandSoft = Color(0xFFDDF1FE)
+            chipBg = Color(0xFFD8EFFD)
+            chipBorder = Color(0xFF56C2F9)
             chipInk = Color(0xFF0369A1)
+            glassBottom = Color(0xCCBDD2E6)
+            glassShadow = Color(0x2A0C2744)
         }
         QBThemePreset.EMERALD -> {
-            bg = Color(0xFFF2F8F5)
-            stroke = Color(0xFFDCECE4)
-            tile = Color(0xFFE8F3ED)
-            btn = Color(0xFF10B981)
-            brand = Color(0xFF059669)
-            brandSoft = Color(0xFFD1FAE5)
-            chipBg = Color(0xFFD1FAE5)
-            chipBorder = Color(0xFF6EE7B7)
-            chipInk = Color(0xFF047857)
+            bg = Color(0xFFE8F2ED)
+            stroke = Color(0xFFC9DFD4)
+            tile = Color(0xFFEFF7F3)
+            btn = Color(0xFF059669)
+            brand = Color(0xFF047857)
+            brandSoft = Color(0xFFD0F6E5)
+            chipBg = Color(0xFFCBF5E2)
+            chipBorder = Color(0xFF43DCA1)
+            chipInk = Color(0xFF046C4E)
+            glassBottom = Color(0xCCB7D7C8)
+            glassShadow = Color(0x280A2E20)
         }
         QBThemePreset.COBALT -> {
-            bg = Color(0xFFF3F6FA)
-            stroke = Color(0xFFE2E8F2)
-            tile = Color(0xFFECF0F7)
+            bg = Color(0xFFEAEFF8)
+            stroke = Color(0xFFCEDAEF)
+            tile = Color(0xFFF0F4FB)
             btn = Color(0xFF2563EB)
-            brand = Color(0xFF2563EB)
-            brandSoft = Color(0xFFDBEAFE)
-            chipBg = Color(0xFFDBEAFE)
-            chipBorder = Color(0xFF93C5FD)
-            chipInk = Color(0xFF1D4ED8)
+            brand = Color(0xFF1D4ED8)
+            brandSoft = Color(0xFFDCEAFE)
+            chipBg = Color(0xFFD6E6FE)
+            chipBorder = Color(0xFF72AEFC)
+            chipInk = Color(0xFF1E40AF)
+            glassBottom = Color(0xCCBCCEEB)
+            glassShadow = Color(0x2A102348)
         }
         QBThemePreset.IRIS -> {
-            bg = Color(0xFFF6F4FB)
-            stroke = Color(0xFFE7E2F2)
-            tile = Color(0xFFEFECF7)
+            bg = Color(0xFFEDEAF7)
+            stroke = Color(0xFFD7CEEC)
+            tile = Color(0xFFF3F0FA)
             btn = Color(0xFF7C3AED)
-            brand = Color(0xFF7C3AED)
-            brandSoft = Color(0xFFEDE9FE)
-            chipBg = Color(0xFFEDE9FE)
-            chipBorder = Color(0xFFC4B5FD)
-            chipInk = Color(0xFF6D28D9)
+            brand = Color(0xFF6D28D9)
+            brandSoft = Color(0xFFEBE4FE)
+            chipBg = Color(0xFFE6DDFE)
+            chipBorder = Color(0xFFAE96FB)
+            chipInk = Color(0xFF5B21B6)
+            glassBottom = Color(0xCCC9BCE8)
+            glassShadow = Color(0x2A23124A)
         }
         QBThemePreset.AMBER -> {
-            bg = Color(0xFFFAF7F2)
-            stroke = Color(0xFFEEE6DA)
-            tile = Color(0xFFF3ECE2)
+            bg = Color(0xFFF2ECE2)
+            stroke = Color(0xFFE1D4C2)
+            tile = Color(0xFFF7F3EC)
             btn = Color(0xFFD97706)
             brand = Color(0xFFB45309)
-            brandSoft = Color(0xFFFEF3C7)
-            chipBg = Color(0xFFFEF3C7)
-            chipBorder = Color(0xFFFCD34D)
-            chipInk = Color(0xFFB45309)
+            brandSoft = Color(0xFFFEF0C7)
+            chipBg = Color(0xFFFDEDC0)
+            chipBorder = Color(0xFFF5B731)
+            chipInk = Color(0xFF92400E)
+            glassBottom = Color(0xCCDECBB0)
+            glassShadow = Color(0x283B2308)
         }
     }
 
@@ -197,14 +209,14 @@ private fun lightPalette(preset: QBThemePreset): QBColors {
         bg = bg,
         surface = Color(0xFFFFFFFF),
         surfaceElevated = Color(0xFFFFFFFF),
-        ink = Color(0xFF0F172A),
-        secondary = Color(0xFF475569),
-        muted = Color(0xFF64748B),
-        caption = Color(0xFF8594A9),
+        ink = Color(0xFF0B1324),
+        secondary = Color(0xFF334155),
+        muted = Color(0xFF52637A),
+        caption = Color(0xFF76879E),
         stroke = stroke,
-        glassTop = Color(0xE6FFFFFF),
-        glassBottom = Color(0x99D6E0EE),
-        glassShadow = Color(0x140F2942),
+        glassTop = Color(0xFFFFFFFF),
+        glassBottom = glassBottom,
+        glassShadow = glassShadow,
         tile = tile,
         inputBg = tile,
         btn = btn,
@@ -215,17 +227,17 @@ private fun lightPalette(preset: QBThemePreset): QBColors {
         chipSelectedBorder = chipBorder,
         chipSelectedInk = chipInk,
         success = Color(0xFF059669),
-        successSoft = Color(0xFFE6F7F1),
+        successSoft = Color(0xFFDDF5EA),
         warn = Color(0xFFB45309),
-        warnSoft = Color(0xFFFEF5E7),
+        warnSoft = Color(0xFFFEF1D6),
         err = Color(0xFFDC2626),
-        errSoft = Color(0xFFFEECEE),
+        errSoft = Color(0xFFFDE6E8),
         debt = Color(0xFF991B1B),
-        debtSoft = Color(0xFFFDE2E2),
-        fail = Color(0xFF64748B),
-        failSoft = Color(0xFFF1F5F9),
+        debtSoft = Color(0xFFFCDADA),
+        fail = Color(0xFF52637A),
+        failSoft = Color(0xFFE9EFF5),
         runSoft = brandSoft,
-        deco = Color(0xFFE6F7F1),
+        deco = Color(0xFFDDF5EA),
         decoAlt = brandSoft,
     )
 }
@@ -380,7 +392,11 @@ fun QBTheme(
         ink = animateColorAsState(target.ink, animSpec, label = "tInk").value,
         secondary = animateColorAsState(target.secondary, animSpec, label = "tSec").value,
         muted = animateColorAsState(target.muted, animSpec, label = "tMuted").value,
+        caption = animateColorAsState(target.caption, animSpec, label = "tCap").value,
         stroke = animateColorAsState(target.stroke, animSpec, label = "tStroke").value,
+        glassTop = animateColorAsState(target.glassTop, animSpec, label = "tGlassTop").value,
+        glassBottom = animateColorAsState(target.glassBottom, animSpec, label = "tGlassBot").value,
+        glassShadow = animateColorAsState(target.glassShadow, animSpec, label = "tGlassShd").value,
         tile = animateColorAsState(target.tile, animSpec, label = "tTile").value,
         inputBg = animateColorAsState(target.inputBg, animSpec, label = "tInput").value,
         btn = animateColorAsState(target.btn, animSpec, label = "tBtn").value,

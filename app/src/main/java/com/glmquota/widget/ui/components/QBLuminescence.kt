@@ -87,15 +87,19 @@ fun Modifier.qbAuroraBorder(
     )
     val peakAlpha = when {
         refreshing && qb.isDark -> 0.85f
-        refreshing -> 0.72f
+        refreshing -> 0.84f
         qb.isDark -> 0.44f
-        else -> 0.36f
+        else -> 0.56f
     }
-    val softAlpha = peakAlpha * 0.25f
+    val softAlpha = peakAlpha * (if (qb.isDark) 0.25f else 0.30f)
 
     this.drawWithContent {
         drawContent()
-        val strokeW = (if (refreshing) 1.5.dp else 1.1.dp).toPx()
+        val strokeW = (when {
+            refreshing -> 1.6.dp
+            qb.isDark -> 1.1.dp
+            else -> 1.25.dp
+        }).toPx()
         val inset = strokeW / 2f
         val r = radius.toPx()
         rotate(degrees = angle, pivot = center) {
@@ -167,11 +171,11 @@ fun QBAuroraGlow(
 
         // 右上：平台品牌极光核
         val c1 = Offset(size.width * 0.88f + driftX + parallaxX, size.height * 0.10f + driftY)
-        val r1 = size.width * 0.64f
+        val r1 = size.width * (if (qb.isDark) 0.64f else 0.72f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    animBrand.copy(alpha = ((if (qb.isDark) 0.22f else 0.14f) * boost).coerceAtMost(0.4f)),
+                    animBrand.copy(alpha = ((if (qb.isDark) 0.22f else 0.24f) * boost).coerceAtMost(0.42f)),
                     Color.Transparent,
                 ),
                 center = c1,
@@ -184,11 +188,11 @@ fun QBAuroraGlow(
         // 左下：当前主题预设微光核
         if (enabled) {
             val c2 = Offset(size.width * 0.12f - driftX - parallaxX * 0.6f, size.height * 0.92f - driftY)
-            val r2 = size.width * 0.52f
+            val r2 = size.width * (if (qb.isDark) 0.52f else 0.60f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        animTheme.copy(alpha = ((if (qb.isDark) 0.16f else 0.10f) * boost).coerceAtMost(0.32f)),
+                        animTheme.copy(alpha = ((if (qb.isDark) 0.16f else 0.17f) * boost).coerceAtMost(0.34f)),
                         Color.Transparent,
                     ),
                     center = c2,

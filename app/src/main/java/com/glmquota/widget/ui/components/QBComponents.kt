@@ -151,9 +151,20 @@ fun QBIconButton(
     val fg = tint ?: if (enabled) qb.ink else qb.caption
     val strokeColor = borderColor ?: qb.stroke
     val shape = RoundedCornerShape(12.dp)
+    val shadowMod = if (!qb.isDark) {
+        Modifier.shadow(
+            elevation = 4.dp,
+            shape = shape,
+            ambientColor = qb.glassShadow,
+            spotColor = qb.glassShadow,
+        )
+    } else {
+        Modifier
+    }
     Box(
         modifier = modifier
             .size(size)
+            .then(shadowMod)
             .clip(shape)
             .background(bg)
             .border(1.dp, strokeColor, shape)
@@ -219,12 +230,31 @@ fun QBSectionCard(
 ) {
     val qb = LocalQBColors.current
     val shape = RoundedCornerShape(QB.Radius.card)
+    val shadowMod = if (!qb.isDark) {
+        Modifier.shadow(
+            elevation = 6.dp,
+            shape = shape,
+            ambientColor = qb.glassShadow,
+            spotColor = qb.glassShadow,
+        )
+    } else {
+        Modifier
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .then(shadowMod)
             .clip(shape)
             .background(qb.surface)
-            .border(1.dp, qb.stroke, shape)
+            .border(
+                width = 1.dp,
+                brush = if (qb.isDark) {
+                    Brush.verticalGradient(listOf(qb.stroke, qb.stroke))
+                } else {
+                    Brush.verticalGradient(listOf(qb.glassTop, qb.stroke))
+                },
+                shape = shape,
+            )
             .padding(QB.Space.s4),
     ) {
         if (title != null || action != null) {
@@ -269,7 +299,7 @@ fun QBElevatedCard(
     val shape = RoundedCornerShape(radius)
     val shadowMod = if (!qb.isDark) {
         Modifier.shadow(
-            elevation = 8.dp,
+            elevation = 12.dp,
             shape = shape,
             ambientColor = qb.glassShadow,
             spotColor = qb.glassShadow,
@@ -277,14 +307,19 @@ fun QBElevatedCard(
     } else {
         Modifier
     }
+    val cardBg = if (qb.isDark) {
+        Brush.verticalGradient(listOf(qb.surfaceElevated, qb.surfaceElevated))
+    } else {
+        Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFFAFDFE)))
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
             .then(shadowMod)
             .clip(shape)
-            .background(qb.surfaceElevated)
+            .background(cardBg)
             .border(
-                width = 1.dp,
+                width = if (qb.isDark) 1.dp else 1.2.dp,
                 brush = Brush.verticalGradient(listOf(qb.glassTop, qb.glassBottom)),
                 shape = shape,
             )

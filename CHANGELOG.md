@@ -2,7 +2,12 @@
 
 记录 quota-board 的全部版本迭代。新条目追加在最上方；当前版本号见 `app/build.gradle.kts` 的 `versionCode` / `versionName`。发布新版本时同步更新本文件。
 
-- 1.49（2026-12-30）· versionCode 51 ← 当前
+- 1.54（2026-12-31）· versionCode 56 ← 当前
+- 1.53（2026-12-31）· versionCode 55
+- 1.52（2026-12-31）· versionCode 54
+- 1.51（2026-12-31）· versionCode 53
+- 1.50（2026-12-31）· versionCode 52
+- 1.49（2026-12-30）· versionCode 51
 - 1.48（2026-12-29）· versionCode 50
 - 1.47（2026-12-29）· versionCode 49
 - 1.46（2026-12-29）· versionCode 48
@@ -43,6 +48,65 @@
 - v1–v8 内部迭代（2026-12-19）
 
 ---
+
+## 1.54（2026-12-31）
+
+### 官方早报支持应用内直接阅读（`BriefingReaderActivity.kt`）
+
+- **应用内沉浸阅读页**：点击早报条目直接在 App 内打开阅读，不再强制跳出系统浏览器；顶部栏紧贴浅色瓷白 / 深色曜石主题，内置加载进度条、来源与域名展示、页内历史返回（系统返回键优先回退网页历史）、一键同步收藏、刷新、复制链接与「外部浏览器打开」兜底入口；加载异常时展示摘要与重试卡片。
+- **内置网页安全防护**：仅放行标准 `http/https` 链接，禁用本地文件/内容协议访问与混合内容加载，不暴露原生脚本桥接，离开页面自动清理释放 WebView 资源。
+
+## 1.53（2026-12-31）
+
+### 第 3 Tab 改名「日常」与早报前置 · 浅色瓷白玻璃主题全面调优
+
+- **第 3 Tab 改名「日常」并置顶官方早报（`HomeChrome.kt` + `BriefingTab.kt` + `QuotaConfigActivity.kt`）**：
+  - 底部悬浮栏第 3 Tab 由「专注」更名为「日常」并换用全新双星芒矢量图标 `ic_qb_daily.xml`，兼顾官方早报与专注陪跑；专注运行中仍实时展示倒计时与青点，未专注但有未读早报时亮起紫色微光点；
+  - 顶部二段切换调整为「官方早报」居左默认展开、「专注陪跑」居右，进入「日常」即可第一时间浏览官方资讯。
+- **浅色瓷白玻璃（Porcelain Glass）全面调优（`QBTheme.kt` + `QBLuminescence.kt` + `QBComponents.kt` + `QBMascot.kt`）**：
+  - 5 套主题预设浅色画布深化为通透的冷/暖雾面底色（加深画布与纯白卡片的明度落差），文字层级更利落，玻璃阴影与底边描边按色系精准着色；
+  - 首页浅色模式增加柔雾天光底晕，强化 `QBAuroraGlow` 双核极光光团与 `qbAuroraBorder` 扫光描边在浅底上的通透显色；
+  - 为 `QBElevatedCard`、`QBSectionCard`、`QBIconButton`、`QBMascotBanner`、`WasteAdvisorCard`、早报卡片与悬浮毛玻璃底栏补齐轻盈层次投影与高光描边，使白色主题拥有接近深色曜石主题的立体精致感。
+
+## 1.52（2026-12-31）
+
+### 官方直连早报（RSS / Atom / GitHub Releases）· 工作台双模联动
+
+- **零依赖 RSS 2.0 / Atom / GitHub Releases 解析器（`FeedParser.kt` + `FeedParserTest.kt`）**：
+  - 预置 10 个官方公开直连源（OpenAI News、Google DeepMind、Hugging Face、Simon Willison、Claude Code / Ollama / llama.cpp GitHub Releases、阮一峰周刊、少数派、Hacker News），无需登录、零算法推荐；
+  - 支持直接粘贴任意 RSS/Atom URL 或输入 GitHub 仓库简写 `owner/repo` 自动展开为 `releases.atom` 追更发版；附带 6 组解析与时间格式化单测。
+- **并发早报仓库与工作台界面（`BriefingStore.kt` + `BriefingTab.kt`）**：
+  - 第 3 Tab 升级为「工作台」，顶部一键切换「专注陪跑」与「官方早报」，支持分类筛选（全部 / 未读 / AI 官方 / 发版追更 / 极客社区 / 收藏）、已读与收藏持久化、一键全部已读、单源失败保留缓存与订阅源管理弹窗；
+  - 专注休息或待机时在专注页顺带展示一条最新未读早报快捷入口，休息 5 分钟随手刷两眼。
+
+## 1.51（2026-12-31）
+
+### 第 3 Tab「专注陪跑」· 小 Q 赛博耳机 · 纯本地白噪音 · StandBy 专注副屏
+
+- **首页 3 Tab 毛玻璃底栏 + 「专注」陪跑工作台（`FocusTab.kt` + `FocusEngine.kt`）**：
+  - 底栏升级为「订阅 / 服务器 / 专注」三段式毛玻璃导航，专注运行中切去其他页会在底栏实时显示剩余 `MM:SS` 与青色指示点；
+  - 液态沙漏主卡结合陀螺仪物理液面随倒计时平滑排空，支持写代码 / 调试 / 读文档等主题标签、`15 / 25 / 45 / 60` 分钟专注与 `5 / 10 / 15` 分钟短休、临时 `+5` 分钟加时与近 7 天专注节拍柱状图；休息时若存在快过期 AI 额度会顺带弹出「别浪费」卡片；
+  - 附带 `FocusEngineTest.kt`（7 组纯逻辑单元测试）。
+- **纯本地实时白噪音合成器（`AmbientSoundEngine.kt`）**：
+  - 基于原生 `AudioTrack` 零依赖、零权限、零音频包体实时合成「细雨 / 机房 / 溪流」三套环境白噪音及柔和风铃完成音，全链路绑定生命周期 `ON_PAUSE` 立即静音释放。
+- **小 Q 专注态与 StandBy 专注副屏联动（`QBMascot.kt` + `StandByActivity.kt`）**：
+  - 小 Q 新增 `FOCUS`（佩戴赛博头戴式降噪耳机）与 `BREAK`（笑眼喝茶休息）两种情绪态；
+  - StandBy 横屏 OLED 副屏新增「专注时钟 / 监控轮播」一键切换，支持从专注页直达专注副屏并在副屏直接暂停、继续或 `+5` 分钟，同时保持白噪音与防烧屏微位移。
+
+## 1.50（2026-12-31）
+
+### 活物感算力小 Q · 「别浪费」防过期提示 · 首页/详情页模块化收口
+
+- **活物感算力小 Q（`QBMascot.kt` + `QBSensorPhysics.kt` + `StandByActivity.kt`）**：
+  - 传感器新增 `DisplayManager` 旋转轴重映射、俯仰角（`pitch`）、扣放检测（`faceDown`）与摇晃晕眩能量（`shakenEnergy`）；
+  - 小 Q 瞳孔随手机倾角真实追视、Q 形小尾巴随情绪摇摆；新增 **打盹（`SLEEPY`，深夜或手机扣放冒 Zzz 气泡）**、**眩晕（`DIZZY`，摇一摇后蚊香眼 + 头顶转星星）**、**撒娇开心（`HAPPY`，三连拍或长按撸它笑眯眼 + 腮红 + 闪星）**、**催用（`NUDGE`，额度快过期时主动提醒）** 四种新状态；全部服务器稳健运行且正常时佩戴隐藏小皇冠彩蛋；
+  - 横屏 StandBy 赛博副屏同步接入传感器追视与点击撸宠互动。
+- **「别浪费」防过期额度顾问（`QuotaWasteAdvisor.kt` + `QuotaWasteAdvisorTest.kt`）**：
+  - 自动扫描启用的 AI 窗口型订阅（短窗口 / 周窗口 / 月窗口），识别「即将重置但剩余比例仍然较高」的配额并按紧迫度排序（自动跳过超 2 小时陈旧快照与非窗口型监控）；
+  - 首页新增 `WasteAdvisorCard`（点击直达对应详情）、Hero 额度卡右上角显示「趁早用」角标、详情页顶部给出防过期提示、小 Q 与 StandBy 同步播报优先使用建议；附带 7 组纯逻辑单元测试。
+- **代码架构模块化收口（`ui/home/` + `ui/detail/`）**：
+  - 将 2500+ 行的 `QuotaConfigActivity.kt` 拆分为 `ui/home/HomeChrome.kt`、`HomeHeroCards.kt`、`HomeMonitorList.kt` 与精简 Activity 编排层；
+  - 将 2370 行的 `MonitorDetailActivity.kt` 拆分为 `ui/detail/DetailSections.kt`、`DetailDialogs.kt` 与精简主屏幕编排层；同步刷新文档与版本号。
 
 ## 1.49（2026-12-30）
 

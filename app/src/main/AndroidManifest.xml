@@ -58,6 +58,12 @@
             android:label="赛博副屏"
             android:screenOrientation="sensorLandscape"
             android:launchMode="singleTop" />
+
+        <activity
+            android:name=".BriefingReaderActivity"
+            android:exported="false"
+            android:label="官方早报"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
         <receiver
             android:name=".QuotaWidgetLargeProvider"
             android:exported="true"

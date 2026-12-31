@@ -63,11 +63,19 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.glmquota.widget.adapter.ServerAgentAdapter
 import com.glmquota.widget.adapter.SourceCategory
 import com.glmquota.widget.adapter.SourceRegistry
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.collectAsState
+import com.glmquota.widget.data.AmbientSoundEngine
+import com.glmquota.widget.data.FocusMath
+import com.glmquota.widget.data.FocusPhase
+import com.glmquota.widget.data.FocusState
+import com.glmquota.widget.data.FocusStore
 import com.glmquota.widget.data.MetricType
 import com.glmquota.widget.data.MonitorMetric
 import com.glmquota.widget.data.MonitorRepository
 import com.glmquota.widget.data.MonitorStatusEntity
 import com.glmquota.widget.data.RefreshEngine
+import com.glmquota.widget.data.QuotaWasteAdvisor
 import com.glmquota.widget.ui.QB
 import com.glmquota.widget.ui.QBFluid
 import com.glmquota.widget.ui.QBTheme
@@ -76,7 +84,10 @@ import com.glmquota.widget.ui.components.QBBrandBadge
 import com.glmquota.widget.ui.components.QBFluidBar
 import com.glmquota.widget.ui.components.QBFluidRing
 import com.glmquota.widget.ui.components.QBMascotAvatar
+import com.glmquota.widget.ui.components.isLateNightHour
+import com.glmquota.widget.ui.components.mascotAccentFor
 import com.glmquota.widget.ui.components.qbPressable
+import com.glmquota.widget.ui.rememberFluidSensorState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -100,9 +111,13 @@ class StandByActivity : ComponentActivity() {
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemBars()
+        val startInFocus = intent?.getBooleanExtra(EXTRA_START_IN_FOCUS, false) == true
         setContent {
             QBTheme(forceDark = true) {
-                StandByScreen(onExit = { finish() })
+                StandByScreen(
+                    startInFocus = startInFocus,
+                    onExit = { finish() },
+                )
             }
         }
     }
@@ -117,16 +132,29 @@ class StandByActivity : ComponentActivity() {
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
     }
+
+    companion object {
+        const val EXTRA_START_IN_FOCUS = "extra_start_in_focus"
+    }
 }
 
 @Composable
-private fun StandByScreen(onExit: () -> Unit) {
+private fun StandByScreen(
+    startInFocus: Boolean,
+    onExit: () -> Unit,
+) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    val focusState by FocusStore.state.collectAsState()
+    LaunchedEffect(Unit) { FocusStore.ensureLoaded(ctx) }
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var rows by remember { mutableStateOf<List<MonitorRepository.HomeRow>>(emptyList()) }
     var pageIdx by remember { mutableIntStateOf(0) }
+    var focusPaneMode by remember {
+        mutableStateOf(startInFocus || FocusStore.ensureLoaded(ctx).phase != FocusPhase.IDLE)
+    }
     var dimMode by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(true) }
     var refreshing by remember { mutableStateOf(false) }
@@ -157,15 +185,28 @@ private fun StandByScreen(onExit: () -> Unit) {
         if (loaded.isNotEmpty() && pageIdx >= loaded.size) pageIdx = 0
     }
 
-    // 1 秒时钟滴答（仅前台运行）
+    // 1 秒时钟滴答 + 专注倒计时结算（仅前台运行）
     LaunchedEffect(isResumed) {
         if (!isResumed) return@LaunchedEffect
         nowMs = System.currentTimeMillis()
         reloadLocal()
         while (true) {
             delay(1000L)
-            nowMs = System.currentTimeMillis()
+            val t = System.currentTimeMillis()
+            nowMs = t
+            if (FocusStore.syncTick(ctx, t)) {
+                AmbientSoundEngine.playDoneChime()
+            }
         }
+    }
+
+    // 副屏白噪音生命周期同步（退后台或退出副屏立即静音）
+    LaunchedEffect(isResumed, focusState.running, focusState.phase, focusState.sound) {
+        val shouldPlay = isResumed && focusState.running && focusState.phase == FocusPhase.FOCUS
+        AmbientSoundEngine.setPlaying(focusState.sound, active = shouldPlay)
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { AmbientSoundEngine.stop() }
     }
 
     // 每 8 秒自动切换展示的监控卡片（仅前台运行）
@@ -230,8 +271,13 @@ private fun StandByScreen(onExit: () -> Unit) {
         label = "colonPulse",
     )
 
-    val mood = remember(rows, refreshing) {
+    val expiringTop = remember(rows, nowMs / 60_000L) {
+        QuotaWasteAdvisor.evaluateRows(rows, nowMs).firstOrNull()
+    }
+    val mood = remember(rows, refreshing, expiringTop, focusState.phase, focusState.running, nowMs / 60_000L) {
         when {
+            focusState.phase == FocusPhase.FOCUS && focusState.running -> MascotMood.FOCUS
+            focusState.phase == FocusPhase.BREAK -> MascotMood.BREAK
             refreshing -> MascotMood.SYNCING
             rows.any { it.status?.phase == MonitorStatusEntity.PHASE_FAIL } -> MascotMood.OFFLINE
             rows.any { r ->
@@ -243,16 +289,12 @@ private fun StandByScreen(onExit: () -> Unit) {
                     else -> (p.remainingPercent ?: 100.0) <= r.instance.lowThreshold
                 }
             } -> MascotMood.ALERT
+            expiringTop != null -> MascotMood.NUDGE
+            isLateNightHour() -> MascotMood.SLEEPY
             else -> MascotMood.CHILL
         }
     }
-    val accent = when (mood) {
-        MascotMood.CHILL -> Color(0xFF10B981)
-        MascotMood.TURBO -> Color(0xFFF59E0B)
-        MascotMood.ALERT -> Color(0xFFFB923C)
-        MascotMood.OFFLINE -> Color(0xFFEF4444)
-        MascotMood.SYNCING -> Color(0xFF38BDF8)
-    }
+    val accent = mascotAccentFor(mood)
 
     val contentAlpha = if (dimMode) 0.42f else 1f
 
@@ -286,6 +328,14 @@ private fun StandByScreen(onExit: () -> Unit) {
                 .padding(horizontal = 32.dp, vertical = 22.dp),
         ) {
             val isLandscape = maxWidth > maxHeight
+            val clockSubline = when {
+                focusState.phase == FocusPhase.FOCUS && focusState.running ->
+                    "陪你专注中 · ${focusState.taskTag}"
+                focusState.phase == FocusPhase.BREAK ->
+                    "短休充能中 · 起来喝口水"
+                else -> "正在守护 ${rows.size} 个监控实例"
+            }
+
             if (isLandscape) {
                 Row(
                     modifier = Modifier.fillMaxSize(),
@@ -297,17 +347,28 @@ private fun StandByScreen(onExit: () -> Unit) {
                         pulse = pulse,
                         mood = mood,
                         accent = accent,
-                        totalCount = rows.size,
+                        subtitle = clockSubline,
                         modifier = Modifier.weight(1f),
                     )
-                    StandByTelemetryPane(
-                        rows = rows,
-                        pageIdx = pageIdx,
-                        onNext = {
-                            if (rows.size > 1) pageIdx = (pageIdx + 1) % rows.size
-                        },
-                        modifier = Modifier.weight(1.15f).fillMaxHeight(),
-                    )
+                    if (focusPaneMode) {
+                        StandByFocusPane(
+                            focus = focusState,
+                            nowMs = nowMs,
+                            onToggle = { FocusStore.toggleStartPause(ctx) },
+                            onExtend = { FocusStore.extendMinutes(ctx, 5) },
+                            onSkip = { FocusStore.skipPhase(ctx) },
+                            modifier = Modifier.weight(1.15f).fillMaxHeight(),
+                        )
+                    } else {
+                        StandByTelemetryPane(
+                            rows = rows,
+                            pageIdx = pageIdx,
+                            onNext = {
+                                if (rows.size > 1) pageIdx = (pageIdx + 1) % rows.size
+                            },
+                            modifier = Modifier.weight(1.15f).fillMaxHeight(),
+                        )
+                    }
                 }
             } else {
                 Column(
@@ -320,17 +381,28 @@ private fun StandByScreen(onExit: () -> Unit) {
                         pulse = pulse,
                         mood = mood,
                         accent = accent,
-                        totalCount = rows.size,
+                        subtitle = clockSubline,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    StandByTelemetryPane(
-                        rows = rows,
-                        pageIdx = pageIdx,
-                        onNext = {
-                            if (rows.size > 1) pageIdx = (pageIdx + 1) % rows.size
-                        },
-                        modifier = Modifier.fillMaxWidth().height(260.dp),
-                    )
+                    if (focusPaneMode) {
+                        StandByFocusPane(
+                            focus = focusState,
+                            nowMs = nowMs,
+                            onToggle = { FocusStore.toggleStartPause(ctx) },
+                            onExtend = { FocusStore.extendMinutes(ctx, 5) },
+                            onSkip = { FocusStore.skipPhase(ctx) },
+                            modifier = Modifier.fillMaxWidth().height(270.dp),
+                        )
+                    } else {
+                        StandByTelemetryPane(
+                            rows = rows,
+                            pageIdx = pageIdx,
+                            onNext = {
+                                if (rows.size > 1) pageIdx = (pageIdx + 1) % rows.size
+                            },
+                            modifier = Modifier.fillMaxWidth().height(260.dp),
+                        )
+                    }
                 }
             }
         }
@@ -345,6 +417,10 @@ private fun StandByScreen(onExit: () -> Unit) {
                 .padding(top = 18.dp, end = 24.dp),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StandByPillButton(
+                    text = if (focusPaneMode) "切监控" else "切专注",
+                    active = focusPaneMode,
+                ) { focusPaneMode = !focusPaneMode }
                 StandByPillButton(
                     text = if (dimMode) "恢复亮度" else "夜间护眼",
                     active = dimMode,
@@ -374,7 +450,7 @@ private fun StandByClockPane(
     pulse: Float,
     mood: MascotMood,
     accent: Color,
-    totalCount: Int,
+    subtitle: String,
     modifier: Modifier = Modifier,
 ) {
     val date = remember(nowMs / 1000L) { Date(nowMs) }
@@ -428,23 +504,177 @@ private fun StandByClockPane(
             fontWeight = FontWeight.Medium,
         )
         Spacer(Modifier.height(18.dp))
+        val sensor = rememberFluidSensorState(enabled = true)
+        val scope = rememberCoroutineScope()
+        val bounce = remember { androidx.compose.animation.core.Animatable(0f) }
+        var petHappy by remember { mutableStateOf(false) }
+        val shownMood = if (petHappy) MascotMood.HAPPY else mood
+        val shownAccent = mascotAccentFor(shownMood)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) {
+                petHappy = true
+                scope.launch {
+                    bounce.snapTo(1.2f)
+                    bounce.animateTo(
+                        0f,
+                        androidx.compose.animation.core.spring(
+                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+                            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium,
+                        ),
+                    )
+                }
+                scope.launch {
+                    delay(2600L)
+                    petHappy = false
+                }
+            },
         ) {
-            QBMascotAvatar(mood = mood, accent = accent, size = 34.dp)
+            QBMascotAvatar(
+                mood = shownMood,
+                accent = shownAccent,
+                bounce = bounce.value,
+                size = 38.dp,
+                sensor = sensor,
+            )
             Column {
                 Text(
-                    text = "余量看板 · ${mood.badge}",
-                    color = accent,
+                    text = "算力小 Q · ${shownMood.badge}",
+                    color = shownAccent,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "正在守护 $totalCount 个监控实例",
+                    text = if (petHappy) "嘿嘿，继续为你值守 ✨" else subtitle,
                     color = Color(0xFF64748B),
                     fontSize = 11.5.sp,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StandByFocusPane(
+    focus: FocusState,
+    nowMs: Long,
+    onToggle: () -> Unit,
+    onExtend: () -> Unit,
+    onSkip: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(26.dp)
+    val remainMs = FocusMath.remainingMs(focus, nowMs)
+    val level = FocusMath.liquidLevel(focus, nowMs)
+    val isBreak = focus.phase == FocusPhase.BREAK
+    val accent = if (isBreak) Color(0xFF34D399) else Color(0xFF22D3EE)
+    val tone = if (isBreak) QBFluid.healthy else QBFluid.Tone(
+        start = Color(0xFF06B6D4),
+        end = Color(0xFF38BDF8),
+        glow = Color(0xFF06B6D4).copy(alpha = 0.28f),
+    )
+    val phaseBadge = when {
+        focus.phase == FocusPhase.FOCUS && focus.running -> "专注陪跑中"
+        focus.phase == FocusPhase.FOCUS -> "专注已暂停"
+        focus.phase == FocusPhase.BREAK && focus.running -> "短休充能中"
+        focus.phase == FocusPhase.BREAK -> "休息待开始"
+        else -> "待机 · ${focus.focusMinutes} 分钟"
+    }
+
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(Color(0xFF081018))
+            .border(1.dp, accent.copy(alpha = 0.34f), shape)
+            .padding(22.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(accent.copy(alpha = 0.16f))
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = phaseBadge,
+                        color = accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = focus.taskTag,
+                    color = Color(0xFFE2E8F0),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "今日 ${focus.todaySessions} 轮",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 12.sp,
+                )
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = FocusMath.formatClock(remainMs),
+                    style = QB.Type.numeric(56.sp),
+                    color = Color(0xFFF8FAFC),
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-1.5).sp,
+                )
+                Spacer(Modifier.height(10.dp))
+                QBFluidBar(
+                    fraction = level,
+                    tone = tone,
+                    height = 9.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                StandByPillButton(
+                    text = when {
+                        focus.phase == FocusPhase.IDLE -> "开始专注"
+                        focus.running -> "暂停"
+                        else -> "继续"
+                    },
+                    active = focus.running,
+                    onClick = onToggle,
+                )
+                if (focus.phase != FocusPhase.IDLE) {
+                    StandByPillButton(
+                        text = "+5 分钟",
+                        active = false,
+                        onClick = onExtend,
+                    )
+                    StandByPillButton(
+                        text = if (isBreak) "结束休息" else "进入休息",
+                        active = false,
+                        onClick = onSkip,
+                    )
+                }
             }
         }
     }
@@ -694,7 +924,9 @@ private fun StandByPillButton(
 ) {
     val shape = RoundedCornerShape(12.dp)
     Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .clip(shape)
             .background(if (active) Color(0xFF0EA5E9).copy(alpha = 0.25f) else Color(0xFF1E293B).copy(alpha = 0.85f))
             .border(1.dp, if (active) Color(0xFF38BDF8) else Color(0xFF334155), shape)

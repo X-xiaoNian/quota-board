@@ -5,7 +5,7 @@ Android 桌面小组件 + 应用内监控看板，统一追踪 **AI 平台额度
 | 项目 | 说明 |
 |---|---|
 | 包名 | `com.glmquota.widget` |
-| 当前版本 | `1.49`（`versionCode 51`） |
+| 当前版本 | `1.54`（`versionCode 56`） |
 | 技术栈 | Kotlin 2.0.21 · Jetpack Compose · Material 3 · Room · WorkManager · KSP |
 | 系统要求 | Android 8.0+（`minSdk 26` / `targetSdk 35`） |
 | 构建工具 | JDK 17（需 `jlink`）· Gradle 8.10.2 · AGP 8.7.3 |
@@ -24,9 +24,11 @@ Android 桌面小组件 + 应用内监控看板，统一追踪 **AI 平台额度
 ## 核心特性
 
 ### 1. 三域统一监控、算力小 Q 与赛博副屏
-- **分区视图**：首页通过悬浮毛玻璃底栏分离「AI 订阅」与「服务器（云账户 + 节点）」，支持按来源筛选、Hero 主卡横向滑动切换、下拉刷新与摇一摇全局刷新。
-- **算力小精灵（算力小 Q）**：呼应四色 Q 图标的液态小精灵，随全站实时状态在惬意 / 超频 / 留意 / 失联 / 同步间切换情绪与表情，点击触发弹簧互动与俏皮状态语。
-- **横屏 OLED「StandBy 赛博副屏」**：首页一键进入纯黑防烧屏副屏模式（每分钟微位移 + 夜间护眼降亮 + 屏幕常亮），左侧大号流光时钟，右侧自动轮播全部启用监控的核心遥测。
+- **分区视图**：首页通过悬浮毛玻璃底栏分离「AI 订阅」、「服务器（云账户 + 节点）」与「日常（官方早报 / 专注陪跑）」，支持按来源筛选、Hero 主卡横向滑动切换、下拉刷新与摇一摇全局刷新。
+- **算力小精灵（算力小 Q）**：呼应四色 Q 图标的液态小精灵，瞳孔随手机倾角真实追视、Q 形小尾巴摇摆；覆盖惬意 / 超频 / 留意 / 催用 / 失联 / 同步 / 专注戴耳机 / 短休 / 深夜打盹 / 摇晃眩晕 / 连点或长按撒娇 11 种状态，服务器稳健在线时还会戴上小皇冠。
+- **「日常」官方直连早报 + 专注陪跑**：默认进入无算法「官方早报」，直连 OpenAI / DeepMind / Hugging Face / GitHub Releases / 阮一峰周刊等官方 RSS/Atom 源，支持应用内直接打开阅读（同步收藏 / 复制链接 / 外部浏览器兜底）、输入 `owner/repo` 追更发版、分类筛选与收藏；同屏一键切换「专注陪跑」（陀螺仪液态番茄钟 + 零联网白噪音 + 横屏 StandBy 专注副屏）。
+- **「别浪费」防过期提示**：自动扫描即将重置且余量仍偏高的 AI 配额窗口（短窗口 / 周窗口 / 月窗口），在首页建议卡、Hero 卡「趁早用」角标、详情页及小 Q 语录中提醒优先使用。
+- **横屏 OLED「StandBy 赛博副屏」**：纯黑防烧屏副屏模式（每分钟微位移 + 夜间护眼降亮 + 屏幕常亮），支持在「监控轮播」与「专注时钟」间自由切换，左侧大号流光时钟与可互动小 Q。
 - **完全隔离与三步添加**：同一来源可添加多个实例，支持置顶排序、单实例通知静音与原地换 Key（保留历史）；三步引导内置云凭证与探针部署 AI 提示词。
 
 ### 2. 4×2 桌面小组件（六套自适应版式 · 定向刷新）
@@ -94,12 +96,16 @@ Android 桌面小组件 + 应用内监控看板，统一追踪 **AI 平台额度
 │ MonitorDetailActivity 详情：指标明细、30 天热力日历、预测线、内嵌节点与编辑  │
 │ WidgetConfigActivity  4×2 小组件绑定：单实例 / 多实例总览 + 实时预览        │
 │ SettingsActivity      外观色盘、流光开关、后台保活诊断、配置备份与清空      │
-├─ 视觉与动效（ui/）──────────────────────────────────────────────────────┤
-│ QB / QBTheme / QBMotion / QBFluid / QBComponents / QBFluidViz /         │
-│ QBDataViz / QBInsights / QBLuminescence                                 │
+├─ 视觉与模块（ui/）──────────────────────────────────────────────────────┤
+│ QB / QBTheme / QBMotion / QBFluid / QBSensorPhysics                     │
+│ components/：QBComponents / QBFluidViz / QBDataViz / QBInsights /       │
+│              QBLuminescence / QBMascot / QBServerRadar                  │
+│ home/：HomeChrome / HomeHeroCards / HomeMonitorList / FocusTab /        │
+│        BriefingTab                                                      │
+│ detail/：DetailSections / DetailDialogs                                 │
 ├─ 刷新与调度 ────────────────────────────────────────────────────────────┤
-│ RefreshEngine（并发 2、60s 冷却、分级节流、指数退避）                       │
-│ RefreshScheduler + QuotaRefreshWorker（WorkManager 15min 兜底）           │
+│ RefreshEngine（并发 4、60s 冷却、分级节流、指数退避）                       │
+│ RefreshScheduler + QuotaRefreshWorker（WorkManager 可配 15/30/60min）     │
 │ RefreshFeedback（全局四态反馈）                                           │
 ├─ 来源适配（adapter/）───────────────────────────────────────────────────┤
 │ SourceRegistry（SourceSpecs.kt）+ MonitorAdapterRegistry                │
@@ -107,7 +113,8 @@ Android 桌面小组件 + 应用内监控看板，统一追踪 **AI 平台额度
 ├─ 数据与告警（data/）────────────────────────────────────────────────────┤
 │ Room v3（MonitorInstance / Status / Snapshot / History / Trend）         │
 │ MonitorDao · MonitorRepository · KeyCrypto（AES-256-GCM）· ConfigBackup │
-│ TrendMath（燃尽 / 热力 / 异常 / 预测）· AlertNotifier + NotifierPolicy   │
+│ TrendMath · QuotaWasteAdvisor · FocusEngine · AmbientSoundEngine        │
+│ FeedParser · BriefingStore · AlertNotifier + NotifierPolicy             │
 ├─ 桌面小组件（RemoteViews · 4×2 唯一规格）───────────────────────────────┤
 │ QuotaWidgetLargeProvider · WidgetRenderer · WidgetStyle · 6 套 XML 布局 │
 └─────────────────────────────────────────────────────────────────────────┘
@@ -139,10 +146,10 @@ quota-board/
         │   ├── AndroidManifest.xml
         │   ├── java/com/glmquota/widget/
         │   │   ├── GlmQuotaApp.kt           # Application：主题与壁纸变化监听
-        │   │   ├── *Activity.kt             # 5 个 Compose 页面
-        │   │   ├── ui/                      # 主题色板、动效、流光、流体可视化与洞察组件
+        │   │   ├── *Activity.kt             # 6 个 Compose 页面（含 StandBy 副屏）
+        │   │   ├── ui/                      # 主题、传感器物理、组件、home/ 与 detail/ 模块
         │   │   ├── adapter/                 # SourceSpecs + 10 个来源适配器
-        │   │   ├── data/                    # Room 数据库、刷新引擎、燃尽数学、预警、加密与备份
+        │   │   ├── data/                    # Room、刷新引擎、燃尽/防过期数学、预警、加密与备份
         │   │   ├── QuotaWidgetLargeProvider.kt / WidgetRenderer.kt / WidgetStyle.kt
         │   │   └── RefreshScheduler.kt / QuotaRefreshWorker.kt / RefreshFeedback.kt
         │   └── res/
@@ -150,7 +157,7 @@ quota-board/
         │       ├── xml/                     # quota_widget_info_large.xml 等
         │       ├── drawable/                # 图标、品牌矢量标与玻璃背景
         │       └── values/ + values-night/
-        └── test/                            # 17 套 JUnit 单元测试（适配器 / 数学 / 策略 / 备份）
+        └── test/                            # 20 套 JUnit 单元测试（适配器 / 数学 / 防过期 / 专注 / RSS / 策略 / 备份）
 ```
 
 ---
