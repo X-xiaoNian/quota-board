@@ -1,51 +1,61 @@
-# 更新日志
+# 更新日志 · Changelog
 
-记录 quota-board 的全部版本迭代。新条目追加在最上方；当前版本号见 `app/build.gradle.kts` 的 `versionCode` / `versionName`。发布新版本时同步更新本文件。
+> 本文件记录 **余量看板（quota-board）** 的全部版本迭代历史。新版本条目按时间倒序追加于最上方；当前版本号以 [`app/build.gradle.kts`](app/build.gradle.kts) 中的 `versionCode` / `versionName` 为唯一准绳。
+> 配套文档：[项目主页](README.md) · [UI 设计规范](docs/DESIGN.md) · [服务器与云监控架构](docs/SERVER_MONITOR_DESIGN.md)
 
-- 1.54（2026-12-31）· versionCode 56 ← 当前
-- 1.53（2026-12-31）· versionCode 55
-- 1.52（2026-12-31）· versionCode 54
-- 1.51（2026-12-31）· versionCode 53
-- 1.50（2026-12-31）· versionCode 52
-- 1.49（2026-12-30）· versionCode 51
-- 1.48（2026-12-29）· versionCode 50
-- 1.47（2026-12-29）· versionCode 49
-- 1.46（2026-12-29）· versionCode 48
-- 1.45（2026-12-29）· versionCode 47
-- 1.44（2026-12-29）· versionCode 46
-- 1.43（2026-12-29）· versionCode 45
-- 1.42（2026-12-29）· versionCode 44
-- 1.41（2026-12-29）· versionCode 43
-- 1.40（2026-12-27）· versionCode 42
-- 1.39（2026-12-27）· versionCode 41
-- 1.38（2026-12-27）· versionCode 40
-- 1.37（2026-12-25）· versionCode 39
-- 1.36（2026-12-25）· versionCode 38
-- 1.35（2026-12-24）· versionCode 37
-- 1.34（2026-12-24）· versionCode 36
-- 1.33（2026-12-24）· versionCode 35
-- 1.32（2026-12-24）· versionCode 34
-- 1.31（2026-12-24）· versionCode 33
-- 1.30（2026-12-24）· versionCode 32
-- 1.29（2026-12-24）· versionCode 31
-- 1.28（2026-12-24）· versionCode 30
-- 1.27（2026-12-24）· versionCode 29
-- 1.26（2026-12-22）· versionCode 28
-- 1.25（2026-12-22）· versionCode 27
-- 1.24（2026-12-22）· versionCode 26
-- 1.23（2026-12-22）· versionCode 25
-- 1.22（2026-12-22）· versionCode 24
-- 1.21（2026-12-22）· versionCode 23
-- 1.20（2026-12-22）· versionCode 22
-- 1.19（2026-12-22）· versionCode 21
-- 1.18（2026-12-22）· versionCode 20
-- 1.17（2026-12-22）· versionCode 19
-- 1.16（2026-12-22）· versionCode 18
-- 1.15（2026-12-21）· versionCode 17
-- 1.14 / 1.13 / 1.12.3 / 1.12.2 / 1.12.1 / 1.12.0（2026-12-20 → 12-21）
-- 1.10.0（2026-12-20）· versionCode 10
-- 1.9.0（2026-12-19 → 12-20）· versionCode 9
-- v1–v8 内部迭代（2026-12-19）
+| 当前版本 | Version Code | 发布日期 | 演进摘要 |
+| :--- | :--- | :--- | :--- |
+| **`v1.54`** | `56` | `2026-12-31` | 官方早报支持应用内沉浸阅读与 WebView 安全沙箱 |
+
+<details>
+<summary><strong>展开查看全部历史版本索引（v1.54 → v1）</strong></summary>
+
+- `1.54`（2026-12-31）· `versionCode 56` ← 当前
+- `1.53`（2026-12-31）· `versionCode 55`
+- `1.52`（2026-12-31）· `versionCode 54`
+- `1.51`（2026-12-31）· `versionCode 53`
+- `1.50`（2026-12-31）· `versionCode 52`
+- `1.49`（2026-12-30）· `versionCode 51`
+- `1.48`（2026-12-29）· `versionCode 50`
+- `1.47`（2026-12-29）· `versionCode 49`
+- `1.46`（2026-12-29）· `versionCode 48`
+- `1.45`（2026-12-29）· `versionCode 47`
+- `1.44`（2026-12-29）· `versionCode 46`
+- `1.43`（2026-12-29）· `versionCode 45`
+- `1.42`（2026-12-29）· `versionCode 44`
+- `1.41`（2026-12-29）· `versionCode 43`
+- `1.40`（2026-12-27）· `versionCode 42`
+- `1.39`（2026-12-27）· `versionCode 41`
+- `1.38`（2026-12-27）· `versionCode 40`
+- `1.37`（2026-12-25）· `versionCode 39`
+- `1.36`（2026-12-25）· `versionCode 38`
+- `1.35`（2026-12-24）· `versionCode 37`
+- `1.34`（2026-12-24）· `versionCode 36`
+- `1.33`（2026-12-24）· `versionCode 35`
+- `1.32`（2026-12-24）· `versionCode 34`
+- `1.31`（2026-12-24）· `versionCode 33`
+- `1.30`（2026-12-24）· `versionCode 32`
+- `1.29`（2026-12-24）· `versionCode 31`
+- `1.28`（2026-12-24）· `versionCode 30`
+- `1.27`（2026-12-24）· `versionCode 29`
+- `1.26`（2026-12-22）· `versionCode 28`
+- `1.25`（2026-12-22）· `versionCode 27`
+- `1.24`（2026-12-22）· `versionCode 26`
+- `1.23`（2026-12-22）· `versionCode 25`
+- `1.22`（2026-12-22）· `versionCode 24`
+- `1.21`（2026-12-22）· `versionCode 23`
+- `1.20`（2026-12-22）· `versionCode 22`
+- `1.19`（2026-12-22）· `versionCode 21`
+- `1.18`（2026-12-22）· `versionCode 20`
+- `1.17`（2026-12-22）· `versionCode 19`
+- `1.16`（2026-12-22）· `versionCode 18`
+- `1.15`（2026-12-21）· `versionCode 17`
+- `1.14` / `1.13` / `1.12.3` / `1.12.2` / `1.12.1` / `1.12.0`（2026-12-20 → 12-21）
+- `1.10.0`（2026-12-20）· `versionCode 10`
+- `1.9.0`（2026-12-19 → 12-20）· `versionCode 9`
+- `v1–v8` 内部迭代（2026-12-19）
+
+</details>
 
 ---
 
